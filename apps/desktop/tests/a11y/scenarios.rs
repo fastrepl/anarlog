@@ -5355,6 +5355,71 @@ fn the_event_in_a_note_opens_meeting_info_without_a_participant() {
 }
 
 #[test]
+fn a_press_on_the_event_under_the_format_bar_opens_meeting_info_and_leaves_the_text_plain() {
+    let app = Harness::start();
+    run_sql(
+        &app,
+        "INSERT INTO session_documents (id, session_id, kind, body_format, body)
+         VALUES ('hiring-summary', 's-hiring', 'summary', 'markdown', 'Strong hire');",
+    );
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    let italic = || {
+        !folder_rows(
+            &app,
+            "SELECT id FROM session_documents WHERE id = 'hiring-summary' AND body LIKE '%italic%'",
+        )
+        .is_empty()
+    };
+    let marked = || {
+        app.tree()
+            .find(Role::Toolbar, "Format selection")
+            .items(Role::Button)
+            .iter()
+            .filter(|mark| mark.toggled() == Some(gpui::Toggled::True))
+            .map(|mark| mark.label().to_owned())
+            .collect::<Vec<_>>()
+    };
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["secondary-a", "left"]);
+    let event = (0..10)
+        .find_map(|_| {
+            app.keys(&["shift-right"]);
+            let tree = app.tree();
+            let event = tree.find(Role::Button, "Hiring debrief");
+            let at = center(event.raw().bounds().unwrap());
+            let at = gpui::accesskit::Point::new(f32::from(at.x).into(), f32::from(at.y).into());
+            tree.find(Role::Toolbar, "Format selection")
+                .items(Role::Button)
+                .iter()
+                .any(|mark| {
+                    let mark = mark.raw().bounds().unwrap();
+                    mark.contains(at) && mark.x0 + 2. < at.x && at.x < mark.x1 - 2.
+                })
+                .then_some(event.id)
+        })
+        .expect("the event behind a formatting button");
+
+    app.press(event);
+    app.tree().find(Role::Group, "Meeting info");
+    assert_eq!(marked(), Vec::<String>::new());
+    assert!(!italic());
+    app.keys(&["escape"]);
+
+    app.press(app.tree().find(Role::Button, "More").id);
+    app.press(app.tree().find(Role::Button, "Hiring debrief").id);
+    let tree = app.tree();
+    tree.find(Role::Menu, "More");
+    assert!(tree.try_find(Role::Group, "Meeting info").is_none());
+    app.keys(&["escape"]);
+
+    let mark = app.tree().find(Role::Button, "Italic").raw().bounds();
+    app.click(center(mark.unwrap()));
+    assert!(app.tree().try_find(Role::Group, "Meeting info").is_none());
+    assert_eq!(marked(), ["Italic"]);
+    app.until("the italic text stored", |_| italic().then_some(()));
+}
+
+#[test]
 fn a_failed_participant_removal_keeps_the_person_and_shows_the_error_in_meeting_info() {
     let app = Harness::start();
     let sql = |statement: &'static str| {
@@ -8975,6 +9040,150 @@ fn every_quit_refused_by_unsaved_text_is_announced_once() {
                 closed,
             ))
             .expect("the app quits once the text saves");
+    }
+}
+
+#[test]
+fn each_refused_quit_announces_only_its_own_reason() {
+    use desktop_gpui::{application::toasts, i18n, workspace::WorkspaceAction};
+    use futures::future::{Either, select};
+    use gpui::accesskit::Live;
+    use std::pin::pin;
+
+    const FAIL: &str =
+        "UPDATE sessions SET title = (SELECT title FROM saved) WHERE id = 's-hiring';
+         CREATE TRIGGER fail_title BEFORE UPDATE OF title ON sessions
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;";
+    const CHANGE: &str = "DROP TRIGGER fail_title;
+         UPDATE sessions SET title = 'Theirs' WHERE id = 's-hiring';";
+    const OTHER: &str = "Synthetic failure beside Quit";
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let _entered = tokio.enter();
+    for locale in ["en", "ko"] {
+        let text = |text| i18n::tf_resolved_for(locale, text, &[]).0;
+        let paused = |reason| {
+            i18n::tf_resolved_for(locale, "Quit paused: {error}", &[("error", &text(reason))]).0
+        };
+        let unsaved = paused("What you typed isn't saved yet. Copy it before you close Anarlog.");
+        let changed = paused("The record changed or was removed. Reload before saving.");
+        let settings = text("Save or restore product edits before quitting.");
+        let pins = text("Pinned tabs are still saving; retry quit after the save completes.");
+        let reasons = [&unsaved, &changed, &settings, &pins];
+
+        let app = Harness::start();
+        app.app.update(|cx| i18n::set_locale(locale, cx));
+        app.open(Route::Session(SessionId("s-hiring".into())));
+        run_sql(
+            &app,
+            "CREATE TABLE saved AS SELECT title FROM sessions WHERE id = 's-hiring';
+             CREATE TRIGGER fail_text BEFORE UPDATE ON session_documents
+             BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+        );
+        app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+        app.keys(&["h", "i"]);
+        let updated = std::sync::Arc::new(tokio::sync::Notify::new());
+        app.app.update(|cx| {
+            let root = app.window.entity(cx).unwrap();
+            let updated = updated.clone();
+            cx.observe(&root, move |_, _| updated.notify_one()).detach();
+        });
+        let mut announced = Vec::new();
+        let mut refused = |reason: &String| {
+            let focus = app.tree().focus;
+            app.app.update(|cx| {
+                app.window
+                    .update(cx, |root, _, cx| root.request_quit(cx))
+                    .unwrap()
+            });
+            let mut limit = pin!(tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                std::future::pending::<()>(),
+            ));
+            loop {
+                let tree = app.tree();
+                let alerts = tree.root().items(Role::Alert);
+                if let Some(alert) = alerts
+                    .iter()
+                    .find(|alert| alert.label() == reason && !announced.contains(&alert.id))
+                {
+                    assert_eq!(alert.effective_language(), Some(locale));
+                    assert_eq!(alert.raw().live(), Some(Live::Assertive));
+                    announced.push(alert.id);
+                    let shown = alerts
+                        .iter()
+                        .filter(|alert| reasons.iter().any(|reason| alert.label() == *reason))
+                        .count();
+                    assert_eq!(shown, 1, "{}", tree.outline());
+                    assert_eq!(tree.focus, focus);
+                    return;
+                }
+                let executor = app.app.update(|cx| cx.foreground_executor().clone());
+                let in_time = matches!(
+                    executor.block_test(select(limit.as_mut(), pin!(updated.notified()))),
+                    Either::Right(_)
+                );
+                assert!(in_time, "{reason}\n{}", tree.outline());
+            }
+        };
+
+        refused(&unsaved);
+        app.app
+            .update(|cx| toasts::show(toasts::Toast::error(OTHER).id(OTHER).sticky(), cx));
+        refused(&unsaved);
+
+        app.open(Route::Settings("transcription".into()));
+        let key = app.until("a provider key field", |tree| {
+            tree.root()
+                .items(Role::PasswordInput)
+                .first()
+                .map(|key| key.id)
+        });
+        app.focus(key);
+        app.set_value(key, "synthetic");
+        refused(&settings);
+        refused(&settings);
+
+        let release = hold_runtime(&app);
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |root, _, cx| {
+                    root.workspace().clone().update(cx, |_, cx| {
+                        cx.emit(WorkspaceAction::PinnedChanged([].into()));
+                    })
+                })
+                .unwrap()
+        });
+        refused(&pins);
+        refused(&pins);
+        release();
+        app.settle();
+        refused(&settings);
+
+        app.set_value(key, "");
+        refused(&unsaved);
+
+        run_sql(&app, "DROP TRIGGER fail_text;");
+        app.press(app.tree().find(Role::Button, &text("Go home")).id);
+        app.open(Route::Session(SessionId("s-hiring".into())));
+        let title = app.tree().root().items(Role::TextInput)[0].id;
+        app.focus(title);
+        app.set_value(title, "Mine");
+        run_sql(&app, FAIL);
+        refused(&unsaved);
+        run_sql(&app, CHANGE);
+        refused(&changed);
+        run_sql(&app, FAIL);
+        refused(&unsaved);
+        app.press(app.tree().find(Role::Button, &text("Dismiss")).id);
+        let tree = app.tree();
+        let left = tree.root().items(Role::Alert);
+        assert!(left.iter().any(|alert| alert.label() == OTHER));
+        assert!(
+            left.iter()
+                .all(|alert| reasons.iter().all(|reason| alert.label() != *reason)),
+            "{}",
+            tree.outline()
+        );
     }
 }
 
