@@ -98,6 +98,7 @@ pub fn content(
 ) -> Result<anlg_export_core::ExportInput> {
     let mut memo = String::new();
     let mut summary = String::new();
+    let mut spare = MAX_REPEATED_FORMAT_BYTES;
     for document in &meeting.documents {
         let is_note = document["kind"].as_str().unwrap_or("note") == "note";
         if (is_note && !options.memo) || (!is_note && !options.summary) {
@@ -118,7 +119,7 @@ pub fn content(
             Some("markdown") => body.trim().to_owned(),
             Some("prosemirror_json") => {
                 let mut value: Value = serde_json::from_str(body).map_err(failure)?;
-                replace_embeds_with_names(&mut value, options.format, names);
+                replace_embeds_with_names(&mut value, options.format, names, &mut spare);
                 ensure_renderable(&value)?;
                 let markdown = anlg_tiptap::tiptap_json_to_md(&value).map_err(failure)?;
                 if matches!(options.format, Format::Text | Format::Org) {
@@ -264,6 +265,8 @@ static WEB_ADDRESS: LazyLock<regex::Regex> =
 static TARGET: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"[\\()<>[:cntrl:]]|&#?\w+;").expect("constant expression"));
 
+const MAX_REPEATED_FORMAT_BYTES: usize = 256 * 1024;
+
 #[derive(Clone, Copy, PartialEq)]
 enum FormatEdge {
     None,
@@ -327,6 +330,7 @@ fn typed_text(
     next: Option<&Value>,
     format: Format,
     names: &mut Vec<(String, String)>,
+    spare: &mut usize,
 ) -> Vec<Value> {
     let plain = node["marks"].as_array().is_none_or(Vec::is_empty);
     let after = next.map_or(FormatEdge::None, |next| FormatEdge::of(next, false, format));
@@ -387,9 +391,15 @@ fn typed_text(
         if end == 0 {
             push(edge(space), space);
         } else if is_blank_line && !marks.is_empty() {
-            let (close, open) =
+            let is_first = reopening.is_none();
+            let (close, open, size) =
                 reopening.get_or_insert_with(|| reopen_format(&marks, first_name, names));
-            push(&marks, &format!("{close}{space}{open}"));
+            if is_first || *size <= *spare {
+                *spare = spare.saturating_sub(*size);
+                push(&marks, &format!("{close}{space}{open}"));
+            } else {
+                push(&marks, &(placeholder(names, "  ".into()) + "\n "));
+            }
         } else {
             push(&marks, space);
         }
@@ -421,7 +431,7 @@ fn reopen_format(
     marks: &[Value],
     first_name: usize,
     names: &mut Vec<(String, String)>,
-) -> (String, String) {
+) -> (String, String, usize) {
     let text = placeholder(names, String::new());
     let node = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
         {"type": "text", "text": text, "marks": marks}
@@ -430,7 +440,8 @@ fn reopen_format(
     let (open, close) = markdown.trim_end().split_once(&text).unwrap_or_default();
     let [open, close] =
         [open, close].map(|part| insert_names(part.to_owned(), &names[first_name..]));
-    (placeholder(names, close), placeholder(names, open))
+    let size = close.len() + open.len();
+    (placeholder(names, close), placeholder(names, open), size)
 }
 
 fn encoded(ch: char) -> String {
@@ -568,7 +579,12 @@ fn escape_around_addresses(text: &str, alone: bool) -> String {
     escaped
 }
 
-fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(String, String)>) {
+fn replace_embeds_with_names(
+    node: &mut Value,
+    format: Format,
+    names: &mut Vec<(String, String)>,
+    spare: &mut usize,
+) {
     let markup = !matches!(format, Format::Text | Format::Org) && node["type"] != "codeBlock";
     let in_line = node["type"] == "paragraph" || node["type"] == "heading";
     if node["type"] == "fileAttachment" {
@@ -640,9 +656,16 @@ fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(
             } else if let Some(text) = mention_text(&child, before, nodes.peek(), format, names) {
                 children.extend(text);
             } else if markup && child["type"] == "text" {
-                children.extend(typed_text(child, before, nodes.peek(), format, names));
+                children.extend(typed_text(
+                    child,
+                    before,
+                    nodes.peek(),
+                    format,
+                    names,
+                    spare,
+                ));
             } else {
-                replace_embeds_with_names(&mut child, format, names);
+                replace_embeds_with_names(&mut child, format, names, spare);
                 if markup && child["type"] == "image" {
                     escape_attributes(&mut child, names);
                     if !in_line {
