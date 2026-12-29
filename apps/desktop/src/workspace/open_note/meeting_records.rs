@@ -130,9 +130,13 @@ impl MeetingRecords {
         let attachments = self.attachments.clone();
         let session = self.session.clone();
         cx.spawn(async move |this, cx| {
-            let result = attachments.resolve(session, id.clone(), cancel).await;
+            let result = attachments
+                .resolve(session, id.clone(), cancel.clone())
+                .await;
             let _ = this.update(cx, |this, cx| {
-                if let Ok(preview) = result {
+                if let Ok(preview) = result
+                    && !cancel.is_cancelled()
+                {
                     this.requested.remove(&id);
                     this.sources.insert(id, preview.path);
                     cx.notify();
@@ -176,13 +180,10 @@ fn picture(
         move |bounds, window, cx| {
             let view = window.content_mask().bounds;
             let in_view = bounds.intersects(&view.dilate(view.size.height));
-            let Some(path) = path.filter(|path| path.is_file()) else {
+            let Some(path) = path.filter(|path| in_view && path.is_file()) else {
                 let _ = records.update(cx, |records, cx| records.resolve(id, in_view, cx));
                 return None;
             };
-            if !in_view {
-                return None;
-            }
             let mut picture = image_cache(retain_all(ElementId::Path(path.as_path().into())))
                 .size_full()
                 .child(
@@ -434,9 +435,6 @@ mod tests {
         let records = cx.new(|cx| {
             let mut records =
                 MeetingRecords::new(runtime.clone(), attachments, SessionId("s".into()), cx);
-            records
-                .sources
-                .insert("a1".into(), Arc::new("moved".into()));
             records._watches = [Task::ready(()), Task::ready(())];
             records
         });
@@ -497,6 +495,52 @@ mod tests {
         drop(records);
         gpui::TestAppContext::update(cx, |_| {});
         assert!(left.is_cancelled());
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_picture_is_found_again_each_time_its_note_moves(cx: &mut gpui::TestAppContext) {
+        let (profile, runtime) = crate::workspace::calendar::tests::library(cx);
+        let session = "11111111-1111-4111-8111-111111111111";
+        let vault = profile.path().join("vault");
+        let folder = |name: &str| vault.join("sessions").join(name).join(session);
+        std::fs::create_dir_all(folder("").join("attachments")).unwrap();
+        std::fs::write(folder("").join("attachments/a.png"), "synthetic").unwrap();
+        for sql in [
+            "INSERT INTO sessions (id) VALUES (?)",
+            "INSERT INTO session_attachments (id, session_id, filename, relative_path, size_bytes)
+             VALUES ('a', ?, 'a.png', 'attachments/a.png', 9)",
+            "INSERT INTO session_documents (id, session_id, kind, body_format, body)
+             VALUES ('s', ?, 'meeting_screen', 'json', '{\"attachmentId\":\"a.png\",\"capturedAt\":\"\"}')",
+        ] {
+            let seeded = runtime.read_rows(sql.into(), vec![json!(session)]);
+            futures::executor::block_on(seeded.unwrap().receive()).unwrap();
+        }
+        let attachments = AttachmentService::new(runtime.clone(), vault.clone());
+        let records = cx.new(|cx| {
+            MeetingRecords::new(runtime.clone(), attachments, SessionId(session.into()), cx)
+        });
+        let view = Note(records.clone(), gpui::ScrollHandle::new());
+        let (_, cx) = cx.add_window_view(|_, _| view);
+        for (from, to) in [("", ""), ("", "Work"), ("Work", "Renamed")] {
+            if from != to {
+                std::fs::create_dir_all(vault.join("sessions").join(to)).unwrap();
+                std::fs::rename(folder(from), folder(to)).unwrap();
+            }
+            let expected = folder(to).join("attachments/a.png").canonicalize().unwrap();
+            wait_until(cx.executor(), "the picture where it is now", || {
+                cx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+                records.read_with(cx, |records, _| {
+                    records
+                        .sources
+                        .get("a.png")
+                        .is_some_and(|path| **path == expected)
+                })
+            });
+        }
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
