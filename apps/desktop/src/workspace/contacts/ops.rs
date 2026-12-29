@@ -61,7 +61,7 @@ pub enum Write {
     },
     AdditionalEmail {
         id: String,
-        previous: Option<String>,
+        previous: Vec<String>,
         email: String,
     },
     RenameOrganization {
@@ -161,8 +161,7 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
                 };
             };
             let stored = stored_additional_emails(conn, &id).await?;
-            let emails =
-                edit_additional_emails(&primary, stored.clone(), previous.as_deref(), &email)?;
+            let emails = edit_additional_emails(&primary, stored.clone(), &previous, &email)?;
             if emails != stored {
                 save_additional_emails(conn, &id, &emails, now).await?;
             }
@@ -264,18 +263,20 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
 pub fn edit_additional_emails(
     primary: &str,
     mut emails: Vec<String>,
-    previous: Option<&str>,
+    previous: &[String],
     email: &str,
 ) -> Result<Vec<String>> {
-    match previous {
-        None => emails.push(email.to_owned()),
-        Some(previous) => match emails.iter().position(|stored| stored == previous) {
-            Some(index) => emails[index] = email.to_owned(),
-            None if email.is_empty() || emails.iter().any(|stored| stored == email) => {
-                return Ok(emails);
-            }
-            None => return Err(ServiceError::Conflict),
-        },
+    let index = previous
+        .iter()
+        .rev()
+        .find_map(|previous| emails.iter().position(|stored| stored == previous));
+    match index {
+        Some(index) => emails[index] = email.to_owned(),
+        None if previous.iter().any(String::is_empty) => emails.push(email.to_owned()),
+        None if email.is_empty() || emails.iter().any(|stored| stored == email) => {
+            return Ok(emails);
+        }
+        None => return Err(ServiceError::Conflict),
     }
     Ok(anlg_db_app::normalize_additional_emails(primary, emails))
 }
@@ -594,7 +595,7 @@ mod tests {
                     &runtime,
                     Write::AdditionalEmail {
                         id: "h".into(),
-                        previous: None,
+                        previous: vec![String::new()],
                         email: email.into(),
                     },
                 )
@@ -634,12 +635,12 @@ mod tests {
                 r#"INSERT INTO humans (id, metadata_json) VALUES ('h', '{"additionalEmails":["a@x.com","new@x.com"]}')"#,
             )
             .await;
-            let edit = |previous: Option<&str>, email: &str| {
+            let edit = |previous: &[&str], email: &str| {
                 submit(
                     &runtime,
                     Write::AdditionalEmail {
                         id: "h".into(),
-                        previous: previous.map(str::to_owned),
+                        previous: previous.iter().map(ToString::to_string).collect(),
                         email: email.into(),
                     },
                 )
@@ -653,21 +654,24 @@ mod tests {
                 )
             };
 
-            edit(Some("a@x.com"), "b@x.com").await.unwrap();
-            edit(Some("a@x.com"), "").await.unwrap();
+            edit(&["a@x.com"], "b@x.com").await.unwrap();
+            edit(&["a@x.com"], "").await.unwrap();
             assert_eq!(stored().await, r#"["b@x.com","new@x.com"]"#);
             assert!(matches!(
-                edit(Some("a@x.com"), "c@x.com").await,
+                edit(&["a@x.com"], "c@x.com").await,
                 Err(ServiceError::Conflict)
             ));
-            assert_eq!(stored().await, r#"["b@x.com","new@x.com"]"#);
+            edit(&["b@x.com", "refused@x.com"], "d@x.com")
+                .await
+                .unwrap();
+            assert_eq!(stored().await, r#"["d@x.com","new@x.com"]"#);
 
             apply(&runtime, Write::Delete(Kind::Human, "h".into())).await;
             assert!(matches!(
-                edit(None, "c@x.com").await,
+                edit(&[""], "c@x.com").await,
                 Err(ServiceError::Conflict)
             ));
-            assert_eq!(stored().await, r#"["b@x.com","new@x.com"]"#);
+            assert_eq!(stored().await, r#"["d@x.com","new@x.com"]"#);
             runtime.shutdown().await.unwrap();
         });
     }

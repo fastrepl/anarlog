@@ -13355,5 +13355,8 @@ fn changing_a_contact_email_keeps_the_others_while_an_earlier_change_saves() {
     release.send(()).unwrap();
     futures::executor::block_on(waiting.unwrap().receive()).unwrap();
     assert_eq!(stored(), r#"["c@x.example","n@x.ex"]"#);
+
+    app.double_click(shown("c@x.example").1);
+    assert_eq!(stored(), r#"["n@x.ex"]"#);
     shown("n@x.ex");
 }

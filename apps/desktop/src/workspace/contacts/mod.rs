@@ -336,7 +336,7 @@ impl Contacts {
                 let _ = this.update(cx, |this, cx| {
                     this.saving_emails -= 1;
                     if result.is_ok() {
-                        this.show_saved_email(&id, previous.as_deref(), &email);
+                        this.show_saved_email(&id, &previous, &email);
                     }
                     cx.notify();
                 });

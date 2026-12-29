@@ -37,6 +37,7 @@ const SUMMARY_PLACEHOLDER: &str = "AI-generated summary of all interactions and 
 
 struct EmailRow {
     committed: SharedString,
+    previous: Vec<String>,
     input: Entity<TextInput>,
     _subscriptions: [Subscription; 2],
 }
@@ -67,6 +68,14 @@ fn field_placeholder(field: Field, fallback: &'static str, cx: &gpui::App) -> &'
     match field {
         Field::Name | Field::JobTitle | Field::Memo => crate::i18n::t(fallback, cx),
         _ => fallback,
+    }
+}
+
+impl EmailRow {
+    fn replace(&mut self, email: &str) -> Vec<String> {
+        let committed = std::mem::replace(&mut self.committed, email.to_owned().into());
+        self.previous.push(committed.to_string());
+        self.previous.clone()
     }
 }
 
@@ -161,6 +170,9 @@ impl PersonPage {
     }
 
     pub fn sync_emails(&mut self, human: &Human, window: &mut Window, cx: &mut Context<Contacts>) {
+        for row in &mut self.emails {
+            row.previous.clear();
+        }
         if self
             .emails
             .iter()
@@ -215,6 +227,7 @@ fn email_row(value: SharedString, window: &mut Window, cx: &mut Context<Contacts
     });
     EmailRow {
         committed: value,
+        previous: Vec::new(),
         input,
         _subscriptions: [blur, submit],
     }
@@ -238,19 +251,17 @@ impl Contacts {
             .as_ref()
             .is_some_and(|row| row.input.entity_id() == input)
         {
-            let row = page.new_email.take().unwrap();
+            let mut row = page.new_email.take().unwrap();
             let email = row.input.read(cx).buffer.text.trim().to_owned();
             if !email.is_empty() {
                 row.input
                     .update(cx, |input, cx| input.set_text(email.clone(), cx));
-                page.emails.push(EmailRow {
-                    committed: email.clone().into(),
-                    ..row
-                });
+                let previous = row.replace(&email);
+                page.emails.push(row);
                 self.write(
                     Write::AdditionalEmail {
                         id,
-                        previous: None,
+                        previous,
                         email,
                     },
                     cx,
@@ -277,17 +288,17 @@ impl Contacts {
             return;
         }
         let previous = if email.is_empty() {
-            page.emails.remove(index).committed
+            page.emails.remove(index).replace(&email)
         } else {
             let row = &mut page.emails[index];
             row.input
                 .update(cx, |input, cx| input.set_text(email.clone(), cx));
-            std::mem::replace(&mut row.committed, email.clone().into())
+            row.replace(&email)
         };
         self.write(
             Write::AdditionalEmail {
                 id,
-                previous: Some(previous.to_string()),
+                previous,
                 email,
             },
             cx,
@@ -308,14 +319,14 @@ impl Contacts {
         };
         let write = Write::AdditionalEmail {
             id: page.id.to_string(),
-            previous: Some(page.emails.remove(index).committed.to_string()),
+            previous: page.emails.remove(index).replace(""),
             email: String::new(),
         };
         self.write(write, cx);
         cx.notify();
     }
 
-    pub(super) fn show_saved_email(&mut self, id: &str, previous: Option<&str>, email: &str) {
+    pub(super) fn show_saved_email(&mut self, id: &str, previous: &[String], email: &str) {
         if let Some(human) = std::sync::Arc::make_mut(&mut self.data)
             .humans
             .iter_mut()
@@ -610,9 +621,13 @@ impl Contacts {
                             .a11y_button(remove_email.text)
                             .a11y_language(remove_email.locale)
                             .size(px(24.))
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.remove_email(input, cx)),
-                            ),
+                            .on_click(cx.listener(
+                                move |this, event: &gpui::ClickEvent, _, cx| {
+                                    if event.click_count() == 1 {
+                                        this.remove_email(input, cx);
+                                    }
+                                },
+                            )),
                         ),
                 )
             }))
