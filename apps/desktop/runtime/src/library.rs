@@ -587,15 +587,16 @@ impl RuntimeHandle {
     }
 
     pub fn rename_session(&self, input: RenameSession) -> Result<Reply<OpenSession>> {
-        self.rename_session_with_editor(input, None)
+        self.rename_session_with_editor(input, None, CancellationToken::new())
     }
 
     pub fn rename_session_with_editor(
         &self,
         input: RenameSession,
         active_summary: Option<DocumentId>,
+        cancel: CancellationToken,
     ) -> Result<Reply<OpenSession>> {
-        self.submit(move |services| async move {
+        self.read(cancel, move |services| async move {
             let mut changes = vec![
                 TransactionStatement {
                     sql: "UPDATE sessions SET title = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND title = ? AND deleted_at IS NULL".into(),
@@ -611,7 +612,12 @@ impl RuntimeHandle {
                      FROM session_documents WHERE session_id = ? AND id IS NOT ? AND deleted_at IS NULL
                        AND kind IN ('summary', 'template_output') AND body_format IN ('markdown', 'prosemirror_json')".into(),
                     vec![json!(input.base.id), json!(active_summary)],
-                ).await.map_err(failure)?;
+                ).await.map_err(|error| match error {
+                    anlg_db_execute::Error::Sqlx(error @ sqlx::Error::PoolTimedOut) => {
+                        ServiceError::NotStarted(error.to_string().into())
+                    }
+                    error => failure(error),
+                })?;
                 for row in rows {
                     let Some(body) = row["body"].as_str() else { continue };
                     let Some(format) = row["body_format"].as_str() else { continue };
@@ -629,8 +635,19 @@ impl RuntimeHandle {
                     });
                 }
             }
-            services.executor.execute_transaction(changes).await.map_err(map_write_error)?;
+            services.executor.execute_write_transaction(changes).await.map_err(map_write_error)?;
             load_session(&services, input.base.id).await
+        })
+    }
+
+    pub fn check_writable(&self) -> Result<Reply<()>> {
+        self.submit(|services| async move {
+            services
+                .executor
+                .try_execute_write("SELECT 1".into(), vec![])
+                .await
+                .map(drop)
+                .map_err(map_write_error)
         })
     }
 
