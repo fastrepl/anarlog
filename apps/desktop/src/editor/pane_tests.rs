@@ -4677,6 +4677,49 @@ fn section_and_list_spacing_keeps_clicks_on_their_text(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn filling_a_blank_line_updates_the_height_of_a_heading_below_the_viewport(
+    cx: &mut TestAppContext,
+) {
+    let mut content = vec![
+        paragraph("One"),
+        paragraph("Two"),
+        json!({"type": "paragraph"}),
+    ];
+    content.push(json!({"type": "heading", "attrs": {"level": 2},
+        "content": [{"type": "text", "text": "Scope"}]}));
+    content.extend((0..30).map(|_| paragraph("After")));
+    let (fixture, cx) = fixture(cx, content);
+    let editor = fixture.editor.clone();
+    cx.simulate_resize(gpui::size(px(600.), px(600.)));
+    frame(cx);
+    let hidden = editor.read_with(cx, |editor, _| {
+        editor.list.viewport_bounds().bottom() - editor.list.bounds_for_item(2).unwrap().bottom()
+    });
+    cx.simulate_resize(gpui::size(px(600.), px(600.) - hidden));
+    frame(cx);
+    let extent = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| {
+            let heading = editor.list.bounds_for_item(3).unwrap();
+            assert!(heading.top() >= editor.list.viewport_bounds().bottom());
+            f32::from(editor.list.max_offset_for_scrollbar().y)
+        })
+    };
+    let before = extent(cx);
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let at = crate::editor::surface::block_layout(&model.document, 2)
+            .unwrap()
+            .1
+            + 1;
+        let revision = model.revision;
+        let result = model.type_text(at..at, "Filled");
+        editor.edited(revision, result, cx);
+    });
+    frame(cx);
+    assert!((extent(cx) - before - 20.).abs() < 1.);
+}
+
+#[gpui::test]
 fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_scroll_jump(
     cx: &mut TestAppContext,
 ) {

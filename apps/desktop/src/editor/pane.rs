@@ -3451,6 +3451,10 @@ impl EditorPane {
     fn splice_list_block(&mut self, index: usize, cx: &mut Context<Self>) {
         let handle = self.block_attachment_focus(index, cx);
         self.list.splice_focusable(index..index + 1, [handle]);
+        let next = index + 1;
+        if next < self.list_count {
+            self.list.remeasure_items(next..next + 1);
+        }
     }
 
     pub(super) fn reveal_focused_attachment_backup(&mut self, window: &Window) {
