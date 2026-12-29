@@ -91,6 +91,16 @@ impl EditorPane {
         format: Arc<str>,
         cx: &mut Context<Self>,
     ) -> Task<Result<(), String>> {
+        self.restore_if(async { Ok(()) }, body, format, cx)
+    }
+
+    pub fn restore_if(
+        &mut self,
+        allowed: impl Future<Output = Result<(), String>> + 'static,
+        body: Arc<str>,
+        format: Arc<str>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
         let Some(model) = &self.model else {
             return Task::ready(Err("The note is still loading.".into()));
         };
@@ -112,6 +122,7 @@ impl EditorPane {
                 .await
                 .map_err(|_| "The note was closed.".to_string())?
                 .map_err(|error| format!("The note was not saved before restoring: {error}"))?;
+            allowed.await?;
             if !this
                 .read_with(cx, |this, _| this.still_at(revision, &source))
                 .map_err(|_| "The note was closed.".to_string())?

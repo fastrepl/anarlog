@@ -49,7 +49,7 @@ macro_rules! has_note {
 const EVENT_QUERY: &str = concat!(
     "SELECT EXISTS(SELECT 1 FROM calendars WHERE enabled = 1 AND deleted_at IS NULL) AS connected,
         e.* FROM (SELECT 1) LEFT JOIN (
-    SELECT e.id, substr(e.title,1,4096) AS title, e.started_at, e.ended_at, e.is_all_day,
+    SELECT e.id, CAST(substr(e.title,1,4096) AS BLOB) AS title, e.started_at, e.ended_at, e.is_all_day,
         e.tracking_id_event AS tracking, e.recurrence_series_id AS series,
         COALESCE(c.color,'') AS color, trim(e.meeting_link) <> '' AS has_link,
         e.participants_json AS participants
@@ -108,7 +108,11 @@ pub fn load_events(
     runtime.read(cancel, move |services| async move {
         let rows = services
             .executor
-            .execute(EVENT_QUERY.into(), vec![Value::from(today.to_string())])
+            .execute_for_display(
+                EVENT_QUERY.into(),
+                vec![Value::from(today.to_string())],
+                "title",
+            )
             .await
             .map_err(failure)?;
         Ok(EventWindow {
