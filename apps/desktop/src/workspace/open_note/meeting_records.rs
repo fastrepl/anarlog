@@ -121,7 +121,7 @@ impl MeetingRecords {
             self.requested.remove(&id);
             return;
         }
-        if self.sources.contains_key(&id) || self.requested.contains_key(&id) {
+        if self.requested.contains_key(&id) {
             return;
         }
         let cancel = CancellationToken::new();
@@ -133,6 +133,7 @@ impl MeetingRecords {
             let result = attachments.resolve(session, id.clone(), cancel).await;
             let _ = this.update(cx, |this, cx| {
                 if let Ok(preview) = result {
+                    this.requested.remove(&id);
                     this.sources.insert(id, preview.path);
                     cx.notify();
                 }
@@ -175,7 +176,7 @@ fn picture(
         move |bounds, window, cx| {
             let view = window.content_mask().bounds;
             let in_view = bounds.intersects(&view.dilate(view.size.height));
-            let Some(path) = path else {
+            let Some(path) = path.filter(|path| path.is_file()) else {
                 let _ = records.update(cx, |records, cx| records.resolve(id, in_view, cx));
                 return None;
             };
@@ -408,6 +409,94 @@ mod tests {
                 .collect();
             assert_eq!((chat, screens), (newest("m"), newest("a")));
         });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    struct Note(gpui::Entity<MeetingRecords>, gpui::ScrollHandle);
+
+    impl Render for Note {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("note")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.1)
+                .child(self.0.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn a_picture_is_looked_up_one_screenful_early_and_dropped_once_it_is_far(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (profile, runtime) = crate::workspace::calendar::tests::library(cx);
+        let attachments = AttachmentService::new(runtime.clone(), profile.path().join("vault"));
+        let records = cx.new(|cx| {
+            let mut records =
+                MeetingRecords::new(runtime.clone(), attachments, SessionId("s".into()), cx);
+            records
+                .sources
+                .insert("a1".into(), Arc::new("moved".into()));
+            records._watches = [Task::ready(()), Task::ready(())];
+            records
+        });
+        let rows = |count: usize| {
+            (0..count)
+                .map(|i| {
+                    let body = json!({ "attachmentId": format!("a{i}"), "capturedAt": "" });
+                    json!({ "id": format!("s{i}"), "body": body.to_string() })
+                })
+                .collect::<Vec<_>>()
+        };
+        records.update(cx, |records, cx| records.replace_screens(&rows(100), cx));
+
+        let scroll = gpui::ScrollHandle::new();
+        let view = Note(records.clone(), scroll.clone());
+        let (_, cx) = cx.add_window_view(|_, _| view);
+        cx.simulate_resize(gpui::size(px(800.), px(400.)));
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            })
+        };
+        let requested = |cx: &mut gpui::VisualTestContext| {
+            records.read_with(cx, |records, _| {
+                let mut ids: Vec<usize> = records
+                    .requested
+                    .keys()
+                    .map(|id| id[1..].parse().unwrap())
+                    .collect();
+                ids.sort();
+                ids
+            })
+        };
+        let hold = |id: &str, cx: &mut gpui::VisualTestContext| {
+            let token = CancellationToken::new();
+            let held = token.clone().drop_guard();
+            records.update(cx, |records, _| records.requested.insert(id.into(), held));
+            token
+        };
+
+        draw(cx);
+        assert_eq!(requested(cx), (0..8).collect::<Vec<_>>());
+
+        let far = hold("a0", cx);
+        scroll.set_offset(gpui::point(px(0.), px(-5000.)));
+        draw(cx);
+        assert!(far.is_cancelled());
+        let middle = requested(cx);
+        assert!(middle[0] > 8 && middle.len() < 14, "{middle:?}");
+
+        let refreshed = hold("a50", cx);
+        records.update(cx, |records, cx| records.replace_screens(&rows(99), cx));
+        assert!(refreshed.is_cancelled());
+
+        let left = hold("a50", cx);
+        cx.update(|window, _| window.remove_window());
+        drop(records);
+        gpui::TestAppContext::update(cx, |_| {});
+        assert!(left.is_cancelled());
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
