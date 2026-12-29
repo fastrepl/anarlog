@@ -303,12 +303,15 @@ pub(super) fn release(
             .rows_affected();
         let mut words = None;
         if captures == 0 {
-            words = Some(super::upload::current_words(&services, &id).await);
-            sqlx::query("DELETE FROM app_settings WHERE id = ?")
-                .bind(setting(&id))
-                .execute(pool)
-                .await
-                .map_err(failure)?;
+            let current = super::upload::current_words(&services, &id).await;
+            if current.is_ok() {
+                sqlx::query("DELETE FROM app_settings WHERE id = ?")
+                    .bind(setting(&id))
+                    .execute(pool)
+                    .await
+                    .map_err(failure)?;
+            }
+            words = Some(current);
         } else {
             sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json")
                 .bind(setting(&id))
@@ -440,6 +443,46 @@ mod tests {
             waiting(&runtime, &session).await.unwrap(),
             "a Retry that the app quit during must wait to be pressed again"
         );
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_saved_recording_keeps_its_retry_when_the_original_cannot_be_read() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("resend.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = runtime
+            .create_note("Budget".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        sent(&session, SAVED_AUDIO);
+        hold(&runtime, &session);
+        runtime
+            .submit(|services| async move {
+                sqlx::query("ALTER TABLE transcripts RENAME TO moved_transcripts")
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let released = release(&runtime, &session).unwrap().receive().await;
+        assert!(matches!(
+            released,
+            Ok(Some(Retry::SavedAudio { words: Err(_) }))
+        ));
+        forget(&session);
+        assert!(waiting(&runtime, &session).await.unwrap());
         runtime.shutdown().await.unwrap();
     }
 }
