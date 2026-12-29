@@ -46,7 +46,8 @@ pub fn carry_manual_names(
             lose(&mut unmatched, "");
         }
         let mut owners = manual_owners(&assignments, &previous);
-        let anywhere = same_audio(previous.iter(), &next, &heard, |_, _| true);
+        let anywhere = same_audio(previous.iter(), &next, &heard, |_, _| true)
+            && !(sources.len() == 1 && fits_later(&previous, &next, &heard));
         let whole = same_audio(previous.iter(), &next, &heard, compatible);
         let aligned = [MIC_CHANNEL, REMOTE_CHANNEL, MIXED_CHANNEL].map(|channel| {
             let said = previous.iter().filter(|word| word.channel == channel);
@@ -1770,5 +1771,19 @@ mod tests {
         unmatched.sort();
         assert_eq!(shown, "- - -");
         assert_eq!(unmatched, ["ben", "me"]);
+    }
+
+    #[test]
+    fn a_lone_part_whose_words_fit_as_well_later_gives_nobody_its_names() {
+        let said = [("hello", 0, 400, REMOTE, Some(0))];
+        let old = named(transcript("o", &said), &[voice("ana", REMOTE, Some(0))]);
+        let mut next = vec![said[0], ("thanks", 1_000, 1_400, REMOTE, Some(0))];
+        let (shown, unmatched, _) = carry(std::slice::from_ref(&old), &transcript("n", &next));
+        assert_eq!((shown.as_str(), unmatched.len()), ("ana -", 0));
+
+        next.push(("hello", 60_000, 60_400, REMOTE, Some(0)));
+        let (shown, unmatched, _) = carry(&[old], &transcript("n", &next));
+        assert_eq!(shown, "- - -");
+        assert_eq!(unmatched, ["ana"]);
     }
 }
