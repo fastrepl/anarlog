@@ -450,7 +450,9 @@ pub fn service_error_for(
             "Unsupported: {reason}",
             &[("reason", &t_for(locale, reason))],
         ),
-        ServiceError::Failed(message) => message_resolved_for(locale, message),
+        ServiceError::Failed(message) | ServiceError::NotStarted(message) => {
+            message_resolved_for(locale, message)
+        }
     }
 }
 
@@ -817,7 +819,7 @@ pub fn action_error_or(
     use desktop_runtime::ServiceError;
     let message = match error {
         ServiceError::Unsupported(_) => return service_error(error, cx),
-        ServiceError::Busy | ServiceError::Cancelled => fallback,
+        ServiceError::Busy | ServiceError::Cancelled | ServiceError::NotStarted(_) => fallback,
         ServiceError::Closed => {
             "Something went wrong. Copy any unsaved text, then restart Anarlog."
         }
@@ -839,7 +841,8 @@ pub fn action_error_or(
     tf_resolved(message, &[], cx)
 }
 
-const UNSAVED_TEXT: &str = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+pub(crate) const UNSAVED_TEXT: &str =
+    "What you typed isn't saved yet. Copy it before you close Anarlog.";
 
 pub fn unsaved_text_error(
     error: &desktop_runtime::ServiceError,

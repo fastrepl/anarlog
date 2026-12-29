@@ -10,12 +10,14 @@ use gpui::{
 };
 
 use crate::{
+    application::toasts,
     chat::{
         ChatView,
         state::{ChatEvent, ChatMode},
     },
     contracts::{EditorEvent, EditorInit, LaneContext, WorkspaceEvent},
-    editor::{EditorPane, EditorReadOnlyReason, menu::EditorRequest},
+    editor::{EditorPane, EditorReadOnlyReason, FLUSH_NOT_READY, menu::EditorRequest},
+    i18n::{UNSAVED_TEXT, action_error_or, message_resolved, service_error, tf_resolved},
     ui::theme::{system_font, theme},
     workspace::{NoteEvent, NoteView, WorkspaceView, navigation::Route},
 };
@@ -28,6 +30,14 @@ enum CloseState {
     Flushing,
 }
 
+#[derive(Clone, Copy)]
+enum CloseHold {
+    Title,
+    PausedTitle,
+    Version,
+    Draft,
+}
+
 pub struct NoteWindow {
     id: SessionId,
     window: gpui::AnyWindowHandle,
@@ -37,13 +47,12 @@ pub struct NoteWindow {
     note: Entity<NoteView>,
     editor: Option<Entity<EditorPane>>,
     chat: Entity<ChatView>,
-    toasts: Entity<crate::application::toasts::Toasts>,
+    toasts: Entity<toasts::Toasts>,
     focus: FocusHandle,
     restore_focus: Option<FocusHandle>,
     close_state: CloseState,
     paused: bool,
-    status: &'static str,
-    status_error: String,
+    close_warning: Option<(gpui::SharedString, CloseHold)>,
     widened: Option<Pixels>,
     title: std::sync::Arc<str>,
     editor_subscriptions: Vec<Subscription>,
@@ -84,7 +93,7 @@ impl NoteWindow {
             note.set_standalone(main.as_ref(), cx);
             note
         });
-        let toasts = crate::application::toasts::window_stack(window.window_handle(), cx);
+        let toasts = toasts::window_stack(window.window_handle(), cx);
         let chat = cx.new(|cx| {
             let mut chat = ChatView::new(runtime.clone(), workspace, cx);
             chat.set_note(note.downgrade());
@@ -105,6 +114,7 @@ impl NoteWindow {
                     this.focus.focus(window, cx);
                 }
             }),
+            cx.observe(&note, |this, _, cx| this.clear_settled_close_warning(cx)),
             cx.observe_in(&chat, window, |this, _, window, cx| {
                 this.fit_right_panel(window, cx)
             }),
@@ -125,16 +135,27 @@ impl NoteWindow {
                 |this, _, event: &NoteEvent, window, cx| match event {
                     NoteEvent::TitleUpdated(session) => {
                         this.title = session.summary.title.clone();
+                        this.clear_settled_close_warning(cx);
                         window.set_window_title(window_title(&this.title, cx));
                         if this.close_state == CloseState::WaitingForTitle {
                             this.close_state = CloseState::Open;
-                            this.close(window, cx);
+                            let quitting = this
+                                .app
+                                .as_ref()
+                                .and_then(|app| app.upgrade())
+                                .is_some_and(|app| app.read(cx).is_quitting());
+                            if !quitting {
+                                this.close(window, cx);
+                            }
                         }
                     }
                     NoteEvent::RenameFailed if this.close_state == CloseState::WaitingForTitle => {
                         this.close_state = CloseState::Open;
-                        this.status = "Close paused; the title was not saved.";
-                        cx.notify();
+                        this.show_close_warning(
+                            CloseHold::Title,
+                            message_resolved("Close paused; the title was not saved.", cx),
+                            cx,
+                        );
                     }
                     NoteEvent::Request(_) | NoteEvent::OpenTemplates | NoteEvent::Open(_) => {
                         cx.emit(event.clone())
@@ -169,8 +190,7 @@ impl NoteWindow {
             restore_focus: None,
             close_state: CloseState::Open,
             paused: false,
-            status: "",
-            status_error: String::new(),
+            close_warning: None,
             widened: None,
             title,
             editor_subscriptions: Vec::new(),
@@ -217,6 +237,7 @@ impl NoteWindow {
                     editor
                 });
                 self.editor_subscriptions = vec![
+                    cx.observe(&editor, |this, _, cx| this.clear_settled_close_warning(cx)),
                     cx.subscribe(&editor, |this, _, event: &EditorEvent, cx| {
                         if matches!(event, EditorEvent::Typed) {
                             this.chat.update(cx, |chat, cx| chat.memo_typed(cx));
@@ -326,6 +347,7 @@ impl NoteWindow {
 
     pub fn resume(&mut self, cx: &mut Context<Self>) {
         self.paused = false;
+        self.clear_settled_close_warning(cx);
         self.sync_input_blocked(cx);
         self.unlock_read_only(EditorReadOnlyReason::WritersPaused, cx);
         cx.notify();
@@ -380,8 +402,95 @@ impl NoteWindow {
     }
 
     #[cfg(test)]
-    pub(crate) fn status(&self) -> &str {
-        self.status
+    pub(crate) fn close_warning(&self, cx: &gpui::App) -> Option<String> {
+        self.toasts
+            .read(cx)
+            .message(&self.close_warning.as_ref()?.0)
+    }
+
+    fn has_unsaved_draft(&self, cx: &gpui::App) -> bool {
+        let note = self.note.read(cx);
+        note.has_unsaved_title(cx)
+            || note.has_unsaved_summary(cx)
+            || note.has_unsaved_transcript(cx)
+            || self
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.read(cx).is_dirty())
+    }
+
+    fn show_flush_refused(
+        &mut self,
+        error: &ServiceError,
+        revealed_transcript: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let unsaved = self.has_unsaved_draft(cx);
+        let not_ready =
+            matches!(error, ServiceError::Failed(message) if message.as_ref() == FLUSH_NOT_READY);
+        let load_failed = self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| editor.read(cx).load_failed());
+        let reason = match (unsaved, not_ready) {
+            (true, true) => service_error(error, cx),
+            (true, false) => action_error_or(error, UNSAVED_TEXT, cx),
+            (false, true) if load_failed => message_resolved("This note is unavailable.", cx),
+            (false, true) => message_resolved("The note is still loading.", cx),
+            (false, false) => action_error_or(error, "Something went wrong. Try again.", cx),
+        };
+        let warning = if unsaved {
+            let template = if revealed_transcript {
+                "Close paused; review transcript draft: {error}"
+            } else {
+                "Close paused; draft retained: {error}"
+            };
+            tf_resolved(template, &[("error", &reason.0)], cx)
+        } else {
+            reason
+        };
+        self.show_close_warning(CloseHold::Draft, warning, cx);
+    }
+
+    fn show_close_warning(
+        &mut self,
+        hold: CloseHold,
+        (message, locale): (String, &'static str),
+        cx: &mut Context<Self>,
+    ) {
+        let warning = toasts::Toast::error(message).locale(locale);
+        self.clear_close_warning(cx);
+        self.close_warning = Some((warning.id_ref().clone(), hold));
+        toasts::show_in(&self.toasts, warning, cx);
+    }
+
+    fn clear_close_warning(&mut self, cx: &mut Context<Self>) {
+        if let Some((warning, _)) = self.close_warning.take() {
+            self.toasts
+                .update(cx, |toasts, cx| toasts.close(warning, cx));
+        }
+    }
+
+    fn clear_settled_close_warning(&mut self, cx: &mut Context<Self>) {
+        let Some((_, hold)) = &self.close_warning else {
+            return;
+        };
+        let note = self.note.read(cx);
+        let holds = match hold {
+            CloseHold::Title => note.has_unsaved_title(cx),
+            CloseHold::PausedTitle => self.paused && note.has_unsaved_title(cx),
+            CloseHold::Version => note.is_versions_busy(),
+            CloseHold::Draft => {
+                self.has_unsaved_draft(cx)
+                    || self
+                        .editor
+                        .as_ref()
+                        .is_some_and(|editor| !editor.read(cx).is_loaded())
+            }
+        };
+        if !holds {
+            self.clear_close_warning(cx);
+        }
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -389,14 +498,26 @@ impl NoteWindow {
             return;
         }
         if self.note.read(cx).is_versions_busy() {
-            self.status = "Close paused; finish resolving or restoring this note first.";
-            cx.notify();
+            self.show_close_warning(
+                CloseHold::Version,
+                message_resolved(
+                    "Close paused; finish resolving or restoring this note first.",
+                    cx,
+                ),
+                cx,
+            );
             return;
         }
         if self.note.read(cx).has_unsaved_title(cx) {
             if self.paused {
-                self.status = "Close paused; writers are paused with an unsaved title.";
-                cx.notify();
+                self.show_close_warning(
+                    CloseHold::PausedTitle,
+                    message_resolved(
+                        "Close paused; writers are paused with an unsaved title.",
+                        cx,
+                    ),
+                    cx,
+                );
                 return;
             }
             self.close_state = CloseState::WaitingForTitle;
@@ -405,28 +526,27 @@ impl NoteWindow {
         }
         self.close_state = CloseState::Flushing;
         self.sync_input_blocked(cx);
-        self.status = "";
         cx.notify();
         let flush = self.flush_with_lock(Some(EditorReadOnlyReason::WindowClosing), cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = flush.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.close_state = CloseState::Open;
+                this.unlock_read_only(EditorReadOnlyReason::WindowClosing, cx);
                 match result {
+                    Ok(()) if this.note.read(cx).has_unsaved_title(cx) => {
+                        this.sync_input_blocked(cx);
+                        this.close(window, cx);
+                    }
                     Ok(()) => {
                         crate::ui::a11y::set_window_input_blocked(this.window, false, cx);
                         window.remove_window();
                     }
                     Err(error) => {
-                        this.unlock_read_only(EditorReadOnlyReason::WindowClosing, cx);
                         this.sync_input_blocked(cx);
                         let revealed_transcript = this.reveal_transcript_conflict(cx);
-                        this.status = if revealed_transcript {
-                            "Close paused; review transcript draft: {error}"
-                        } else {
-                            "Close paused; draft retained: {error}"
-                        };
-                        this.status_error = error.to_string();
+                        tracing::debug!(%error, "note window kept open");
+                        this.show_flush_refused(&error, revealed_transcript, cx);
                         cx.notify();
                     }
                 }
@@ -590,22 +710,6 @@ impl Render for NoteWindow {
                                         .border_color(colors.border)
                                 })
                                 .child(div().flex_1().min_h_0().child(self.note.clone()))
-                                .when(!self.status.is_empty(), |card| {
-                                    let locale = crate::i18n::current_locale(cx);
-                                    let error = crate::i18n::t_for(locale, &self.status_error);
-                                    card.child(
-                                        div()
-                                            .px_3()
-                                            .py_1()
-                                            .text_xs()
-                                            .text_color(colors.muted_foreground)
-                                            .child(crate::i18n::tf_for(
-                                                locale,
-                                                self.status,
-                                                &[("error", &error)],
-                                            )),
-                                    )
-                                })
                                 .children(overlay),
                         )
                         .children(chat_panel)
@@ -829,8 +933,11 @@ mod tests {
 
         note_window.update_in(cx, |win, window, cx| win.close(window, cx));
         settle(cx, |cx| {
-            note_window.read_with(cx, |win, _| {
-                win.close_state == CloseState::Open && win.status.contains("Close paused")
+            note_window.read_with(cx, |win, cx| {
+                win.close_state == CloseState::Open
+                    && win
+                        .close_warning(cx)
+                        .is_some_and(|warning| warning.contains("Close paused"))
             })
         });
         note_window.update_in(cx, |win, window, cx| {
@@ -884,6 +991,92 @@ mod tests {
         });
 
         drop((editor, note_window));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_refused_close_gives_the_reason_without_the_storage_error(cx: &mut TestAppContext) {
+        let (_directory, runtime, note_window, cx) = standalone(cx);
+        let refused = |cx: &mut gpui::VisualTestContext| {
+            note_window.update_in(cx, |win, window, cx| {
+                win.clear_close_warning(cx);
+                win.close(window, cx);
+            });
+            settle(cx, |cx| {
+                note_window.read_with(cx, |win, cx| win.close_warning(cx).is_some())
+            });
+            note_window
+                .read_with(cx, |win, cx| win.close_warning(cx))
+                .unwrap()
+        };
+        let run = |statement: &'static str| {
+            block_on(
+                runtime
+                    .submit(move |services| async move {
+                        sqlx::raw_sql(statement)
+                            .execute(services.db.pool())
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                        Ok(())
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+        };
+
+        settle(cx, |cx| {
+            note_window.read_with(cx, |win, cx| win.is_editor_loaded(cx))
+        });
+
+        let editor = note_window.read_with(cx, |win, _| win.editor().unwrap());
+        editor.update_in(cx, |editor, window, cx| {
+            editor.replace_and_mark_text_in_range(None, "\u{d55c}", None, window, cx);
+        });
+        assert_eq!(
+            refused(cx),
+            "Close paused; draft retained: Finish composition and loading before flushing the editor"
+        );
+
+        run(
+            "CREATE TRIGGER refuse_text BEFORE UPDATE ON session_documents
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
+        );
+        editor.update_in(cx, |editor, window, cx| editor.unmark_text(window, cx));
+        assert_eq!(
+            refused(cx),
+            "Close paused; draft retained: Your disk is full. Free up some space, then try again."
+        );
+
+        let note = note_window.read_with(cx, |win, _| win.note());
+        note.update(cx, |note, cx| {
+            note.edit_title_draft("Renamed".into(), cx);
+            note.rename(cx);
+        });
+        settle(cx, |cx| {
+            note_window.read_with(cx, |win, _| win.title.as_ref() == "Renamed")
+        });
+        assert!(note_window.read_with(cx, |win, cx| win.close_warning(cx).is_some()));
+
+        run("DROP TRIGGER refuse_text");
+        editor.update(cx, |editor, cx| editor.retry_save(cx));
+        settle(cx, |cx| {
+            note_window.read_with(cx, |win, cx| win.close_warning(cx).is_none())
+        });
+        assert!(!editor.read_with(cx, |editor, _| editor.is_dirty()));
+
+        note_window.update_in(cx, |win, window, cx| {
+            drop(win.pause(cx));
+            note.update(cx, |note, cx| note.edit_title_draft("Paused".into(), cx));
+            win.close(window, cx);
+            assert_eq!(
+                win.close_warning(cx).as_deref(),
+                Some("Close paused; writers are paused with an unsaved title.")
+            );
+            win.resume(cx);
+            assert!(win.close_warning(cx).is_none());
+        });
+        drop((editor, note, note_window));
         block_on(runtime.shutdown()).unwrap();
     }
 
@@ -1061,7 +1254,7 @@ mod tests {
                 assert_eq!(win.close_state, CloseState::Open);
                 assert!(!win.input_blocked());
                 assert!(!crate::ui::a11y::is_window_input_blocked(window, cx));
-                assert!(!win.status.is_empty());
+                assert!(win.close_warning(cx).is_some());
             })
             .unwrap();
         assert!(!cx.read(|cx| {

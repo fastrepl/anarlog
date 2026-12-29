@@ -677,7 +677,7 @@ fn small_text(text: impl Into<SharedString>, color: gpui::Hsla) -> Div {
 }
 
 impl SyncView {
-    fn status_section(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+    fn status_section(&self, narrow: bool, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let state = self.state();
         let preferred = match self.pending {
             Some(Pending::Toggle(value)) => value,
@@ -731,6 +731,7 @@ impl SyncView {
         let waiting = block == Some(&SyncBlock::ApprovalPending);
         let cloud_sync = i18n::t_resolved("Cloud sync", cx);
         let sync_now = i18n::t_resolved("Sync now", cx);
+        let recovery = i18n::t_resolved("Use recovery key instead", cx);
         let code = approval_code.filter(|_| waiting);
         let idle = self.pending.is_none();
         let approval_button = |id: &'static str,
@@ -830,6 +831,7 @@ impl SyncView {
                                         view.child(
                                             div()
                                                 .mt_3()
+                                                .when(narrow, |view| view.mr(px(-50.)))
                                                 .flex()
                                                 .flex_wrap()
                                                 .gap_2()
@@ -879,18 +881,16 @@ impl SyncView {
                                                     ))
                                                 })
                                                 .child(
-                                                    button(
-                                                        "use-recovery-key",
-                                                        i18n::t_resolved(
-                                                            "Use recovery key instead",
-                                                            cx,
+                                                    controls::wrapping_label(
+                                                        Button::new(
+                                                            "use-recovery-key",
+                                                            Variant::Outline,
+                                                            colors,
                                                         ),
-                                                        Variant::Outline,
-                                                        true,
-                                                        None,
-                                                        true,
-                                                        colors,
+                                                        recovery.text,
                                                     )
+                                                    .a11y_language(recovery.locale)
+                                                    .a11y_press_when_uncovered()
                                                     .on_click(cx.listener(|this, _, _, cx| {
                                                         this.open_setup(cx)
                                                     })),
@@ -1809,7 +1809,8 @@ impl Render for SyncView {
             );
             controls::lock_banner(text.text, &colors).a11y_language(text.locale)
         });
-        let status = self.status_section(&colors, cx);
+        let narrow = window.viewport_size().width < px(640.);
+        let status = self.status_section(narrow, &colors, cx);
         let devices = self.devices_section(&colors, cx);
         let dialog = self.dialogs(window, &colors, cx);
         div()

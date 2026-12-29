@@ -7804,6 +7804,155 @@ fn failed_title_summary_and_conflict_actions_hide_database_text_and_can_be_retri
     });
 }
 
+#[test]
+fn a_note_window_announces_every_close_refused_until_the_title_saves() {
+    use gpui::{
+        AppContext as _,
+        accesskit::{Action, ActionData, ActionRequest, NodeId, TreeId},
+    };
+
+    const REFUSED: &str = "Close paused; the title was not saved.";
+    const UNSAVED: &str = "Close paused; draft retained: What you typed isn't saved yet. Copy it before you close Anarlog.";
+
+    let app = Harness::start();
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |_, cx| {
+                    cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                        SessionId("s-sync".into()),
+                    ))
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let main: gpui::AnyWindowHandle = app.window.into();
+    let note = app
+        .app
+        .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+        .expect("the note window");
+    let act = |target_node: NodeId, action: Action, data: Option<ActionData>| {
+        let state = app.platform.window(note);
+        (state.borrow().callbacks.as_ref().unwrap().action)(ActionRequest {
+            action,
+            target_tree: TreeId::ROOT,
+            target_node,
+            data,
+        });
+        app.platform.dispatcher.run_until_parked();
+    };
+    let close = || {
+        let memo = app.window_tree(note).root().items(Role::MultilineTextInput)[0].id;
+        act(memo, Action::Focus, None);
+        app.app.update(|cx| {
+            cx.update_window(note, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_keystroke(gpui::Keystroke::parse("escape").unwrap(), cx);
+            })
+            .unwrap()
+        });
+    };
+    let refused = |warning: &str, earlier: Option<NodeId>| {
+        for _ in 0..50 {
+            futures::executor::block_on(app.runtime.flush().unwrap().receive()).unwrap();
+            app.platform.dispatcher.run_until_parked();
+            let tree = app.window_tree(note);
+            let alerts = tree
+                .root()
+                .items(Role::Alert)
+                .into_iter()
+                .filter(|alert| alert.label() == warning)
+                .map(|alert| alert.id)
+                .collect::<Vec<_>>();
+            if let [alert] = alerts[..]
+                && Some(alert) != earlier
+            {
+                return alert;
+            }
+        }
+        panic!(
+            "the refused close was never announced:\n{}",
+            app.window_tree(note).outline()
+        );
+    };
+
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_title BEFORE UPDATE OF title ON sessions
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    let title = app
+        .window_tree(note)
+        .find(Role::TextInput, "Session title")
+        .id;
+    act(
+        title,
+        Action::SetValue,
+        Some(ActionData::Value("Mine".into())),
+    );
+    close();
+    let first = refused(REFUSED, None);
+    close();
+    refused(REFUSED, Some(first));
+    let tree = app.window_tree(note);
+    let draft = tree.find(Role::TextInput, "Session title");
+    assert_eq!(draft.value(), Some("Mine"));
+
+    run_sql(&app, "DROP TRIGGER fail_title;");
+    act(tree.find(Role::Button, "Retry").id, Action::Click, None);
+    app.until("the saved title", |_| {
+        (app.platform.window(note).borrow().title == "Mine").then_some(())
+    });
+    assert!(
+        app.window_tree(note)
+            .try_find(Role::Alert, REFUSED)
+            .is_none()
+    );
+
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_text BEFORE UPDATE ON session_documents
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    let memo = app.window_tree(note).root().items(Role::MultilineTextInput)[0].id;
+    act(
+        memo,
+        Action::SetValue,
+        Some(ActionData::Value("Kept".into())),
+    );
+    close();
+    let first = refused(UNSAVED, None);
+    close();
+    refused(UNSAVED, Some(first));
+    let tree = app.window_tree(note);
+    assert!(!tree.outline().contains("no such column"));
+    run_sql(&app, "DROP TRIGGER fail_text;");
+    act(
+        tree.find(Role::Button, "Unsaved · Retry save").id,
+        Action::Click,
+        None,
+    );
+    app.until("the saved text", |_| {
+        app.window_tree(note)
+            .try_find(Role::Alert, UNSAVED)
+            .is_none()
+            .then_some(())
+    });
+
+    act(
+        title,
+        Action::SetValue,
+        Some(ActionData::Value("Ours".into())),
+    );
+    close();
+    app.until("the note window to close", |_| {
+        app.app
+            .update(|cx| !cx.windows().contains(&note))
+            .then_some(())
+    });
+}
+
 fn hold_runtime(app: &Harness) -> impl FnOnce() {
     let (release, held) = futures::channel::oneshot::channel::<()>();
     let hold = app
@@ -7967,6 +8116,199 @@ fn save_warnings_beside_a_draft_are_read_without_repeating_alerts_or_database_te
         .map(|_| ())
     });
     recovered(&app, not_loaded);
+}
+
+fn announced_as_new(app: &Harness, text: &str, seen: &mut Vec<gpui::accesskit::NodeId>) {
+    let id = app.until("a notice with an ID not seen before", |tree| {
+        let notices = tree.root().items(Role::Status);
+        let notice = notices.into_iter().find(|item| item.label() == text)?;
+        assert_eq!(notice.raw().live(), Some(gpui::accesskit::Live::Polite));
+        (!seen.contains(&notice.id)).then_some(notice.id)
+    });
+    seen.push(id);
+}
+
+#[test]
+fn each_save_conflict_in_a_note_is_announced_once() {
+    const NOTICE: &str = "This note was changed somewhere else while you were editing. Your edits are not saved yet.";
+    const ELSEWHERE: &str = "DROP TRIGGER IF EXISTS hold_text;
+         UPDATE session_documents
+         SET body = json_set(body, '$.content[0].content[0].text', 'Elsewhere ' || hex(randomblob(4))),
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', max(updated_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), '+0.001 seconds')
+         WHERE id IN ('s-hiring', 's-pricing', 's-critique-summary');";
+    let app = Harness::start();
+    run_sql(
+        &app,
+        r#"INSERT INTO session_documents (id, session_id, kind, body_format, body)
+           SELECT id, id, 'note', 'prosemirror_json',
+             '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Mine"}]}]}'
+           FROM sessions WHERE id IN ('s-hiring', 's-pricing');"#,
+    );
+    let notices = || {
+        app.tree()
+            .root()
+            .items(Role::Status)
+            .into_iter()
+            .filter(|item| item.label() == NOTICE)
+            .map(|item| item.id)
+            .collect::<Vec<_>>()
+    };
+
+    let open = |session: &str| app.open(Route::Session(SessionId(session.into())));
+    let start_conflict = |session, seen: &mut Vec<_>| {
+        open(session);
+        app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+        run_sql(
+            &app,
+            "CREATE TRIGGER hold_text BEFORE UPDATE ON session_documents
+             BEGIN SELECT RAISE(ABORT, 'held'); END;",
+        );
+        app.keys(&["down", "h"]);
+        let retry = app.until("the draft held back", |tree| {
+            tree.try_find(Role::Button, "Unsaved · Retry save")
+                .map(|retry| retry.id)
+        });
+        run_sql(&app, ELSEWHERE);
+        app.press(retry);
+        announced_as_new(&app, NOTICE, seen);
+        [*seen.last().unwrap()]
+    };
+
+    let mut seen = Vec::new();
+    for (session, action) in [
+        ("s-hiring", "Keep this version"),
+        ("s-hiring", "Use the other version"),
+        ("s-hiring", "Keep this version"),
+        ("s-critique", "Keep this version"),
+        ("s-critique", "Keep this version"),
+    ] {
+        let shown = start_conflict(session, &mut seen);
+        let focus = app.tree().focus;
+
+        app.keys(&["down", "i"]);
+        assert_eq!(notices(), shown, "typing");
+        run_sql(&app, ELSEWHERE);
+        assert_eq!(notices(), shown, "a newer version elsewhere");
+        assert_eq!(app.tree().focus, focus);
+
+        app.press(app.tree().find(Role::Button, action).id);
+        app.until("the settled conflict", |_| {
+            notices().is_empty().then_some(())
+        });
+    }
+
+    let hiring = start_conflict("s-hiring", &mut seen);
+    start_conflict("s-pricing", &mut seen);
+    open("s-hiring");
+    app.until("the same conflict after another note", |_| {
+        (notices() == hiring).then_some(())
+    });
+}
+
+#[test]
+fn each_version_kept_from_another_device_is_announced_once() {
+    const NOTICE: &str = "Also edited on another device";
+    const KEPT: &str = "INSERT INTO e2ee_field_conflicts
+           (id, table_name, row_id, field_name, edited_at_ms, value_json)
+         SELECT 'kept-' || count(*), 'sessions', 's-hiring', 'title', -count(*), '\"Theirs\"'
+         FROM e2ee_field_conflicts;";
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        run_sql(&app, KEPT);
+        announced_as_new(&app, NOTICE, &mut seen);
+        run_sql(&app, KEPT);
+        assert_eq!(
+            app.tree().find(Role::Status, NOTICE).id,
+            *seen.last().unwrap(),
+            "another version while the notice is up"
+        );
+        app.press(app.tree().find(Role::Button, "Dismiss").id);
+        app.until("the dismissed notice", |tree| {
+            tree.try_find(Role::Status, NOTICE).is_none().then_some(())
+        });
+    }
+}
+
+#[test]
+fn every_quit_refused_by_unsaved_text_is_announced_once() {
+    use desktop_gpui::i18n;
+    use gpui::accesskit::{Live, NodeId};
+
+    let unsaved = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+    for locale in ["en", "ko"] {
+        let (reason, _) = i18n::tf_resolved_for(locale, unsaved, &[]);
+        let (paused, _) =
+            i18n::tf_resolved_for(locale, "Quit paused: {error}", &[("error", &reason)]);
+        let app = Harness::start();
+        app.app.update(|cx| i18n::set_locale(locale, cx));
+        app.open(Route::Session(SessionId("s-hiring".into())));
+        run_sql(
+            &app,
+            "CREATE TRIGGER fail_text BEFORE UPDATE ON session_documents
+             BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+        );
+        app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+        app.keys(&["h", "i"]);
+        let quit = |app: &Harness| {
+            app.app.update(|cx| {
+                app.window
+                    .update(cx, |root, _, cx| root.request_quit(cx))
+                    .unwrap()
+            })
+        };
+        let refused = |previous: &[NodeId]| {
+            app.until("the refused quit", |tree| {
+                assert!(!tree.outline().contains("no such"), "{}", tree.outline());
+                let alerts = tree.root().items(Role::Alert);
+                let [alert] = alerts[..] else {
+                    return None;
+                };
+                (alert.label() == paused && !previous.contains(&alert.id)).then(|| {
+                    assert_eq!(alert.effective_language(), Some(locale));
+                    assert_eq!(alert.raw().live(), Some(Live::Assertive));
+                    alert.id
+                })
+            })
+        };
+        let focus = app.tree().focus;
+
+        quit(&app);
+        let first = refused(&[]);
+        assert_eq!(refused(&[]), first, "one quit is one alert");
+        quit(&app);
+        quit(&app);
+        let second = refused(&[first]);
+        assert_eq!(refused(&[]), second);
+        let dismiss = i18n::t_for(locale, "Dismiss");
+        app.press(app.tree().find(Role::Button, &dismiss).id);
+        app.until("the dismissed notice", |tree| {
+            tree.root().items(Role::Alert).is_empty().then_some(())
+        });
+        quit(&app);
+        refused(&[first, second]);
+        assert_eq!(app.tree().focus, focus);
+
+        run_sql(&app, "DROP TRIGGER fail_text;");
+        quit(&app);
+        let closed = std::future::poll_fn(|_| {
+            if app.platform.quit.get() {
+                std::task::Poll::Ready(())
+            } else {
+                std::task::Poll::Pending
+            }
+        });
+        let tokio = tokio::runtime::Runtime::new().unwrap();
+        let _entered = tokio.enter();
+        app.app
+            .update(|cx| cx.foreground_executor().clone())
+            .block_test(tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                closed,
+            ))
+            .expect("the app quits once the text saves");
+    }
 }
 
 #[test]

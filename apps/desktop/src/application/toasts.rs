@@ -84,6 +84,7 @@ struct Countdown {
 #[derive(Clone)]
 pub struct Toast {
     id: SharedString,
+    alert: Option<u64>,
     message: SharedString,
     locale: &'static str,
     description: Option<SharedString>,
@@ -101,9 +102,9 @@ pub struct Toast {
 
 impl Toast {
     fn new(tone: Tone, message: impl Into<SharedString>, duration: Option<Duration>) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
-            id: format!("notification-{}", NEXT.fetch_add(1, Ordering::Relaxed) + 1).into(),
+            id: format!("notification-{}", Self::next()).into(),
+            alert: None,
             message: message.into(),
             locale: crate::i18n::SOURCE_LOCALE,
             description: None,
@@ -118,6 +119,11 @@ impl Toast {
             on_dismiss: None,
             on_timeout: None,
         }
+    }
+
+    fn next() -> u64 {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        NEXT.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     pub fn info(message: impl Into<SharedString>) -> Self {
@@ -145,6 +151,11 @@ impl Toast {
 
     pub fn id(mut self, id: impl Into<SharedString>) -> Self {
         self.id = id.into();
+        self
+    }
+
+    pub(super) fn announce_again(mut self) -> Self {
+        self.alert = Some(Self::next());
         self
     }
 
@@ -270,6 +281,14 @@ impl Toast {
 
     pub fn id_ref(&self) -> &SharedString {
         &self.id
+    }
+
+    fn element_id(&self) -> SharedString {
+        match self.alert {
+            Some(alert) => format!("toast-{}-{alert}", self.id),
+            None => format!("toast-{}", self.id),
+        }
+        .into()
     }
 }
 
@@ -529,12 +548,33 @@ pub fn dismiss(id: &str, cx: &mut App) {
 }
 
 pub(crate) fn relabel(id: &str, message: impl Into<Localized>, cx: &mut App) {
+    edit(
+        id,
+        |toast| (toast.message, toast.locale) = message.into().parts(),
+        cx,
+    );
+}
+
+pub(crate) fn relabel_action(id: &str, label: crate::i18n::LocalizedText, cx: &mut App) {
+    edit(
+        id,
+        |toast| {
+            if let Some(action) = &mut toast.action {
+                action.label = label.text.into();
+                action.locale = Some(label.locale);
+            }
+        },
+        cx,
+    );
+}
+
+fn edit(id: &str, change: impl FnOnce(&mut Toast), cx: &mut App) {
     let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
         return;
     };
     store.update(cx, |toasts, cx| {
         if let Some(item) = toasts.items.iter_mut().find(|item| item.toast.id == id) {
-            (item.toast.message, item.toast.locale) = message.into().parts();
+            change(&mut item.toast);
             cx.notify();
         }
     });
@@ -998,7 +1038,7 @@ impl Toasts {
         }));
     }
 
-    fn close(&mut self, id: SharedString, cx: &mut Context<Self>) {
+    pub(crate) fn close(&mut self, id: SharedString, cx: &mut Context<Self>) {
         if self.dismiss(&id, Instant::now()) {
             self.watch(cx);
             cx.notify();
@@ -1042,6 +1082,14 @@ impl Toasts {
     }
 
     #[cfg(test)]
+    pub(crate) fn message(&self, id: &str) -> Option<String> {
+        self.items
+            .iter()
+            .find(|item| item.toast.id.as_ref() == id && item.leaving.is_none())
+            .map(|item| item.toast.message.to_string())
+    }
+
+    #[cfg(test)]
     pub(crate) fn has_active_action(&self, id: &str) -> bool {
         self.items.iter().any(|item| {
             item.toast.id.as_ref() == id && item.leaving.is_none() && item.toast.action.is_some()
@@ -1067,12 +1115,7 @@ pub(crate) fn is_showing(id: &str, cx: &App) -> bool {
 
 #[cfg(test)]
 pub(crate) fn message(id: &str, cx: &App) -> Option<String> {
-    let store = cx.try_global::<ToastStore>()?.0.read(cx);
-    let item = store
-        .items
-        .iter()
-        .find(|item| item.toast.id.as_ref() == id && item.leaving.is_none())?;
-    Some(item.toast.message.to_string())
+    cx.try_global::<ToastStore>()?.0.read(cx).message(id)
 }
 
 #[cfg(test)]
@@ -1276,7 +1319,7 @@ impl Toasts {
         let offset = STACK_OFFSET * depth as f32;
         let inset = (depth as f32 * STACK_SCALE_STEP).min(0.12) / 2.;
         div()
-            .id(SharedString::from(format!("toast-{}", toast.id)))
+            .id(toast.element_id())
             .a11y_status_language(
                 toast.message.clone(),
                 toast.tone == Tone::Error,
@@ -1739,7 +1782,7 @@ impl Toasts {
             }
         };
         let card = div()
-            .id(SharedString::from(format!("toast-{id}")))
+            .id(toast.element_id())
             .when(!ghost, |card| {
                 card.a11y_status_language(
                     toast.message.clone(),
