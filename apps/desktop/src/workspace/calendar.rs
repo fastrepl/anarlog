@@ -1130,7 +1130,7 @@ pub fn open_event(
     event_id: Arc<str>,
     viewer: Option<Arc<str>>,
 ) -> Result<Reply<SessionId>> {
-    open_event_in(runtime, event_id, viewer, None)
+    open_event_in(runtime, event_id, viewer, None, false)
 }
 
 pub fn open_event_in(
@@ -1138,6 +1138,7 @@ pub fn open_event_in(
     event_id: Arc<str>,
     viewer: Option<Arc<str>>,
     folder: Option<Arc<str>>,
+    create: bool,
 ) -> Result<Reply<SessionId>> {
     runtime.submit(move |services| async move {
         let executor = &services.executor;
@@ -1161,26 +1162,30 @@ pub fn open_event_in(
             Some(folder) => Some(folder),
             None => series_folder(executor, event).await?,
         };
-        transaction(
-            executor,
-            vec![
-                event_session_insert_statement(
-                    &id,
-                    &event_json,
-                    &event_id,
-                    tracking,
-                    provider,
-                    viewer.as_deref(),
-                    calendar_id,
-                    calendar_tracking_id,
-                    folder.as_deref(),
-                    None,
-                    None,
-                ),
-                statement("INSERT INTO session_documents(id,workspace_id,session_id,kind,body_format,body,created_by,updated_by) SELECT id,workspace_id,id,'note','prosemirror_json','{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}',owner_user_id,owner_user_id FROM sessions WHERE id=?".into(), vec![json!(id)], None),
-            ],
-        )
-        .await?;
+        let mut statements = Vec::new();
+        if let Some(folder) = folder.as_deref().filter(|_| create) {
+            super::folders::filesystem(&services.vault)
+                .create_folder(folder)
+                .map_err(failure)?;
+            statements.extend(super::folders::insert_missing(&folder.into()));
+        }
+        statements.extend([
+            event_session_insert_statement(
+                &id,
+                &event_json,
+                &event_id,
+                tracking,
+                provider,
+                viewer.as_deref(),
+                calendar_id,
+                calendar_tracking_id,
+                folder.as_deref(),
+                None,
+                None,
+            ),
+            statement("INSERT INTO session_documents(id,workspace_id,session_id,kind,body_format,body,created_by,updated_by) SELECT id,workspace_id,id,'note','prosemirror_json','{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}',owner_user_id,owner_user_id FROM sessions WHERE id=?".into(), vec![json!(id)], None),
+        ]);
+        transaction(executor, statements).await?;
         let created = id;
         let id = resolve_event_session(
             executor,
@@ -1218,12 +1223,7 @@ async fn file_event_note(
     let id = match session {
         Some(id) => id,
         None => {
-            if create {
-                super::folders::create(runtime, folder.clone())?
-                    .receive()
-                    .await?;
-            }
-            open_event_in(runtime, event, viewer, Some(folder.clone()))?
+            open_event_in(runtime, event, viewer, Some(folder.clone()), create)?
                 .receive()
                 .await?
         }
@@ -4082,11 +4082,17 @@ pub(in crate::workspace) mod tests {
             &*note(created("Clients/Acme").await).await,
             "personal:Clients/Acme:"
         );
-        let filed = open_event_in(&runtime, "planning".into(), None, Some("Clients".into()))
-            .unwrap()
-            .receive()
-            .await
-            .unwrap();
+        let filed = open_event_in(
+            &runtime,
+            "planning".into(),
+            None,
+            Some("Clients".into()),
+            false,
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
         assert_eq!(&*note(filed.0.to_string()).await, "personal:Clients:");
         let fresh = file_event_note(
             &runtime,
@@ -4135,6 +4141,47 @@ pub(in crate::workspace) mod tests {
         assert_eq!(&*note(loose).await, "device:Clients:1");
         assert!(sql("SELECT 1 FROM note_home_moves").await.is_empty());
         runtime.shutdown().await.unwrap();
+    }
+
+    #[gpui::test]
+    fn filing_an_unreadable_event_into_a_new_folder_leaves_no_folder(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        let (directory, runtime) = library(cx);
+        let on_disk = directory.path().join("vault/sessions/Clients");
+        let sql =
+            |sql: &str| block_on(runtime.read_rows(sql.into(), vec![]).unwrap().receive()).unwrap();
+        sql("INSERT INTO events(id,title,started_at,ended_at) VALUES
+             ('event',CAST(CAST('Planning ' AS BLOB) || x'ff' AS TEXT),'2026-01-02T10:00:00Z','2026-01-02T11:00:00Z')");
+        let file = || {
+            block_on(file_event_note(
+                &runtime,
+                None,
+                "event".into(),
+                None,
+                "Clients/New".into(),
+                true,
+            ))
+        };
+        assert!(file().is_err());
+        assert!(sql("SELECT path FROM folders UNION ALL SELECT id FROM sessions").is_empty());
+        assert!(!on_disk.exists());
+        assert_eq!(
+            sql("SELECT hex(title) AS title FROM events")[0]["title"],
+            "506C616E6E696E6720FF"
+        );
+
+        sql("UPDATE events SET title='Planning'");
+        file().unwrap();
+        assert_eq!(
+            sql("SELECT folder_path FROM sessions")[0]["folder_path"],
+            "Clients/New"
+        );
+        assert_eq!(sql("SELECT path FROM folders").len(), 2);
+        assert!(on_disk.join("New").is_dir());
+        block_on(runtime.shutdown()).unwrap();
     }
 
     #[tokio::test]
