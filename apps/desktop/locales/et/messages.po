@@ -7579,6 +7579,26 @@ msgstr "Märget alles laaditakse."
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Märkme uusimaid üksikasju ei saanud laadida. Uuesti proovimiseks avage see märge uuesti."
 
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "See tekst on avamiseks liiga suur."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "See on endiselt salvestatud, kuid seda ei saa siin kuvada ega muuta. Kui importisite selle failist, hoidke see fail alles."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Seda teksti ei saanud avada."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Avamiskatse ei muutnud salvestatut, kuid teksti ei saa siin kuvada ega muuta. Kui importisite selle failist, hoidke see fail alles."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Selle märkme mõningaid üksikasju ei saa kuvada."
+
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
 msgstr "Märkmete loendit ei saanud värskendada. See võib olla aegunud."

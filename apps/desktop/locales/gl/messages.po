@@ -6175,6 +6175,26 @@ msgstr "A nota aínda se está cargando."
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Non se puideron cargar os detalles máis recentes da nota. Abre de novo esta nota para volver tentalo."
 
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Este texto é demasiado grande para abrilo."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Segue gardado, pero aquí non se pode mostrar nin editar. Se o importaches dun ficheiro, conserva ese ficheiro."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Non se puido abrir este texto."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "O intento de abrilo non cambiou o que está gardado, pero aquí o texto non se pode mostrar nin editar. Se o importaches dun ficheiro, conserva ese ficheiro."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Non se poden mostrar algúns detalles desta nota."
+
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
 msgstr "Non se puido actualizar a lista de notas. Pode que non estea ao día."

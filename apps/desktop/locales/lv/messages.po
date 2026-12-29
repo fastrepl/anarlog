@@ -9346,6 +9346,26 @@ msgstr "Piezīme vēl tiek ielādēta."
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Neizdevās ielādēt jaunāko piezīmes informāciju. Atveriet šo piezīmi vēlreiz, lai mēģinātu no jauna."
 
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Šis teksts ir pārāk liels, lai to atvērtu."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Tas joprojām ir saglabāts, bet to šeit nevar parādīt vai rediģēt. Ja importējāt to no faila, neizdzēsiet šo failu."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Šo tekstu neizdevās atvērt."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Mēģinājums to atvērt nemainīja saglabāto, bet tekstu šeit nevar parādīt vai rediģēt. Ja importējāt to no faila, neizdzēsiet šo failu."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Daļu šīs piezīmes informācijas nevar parādīt."
+
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
 msgstr "Neizdevās atsvaidzināt piezīmju sarakstu. Tas var būt novecojis."

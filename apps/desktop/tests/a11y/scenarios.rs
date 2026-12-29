@@ -8361,6 +8361,177 @@ fn a_note_that_stops_updating_says_what_to_do_until_a_failed_save_matters_more()
 }
 
 #[test]
+fn text_that_never_loads_is_not_shown_as_an_empty_draft() {
+    use desktop_gpui::i18n;
+    use futures::StreamExt as _;
+    use gpui::{AnyWindowHandle, AppContext as _, accesskit::Live};
+
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let too_large = [
+        "This text is too large to open.",
+        "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file.",
+    ];
+    let unknown = [
+        "This text couldn't be opened.",
+        "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file.",
+    ];
+    for locale in ["en", "ko"] {
+        let app = Harness::start();
+        let (changed, editor_changed) = futures::channel::mpsc::unbounded();
+        let editor_changed = std::cell::RefCell::new(editor_changed);
+        app.app.update(|cx| {
+            i18n::set_locale(locale, cx);
+            cx.observe_new(move |_: &mut desktop_gpui::editor::EditorPane, _, cx| {
+                let changed = changed.clone();
+                cx.observe_self(move |_, _| {
+                    let _ = changed.unbounded_send(());
+                })
+                .detach();
+            })
+            .detach();
+        });
+        run_sql(
+            &app,
+            r#"INSERT INTO sessions (id, title) VALUES
+                 ('bytes', 'bytes'), ('nodes', 'nodes'), ('damaged', 'damaged'), ('empty', 'empty');
+               INSERT INTO session_documents (id, session_id, kind, body_format, body) VALUES
+                 ('bytes', 'bytes', 'note', 'prosemirror_json',
+                  '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"'
+                    || hex(zeroblob(8388608)) || '"}]}]}'),
+                 ('nodes', 'nodes', 'note', 'prosemirror_json',
+                  '{"type":"doc","content":['
+                    || substr(replace(hex(zeroblob(250000)), '00', ',{"type":"paragraph"}'), 2) || ']}'),
+                 ('damaged', 'damaged', 'note', 'prosemirror_json', '{'),
+                 ('empty', 'empty', 'note', 'prosemirror_json', '{"type":"doc","content":[{"type":"paragraph"}]}');
+               CREATE TABLE stored_before AS SELECT * FROM session_documents;"#,
+        );
+        let main: AnyWindowHandle = app.window.into();
+        let detach = |id: &'static str| {
+            app.app.update(|cx| {
+                app.window
+                    .update(cx, |root, _, cx| {
+                        root.workspace().clone().update(cx, |_, cx| {
+                            cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                                SessionId(id.into()),
+                            ))
+                        })
+                    })
+                    .unwrap()
+            });
+            app.settle();
+            app.app
+                .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+                .expect("the note window")
+        };
+        let refused = |window: AnyWindowHandle, id: &str, reason: [&str; 2]| {
+            let reason = reason.map(|part| i18n::t_for(locale, part)).join(" ");
+            let shown = || {
+                let tree = app.window_tree(window);
+                let status = tree.try_find(Role::Status, &reason)?;
+                assert_eq!(status.effective_language(), Some(locale));
+                assert_eq!(status.raw().live(), Some(Live::Polite));
+                let outline = tree.outline();
+                assert!(
+                    tree.root().items(Role::MultilineTextInput).is_empty(),
+                    "{outline}"
+                );
+                let titles = tree.root().items(Role::TextInput);
+                let titles = titles.iter().filter(|input| input.value() == Some(id));
+                assert_eq!(titles.count(), 1, "{outline}");
+                let known = [
+                    "Some details of this note can't be shown.",
+                    "Transcription provider needed",
+                ]
+                .map(|part| i18n::t_for(locale, part));
+                for status in tree.root().items(Role::Status) {
+                    let label = status.label();
+                    assert!(
+                        label == reason || known.iter().any(|part| part == label),
+                        "{outline}"
+                    );
+                }
+                Some(())
+            };
+            while shown().is_none() {
+                let _entered = tokio.enter();
+                app.app
+                    .update(|cx| cx.foreground_executor().clone())
+                    .block_test(tokio::time::timeout(
+                        std::time::Duration::from_secs(10),
+                        editor_changed.borrow_mut().next(),
+                    ))
+                    .unwrap_or_else(|_| panic!("{}", app.window_tree(window).outline()));
+            }
+            for key in ["h", "i", "enter", "tab", "x"] {
+                app.app.update(|cx| {
+                    cx.update_window(window, |_, window, cx| {
+                        window.draw(cx).clear(cx);
+                        window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+                    })
+                    .unwrap()
+                });
+            }
+            app.settle();
+            shown().unwrap_or_else(|| panic!("{}", app.window_tree(window).outline()));
+        };
+        for (id, reason) in [
+            ("bytes", too_large),
+            ("nodes", too_large),
+            ("damaged", unknown),
+        ] {
+            app.open(Route::Session(SessionId(id.into())));
+            refused(main, id, reason);
+            app.open(Route::Home);
+            refused(detach(id), id, reason);
+            app.app.update(|cx| {
+                for window in cx.windows().into_iter().filter(|window| *window != main) {
+                    cx.update_window(window, |_, window, _| window.remove_window())
+                        .unwrap();
+                }
+            });
+        }
+        app.open(Route::Session(SessionId("empty".into())));
+        let tree = app.tree();
+        let editor = &tree.root().items(Role::MultilineTextInput)[0];
+        assert_eq!(editor.raw().placeholder(), Some("Start writing..."));
+        assert!(!editor.raw().is_read_only());
+
+        let changed = app
+            .runtime
+            .submit(|services| async move {
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT count(*) FROM (SELECT * FROM stored_before EXCEPT SELECT * FROM session_documents)",
+                )
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+            })
+            .unwrap();
+        assert_eq!(futures::executor::block_on(changed.receive()).unwrap(), 0);
+
+        app.open(Route::Session(SessionId("damaged".into())));
+        refused(main, "damaged", unknown);
+        run_sql(
+            &app,
+            "UPDATE session_documents SET updated_at = CAST(x'ff' AS TEXT) WHERE id = 'damaged';
+             UPDATE sessions SET event_json = CAST(x'ff' AS TEXT) WHERE id = 'damaged';",
+        );
+        let details = i18n::t_for(locale, "Some details of this note can't be shown.");
+        app.until("the missing details", |tree| {
+            tree.try_find(Role::Status, &details).map(|_| ())
+        });
+        refused(main, "damaged", unknown);
+        app.open(Route::Session(SessionId("nodes".into())));
+        refused(main, "nodes", too_large);
+        run_sql(
+            &app,
+            "UPDATE session_documents SET deleted_at = '2026-01-01T00:00:00.000Z' WHERE id = 'nodes';",
+        );
+        refused(main, "nodes", unknown);
+    }
+}
+
+#[test]
 fn failed_event_and_participant_actions_hide_database_text() {
     use desktop_gpui::i18n;
 

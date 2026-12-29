@@ -9396,6 +9396,26 @@ msgstr "Белешката сѐ уште се вчитува."
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Не можеше да се вчитаат најновите податоци за белешката. Отворете ја белешкава повторно за да се обидете пак."
 
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Овој текст е преголем за да се отвори."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Сѐ уште е зачуван, но не може да се прикаже или уредува тука. Ако сте го увезле од датотека, не ја бришете таа датотека."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Овој текст не можеше да се отвори."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Обидот да се отвори не го промени зачуваното, но текстот не може да се прикаже или уредува тука. Ако сте го увезле од датотека, не ја бришете таа датотека."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Некои податоци за белешкава не може да се прикажат."
+
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
 msgstr "Не можеше да се освежи списокот со белешки. Можеби не е ажуриран."

@@ -7626,6 +7626,26 @@ msgstr "Notatið verður framvegis heintað."
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Tað bar ikki til at heinta nýggjastu upplýsingarnar um notatið. Lat hetta notatið upp aftur fyri at royna umaftur."
 
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Hesin teksturin er ov stórur at lata upp."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Hann er framvegis goymdur, men kann ikki vísast ella rættast her. Um tú flutti hann inn úr eini fílu, so strika ikki fíluna."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Tað bar ikki til at lata henda tekstin upp."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Royndin at lata hann upp broytti ikki tað, sum er goymt, men teksturin kann ikki vísast ella rættast her. Um tú flutti hann inn úr eini fílu, so strika ikki fíluna."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Nakrar upplýsingar um hetta notatið kunnu ikki vísast."
+
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
 msgstr "Tað bar ikki til at endurlesa notatlistan. Hann er møguliga ikki dagførdur."

@@ -9388,6 +9388,26 @@ msgstr "Bilješka se još učitava."
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Najnoviji podaci o bilješci nisu se mogli učitati. Ponovno otvorite ovu bilješku za novi pokušaj."
 
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Ovaj je tekst prevelik da bi se otvorio."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "I dalje je spremljen, ali se ovdje ne može prikazati ni uređivati. Ako ste ga uvezli iz datoteke, nemojte izbrisati tu datoteku."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Ovaj tekst nije bilo moguće otvoriti."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Pokušaj otvaranja nije promijenio ono što je spremljeno, ali se tekst ovdje ne može prikazati ni uređivati. Ako ste ga uvezli iz datoteke, nemojte izbrisati tu datoteku."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Neki podaci o ovoj bilješci ne mogu se prikazati."
+
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
 msgstr "Popis bilješki nije se mogao osvježiti. Možda nije ažuran."

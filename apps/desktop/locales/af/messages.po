@@ -9839,6 +9839,26 @@ msgstr "Die nota laai nog."
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Kon nie die nuutste besonderhede van die nota laai nie. Maak hierdie nota weer oop om weer te probeer."
 
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Hierdie teks is te groot om oop te maak."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Dit is steeds gestoor, maar kan nie hier gewys of gewysig word nie. As jy dit uit 'n lêer ingevoer het, hou daardie lêer."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Hierdie teks kon nie oopgemaak word nie."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Die poging om dit oop te maak, het niks verander aan wat gestoor is nie, maar die teks kan nie hier gewys of gewysig word nie. As jy dit uit 'n lêer ingevoer het, hou daardie lêer."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Sommige besonderhede van hierdie nota kan nie gewys word nie."
+
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
 msgstr "Kon nie die notalys verfris nie. Dit is dalk verouderd."

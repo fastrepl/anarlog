@@ -540,6 +540,7 @@ impl MenuItem {
 
 const DETAILS_FAILED: &str =
     "Couldn't load the latest note details. Reopen this note to try again.";
+const DETAILS_INCOMPLETE: &str = "Some details of this note can't be shown.";
 const NOTE_MENU_WIDTH: f32 = 224.;
 const SUBMENU_GAP: f32 = 4.;
 
@@ -3098,7 +3099,7 @@ impl NoteView {
         cx.notify();
     }
 
-    fn searchable(&self) -> bool {
+    fn searchable(&self, cx: &gpui::App) -> bool {
         let tab = current_tab(
             self.view.as_ref(),
             self.mode == SessionMode::Active,
@@ -3106,7 +3107,7 @@ impl NoteView {
         );
         self.current.is_some()
             && !(tab == NoteTab::Memos && self.is_viewing_kept_version())
-            && self.find_target(&tab).is_some()
+            && self.find_target(&tab, cx).is_some()
     }
 
     pub(crate) fn find_shortcut(
@@ -3121,7 +3122,7 @@ impl NoteView {
             "h" => true,
             _ => return false,
         };
-        if !modifiers.secondary(cx) || modifiers.shift || modifiers.alt || !self.searchable() {
+        if !modifiers.secondary(cx) || modifiers.shift || modifiers.alt || !self.searchable(cx) {
             return false;
         }
         self.find.update(cx, |find, cx| {
@@ -3134,16 +3135,32 @@ impl NoteView {
         true
     }
 
-    fn find_target(&self, tab: &NoteTab) -> Option<(FindTarget, bool)> {
+    fn shown_editor(&self, tab: &NoteTab) -> Option<Entity<EditorPane>> {
         match tab {
             NoteTab::Summary(id) => self
                 .summary_editors
                 .get(&DocumentId(id.clone()))
-                .map(|summary| (FindTarget::Editor(summary.editor.downgrade()), true)),
-            NoteTab::Memos => self
-                .content
-                .clone()
-                .and_then(|content| content.downcast::<EditorPane>().ok())
+                .map(|summary| summary.editor.clone()),
+            NoteTab::Memos => self.memo_editor(),
+            NoteTab::Transcript => None,
+        }
+    }
+
+    fn shows_unopened_text(&self, cx: &gpui::App) -> bool {
+        let tab = current_tab(
+            self.view.as_ref(),
+            self.mode == SessionMode::Active,
+            &self.tabs(),
+        );
+        self.shown_editor(&tab)
+            .is_some_and(|editor| editor.read(cx).load_failed())
+    }
+
+    fn find_target(&self, tab: &NoteTab, cx: &gpui::App) -> Option<(FindTarget, bool)> {
+        match tab {
+            NoteTab::Summary(_) | NoteTab::Memos => self
+                .shown_editor(tab)
+                .filter(|editor| !editor.read(cx).load_failed())
                 .map(|editor| (FindTarget::Editor(editor.downgrade()), true)),
             NoteTab::Transcript => self
                 .transcript
@@ -3201,7 +3218,6 @@ impl NoteView {
         {
             crate::telemetry::track_first_summary_viewed(self.details.is_welcome != Some(false));
         }
-        let titled = !editor.read(cx).load_failed();
         Some((
             div()
                 .debug_selector(|| "summary-editor".into())
@@ -3211,7 +3227,7 @@ impl NoteView {
                 .min_h_0()
                 .child(editor)
                 .into_any_element(),
-            titled,
+            true,
         ))
     }
 
@@ -4686,11 +4702,7 @@ impl Render for NoteView {
         let now = cx.background_executor().now();
         self.tab_slide
             .take_if(|slide| !slide.running(&tabs, &current, now));
-        let mut title_in_body = ready
-            && current == NoteTab::Memos
-            && self
-                .memo_editor()
-                .is_some_and(|editor| !editor.read(cx).load_failed());
+        let mut title_in_body = ready && current == NoteTab::Memos && self.memo_editor().is_some();
         let plain = current == NoteTab::Memos
             && tabs.len() == 1
             && self.mode == SessionMode::Inactive
@@ -4766,7 +4778,7 @@ impl Render for NoteView {
             .then(|| self.kept_version_view(colors, cx))
             .flatten();
         let target = (ready && kept_version.is_none())
-            .then(|| self.find_target(&current))
+            .then(|| self.find_target(&current, cx))
             .flatten();
         let kept_visible = kept_version.is_some();
         let body = kept_version.or(body);
@@ -4787,7 +4799,7 @@ impl Render for NoteView {
                     true
                 } else if event.keystroke.key == "escape" {
                     let find = this.find.clone();
-                    let close = this.searchable() && find.read(cx).visible();
+                    let close = this.searchable(cx) && find.read(cx).visible();
                     if close {
                         find.update(cx, |find, cx| find.dismiss(window, cx));
                     }
@@ -4886,7 +4898,14 @@ impl Render for NoteView {
             .when(
                 self.details_failed && self.message.is_empty() && !loading,
                 |view| {
-                    let failed = crate::i18n::t_resolved(DETAILS_FAILED, cx);
+                    let failed = crate::i18n::t_resolved(
+                        if self.shows_unopened_text(cx) {
+                            DETAILS_INCOMPLETE
+                        } else {
+                            DETAILS_FAILED
+                        },
+                        cx,
+                    );
                     view.child(note_width(
                         div()
                             .id("note-details-failed")
