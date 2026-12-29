@@ -5,6 +5,10 @@ use serde_json::{Map, Value, json};
 use super::document::{Document, EditResult};
 
 pub fn parse(html: &str) -> EditResult<(Document, bool)> {
+    parse_with_mail_links(html).map(|(document, _)| (document, true))
+}
+
+pub fn parse_with_mail_links(html: &str) -> EditResult<(Document, bool)> {
     if html.len() > 1024 * 1024 {
         return Err("HTML clipboard exceeds 1 MiB".into());
     }
@@ -12,18 +16,20 @@ pub fn parse(html: &str) -> EditResult<(Document, bool)> {
     let mut state = State {
         budget: 50_000,
         omitted: 0,
+        mail_links: false,
     };
     let content = blocks(convert(&dom.document, &[], 0, &mut state)?)?;
     if state.omitted > 0 && !has_content(&content) {
         return Err("HTML has no supported content; paste as plain text".into());
     }
     Document::parse(json!({"type":"doc","content":content}).to_string().into())
-        .map(|document| (document, true))
+        .map(|document| (document, state.mail_links))
 }
 
 struct State {
     budget: usize,
     omitted: usize,
+    mail_links: bool,
 }
 
 impl State {
@@ -308,6 +314,7 @@ fn convert(
             marks.push(json!({"type":"link","attrs":{"href":href,"target":attr("target")}}));
         } else if mail_link(href) {
             state.omitted += 1;
+            state.mail_links = true;
         } else {
             return Err("HTML link uses an unsupported scheme".into());
         }

@@ -785,6 +785,26 @@ fn pasted_icons_and_mail_links_leave_the_text_around_them() {
 }
 
 #[test]
+fn a_mail_link_showing_a_web_address_is_not_a_web_link() {
+    let address = "https://example.com/a";
+    for (html, mail) in [
+        (
+            "<a href='mailto:avery@example.com'>https://example.com/a</a>",
+            true,
+        ),
+        (
+            "<a href='https://example.com/a'><svg aria-hidden='true'><path/></svg>https://example.com/a</a>",
+            false,
+        ),
+    ] {
+        let (document, mail_links) = super::html::parse_with_mail_links(html).unwrap();
+        assert_eq!(marked_runs(&document.root.value()).len(), 1);
+        assert!(super::clipboard::shows_only_address(&document, address));
+        assert_eq!(mail_links, mail, "{html}");
+    }
+}
+
+#[test]
 fn pasted_styles_set_and_reset_marks() {
     for (html, expected) in [
         (

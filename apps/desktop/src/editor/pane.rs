@@ -5152,6 +5152,7 @@ impl EditorPane {
                 let address = clipboard::web_address(&text)?;
                 clipboard::label_selected(&document, selection.range()).then_some(address)
             });
+            let mut mail_links = false;
             let slice = || {
                 if let Some(metadata) = metadata { return clipboard::parse_slice(&metadata, &destination); }
                 if rich
@@ -5159,7 +5160,9 @@ impl EditorPane {
                     && clipboard.get_text().is_ok_and(|current| current == text)
                     && let Ok(html) = clipboard.get().html()
                 {
-                    return super::html::parse(&html);
+                    let (document, mail) = super::html::parse_with_mail_links(&html)?;
+                    mail_links = mail;
+                    return Ok((document, true));
                 }
                 if text.len() > 1024 * 1024 { return Err("Paste exceeds the 1 MiB transaction limit".into()); }
                 let content: Vec<_> = text.split('\n').map(|line| serde_json::json!({
@@ -5169,7 +5172,7 @@ impl EditorPane {
                 Document::parse(serde_json::json!({"type":"doc","content":content}).to_string().into()).map(|document| (document, true))
             };
             slice().map(|(fragment, open)| match address {
-                Some(address) if clipboard::shows_only_address(&fragment, &address) => Prepared::Link(address),
+                Some(address) if !mail_links && clipboard::shows_only_address(&fragment, &address) => Prepared::Link(address),
                 _ => Prepared::Slice(fragment, open),
             })
         });
