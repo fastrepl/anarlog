@@ -7791,6 +7791,54 @@ mod tests {
         }
     }
 
+    #[gpui::test]
+    fn pins_changed_during_an_unchanged_save_are_stored_when_it_fails(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace::{navigation::Route, pins};
+
+        let fixture = open_app_with_detached_note(cx);
+        wait_until(cx, |cx| {
+            cx.read(|cx| fixture.app_entity.read(cx).pins_revision.is_some())
+        });
+        let save = |pins: &[Route], cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                fixture
+                    .app_entity
+                    .update(cx, |app, cx| app.save_pins(pins.into(), cx))
+            });
+        };
+        let saved = |cx: &mut gpui::TestAppContext| {
+            wait_until(cx, |cx| {
+                cx.read(|cx| !fixture.app_entity.read(cx).pins_saving)
+            });
+        };
+        save(&[Route::Calendar, Route::Contacts], cx);
+        saved(cx);
+        run_sql(
+            &fixture.runtime,
+            "CREATE TRIGGER refuse_unchanged_pins BEFORE UPDATE ON app_settings
+             WHEN NEW.id = 'gpui_pinned_tabs' AND NEW.value_json = OLD.value_json
+             BEGIN SELECT RAISE(ABORT, 'database is locked'); END"
+                .into(),
+        );
+        let release = hold_queue(&fixture.runtime);
+        save(&[Route::Calendar, Route::Contacts], cx);
+        save(&[Route::Contacts], cx);
+        release();
+        saved(cx);
+        let stored = run_sql(
+            &fixture.runtime,
+            "SELECT value_json FROM app_settings WHERE id = 'gpui_pinned_tabs'".into(),
+        );
+        assert_eq!(
+            stored[0]["value_json"],
+            pins::encode(&[Route::Contacts]).unwrap()
+        );
+        assert!(quit_outcome(&fixture, cx));
+        close(fixture, cx);
+    }
+
     const QUIT_PAUSED_BY_PREEDIT: &str =
         "Quit paused: Finish composition and loading before flushing the editor";
 
