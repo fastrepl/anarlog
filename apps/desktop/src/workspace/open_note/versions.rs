@@ -445,17 +445,17 @@ impl NoteView {
 
     #[cfg(test)]
     pub(crate) fn keep_this_version_for_test(&mut self, cx: &mut Context<Self>) {
-        self.keep_this_version(cx);
+        self.keep_this_version(self.versions.conflicts.clone(), cx);
     }
 
-    pub(super) fn keep_this_version(&mut self, cx: &mut Context<Self>) {
+    fn keep_this_version(&mut self, listed: Vec<Conflict>, cx: &mut Context<Self>) {
         if self.versions.is_busy() || self.is_writers_paused_or_closing() {
             return;
         }
         for editor in self.conflicted_editors(cx) {
             editor.update(cx, |editor, cx| editor.keep_draft(cx));
         }
-        self.dismiss_versions(self.versions.conflicts.clone(), cx);
+        self.dismiss_versions(listed, cx);
     }
 
     fn dismiss_versions(&mut self, listed: Vec<Conflict>, cx: &mut Context<Self>) {
@@ -1010,7 +1010,7 @@ impl NoteView {
         &mut self,
         shown: &[(u64, u64)],
         event: &ClickEvent,
-        settle: fn(&mut Self, &mut Context<Self>),
+        settle: impl FnOnce(&mut Self, &mut Context<Self>),
         cx: &mut Context<Self>,
     ) {
         if self.save_conflicts(cx) != shown {
@@ -1095,13 +1095,20 @@ impl NoteView {
                 },
             )
         };
-        let settle =
-            |button: Button, action: fn(&mut Self, &mut Context<Self>), cx: &mut Context<Self>| {
-                let shown = banner.conflicts.clone();
-                button.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                    this.settle_shown_conflicts(&shown, event, action, cx)
-                }))
-            };
+        let settle = |button: Button,
+                      action: fn(&mut Self, Vec<Conflict>, &mut Context<Self>),
+                      cx: &mut Context<Self>| {
+            let shown = banner.conflicts.clone();
+            let listed = self.versions.conflicts.clone();
+            button.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                this.settle_shown_conflicts(
+                    &shown,
+                    event,
+                    |this, cx| action(this, listed.clone(), cx),
+                    cx,
+                )
+            }))
+        };
         let dark = is_dark(colors);
         let amber: Hsla = rgb(0xf59e0b).into();
         let busy = self.versions.is_busy();
@@ -1161,7 +1168,8 @@ impl NoteView {
                             .gap_2()
                             .on_key_down(cx.listener(Self::conflict_banner_key))
                             .child(settle(
-                                stop(button(id(keep), keep_label, true, busy, colors), keep),
+                                stop(button(id(keep), keep_label, true, busy, colors), keep)
+                                    .debug_selector(|| "save-conflict-keep".into()),
                                 Self::keep_this_version,
                                 cx,
                             ))
@@ -1169,8 +1177,9 @@ impl NoteView {
                                 stop(
                                     button(id(use_other), use_other_label, true, busy, colors),
                                     use_other,
-                                ),
-                                Self::use_other_version,
+                                )
+                                .debug_selector(|| "save-conflict-use-other".into()),
+                                |this, _, cx| this.use_other_version(cx),
                                 cx,
                             ))
                             .child(
@@ -2527,7 +2536,7 @@ mod tests {
             }
             note.update(cx, |note, cx| {
                 assert_eq!(note.versions.kept().count(), 1);
-                note.keep_this_version(cx)
+                note.keep_this_version_for_test(cx)
             });
             finished(&note, cx);
             assert_eq!(shared.open_versions(), ["b"], "{stopped} {title}");
@@ -2557,7 +2566,7 @@ mod tests {
                 second.update(cx, |note, _| note.versions.cancel.cancel());
                 cx.run_until_parked();
             }
-            first.update(cx, |note, cx| note.keep_this_version(cx));
+            first.update(cx, |note, cx| note.keep_this_version_for_test(cx));
             finished(&first, cx);
             shared.write_memo("Newer text");
             wait_until(cx.executor(), "the newer text in the second window", || {
@@ -2757,7 +2766,10 @@ mod tests {
                     .kept()
                     .map(|kept| kept.id.to_string())
                     .collect();
-                assert_eq!(note.conflict_banner(colors, cx).is_some(), !kept.is_empty());
+                assert_eq!(
+                    note.conflict_banner(colors, window, cx).is_some(),
+                    !kept.is_empty()
+                );
                 kept
             })
         })
@@ -2788,13 +2800,13 @@ mod tests {
             if !change.is_empty() {
                 shared.sql(change, vec![]);
             }
-            note.update(cx, |note, cx| note.keep_this_version(cx));
+            note.update(cx, |note, cx| note.keep_this_version_for_test(cx));
             finished(&note, cx);
             assert_eq!(shared.open_versions(), left, "{change}");
             assert_eq!(offered(&note, cx), left, "{change}");
             assert_eq!(note.read_with(cx, |note, _| note.message.clone()), message);
             if !left.is_empty() {
-                note.update(cx, |note, cx| note.keep_this_version(cx));
+                note.update(cx, |note, cx| note.keep_this_version_for_test(cx));
                 finished(&note, cx);
                 assert!(shared.open_versions().is_empty(), "{change}");
                 assert!(offered(&note, cx).is_empty(), "{change}");
@@ -2854,6 +2866,76 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_save_conflict_choice_handles_only_what_its_banner_was_drawn_with(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for keep in [true, false] {
+            let shared = Shared::new(cx);
+            let ((note, memo), (other, _)) = (shared.window(cx), shared.window(cx));
+            shared.keep("a", true, "First title");
+            listed(&note, &["a"], cx);
+            memo.update(cx, |memo, cx| memo.replace_content(&doc("My draft"), cx));
+            shared.write_memo("Their text");
+            wait_until(cx.executor(), "the save conflict", || {
+                memo.read_with(cx, |memo, _| memo.save_conflict())
+            });
+            note.update(cx, |note, _| note.versions.cancel.cancel());
+            cx.executor().advance_clock(REPEATED_PRESS);
+            cx.run_until_parked();
+            shared.keep("b", true, "Later title");
+            listed(&other, &["a", "b"], cx);
+            let delivered = other.read_with(cx, |note, _| note.versions.conflicts.clone());
+            let window = cx
+                .windows()
+                .into_iter()
+                .find(|window| window.downcast::<NoteView>().unwrap().root(cx).unwrap() == note)
+                .unwrap();
+            let mut visual = gpui::VisualTestContext::from_window(window, cx);
+            let choice = if keep {
+                "save-conflict-keep"
+            } else {
+                "save-conflict-use-other"
+            };
+            let position = visual.debug_bounds(choice).unwrap().center();
+            visual.update(|window, cx| {
+                note.update(cx, |note, _| note.versions.conflicts = delivered);
+                if !keep {
+                    memo.update(cx, |memo, cx| memo.keep_draft(cx));
+                }
+                window.dispatch_event(
+                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                        position,
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                        position,
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                assert_eq!(note.read(cx).is_versions_busy(), keep);
+            });
+            if keep {
+                finished(&note, cx);
+            }
+            wait_until(cx.executor(), "the kept draft", || {
+                memo.read_with(cx, |memo, _| !memo.is_dirty() && !memo.save_conflict())
+            });
+            let open: &[&str] = if keep { &["b"] } else { &["a", "b"] };
+            assert_eq!(shared.open_versions(), open);
+            assert_eq!(shared.stored(), ("Plan".into(), "My draft".into()));
+            block_on(shared.runtime.shutdown()).unwrap();
+        }
+    }
+
+    #[gpui::test]
     fn dismissing_the_notice_leaves_an_unsaved_draft_undecided(cx: &mut gpui::TestAppContext) {
         let shared = Shared::new(cx);
         let (note, memo) = shared.window(cx);
@@ -2875,7 +2957,7 @@ mod tests {
             assert!(memo.save_conflict());
             assert!(memo.document_body().unwrap().contains("My draft"));
         });
-        note.update(cx, |note, cx| note.keep_this_version(cx));
+        note.update(cx, |note, cx| note.keep_this_version_for_test(cx));
         wait_until(cx.executor(), "the kept draft", || {
             memo.read_with(cx, |memo, _| !memo.is_dirty() && !memo.save_conflict())
         });
@@ -2973,7 +3055,7 @@ mod tests {
             })
             .unwrap();
 
-        note.update(cx, |note, cx| note.keep_this_version(cx));
+        note.update(cx, |note, cx| note.keep_this_version_for_test(cx));
         note.read_with(cx, |note, cx| {
             assert!(note.is_versions_busy());
             assert!(note.is_busy());
@@ -3043,7 +3125,10 @@ mod tests {
         crate::test_support::block_until("the kept version", || {
             window.update_view(|note, _, _| note.versions.kept().count() == 1)
         });
-        for choice in [NoteView::use_other_version, NoteView::keep_this_version] {
+        for choice in [
+            NoteView::use_other_version,
+            NoteView::keep_this_version_for_test,
+        ] {
             window.update_view(|note, _, cx| {
                 note.settle_shown_conflicts(&[(1, 1)], &ClickEvent::default(), choice, cx);
                 assert!(!note.versions.is_busy());

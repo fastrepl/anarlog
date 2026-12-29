@@ -8042,7 +8042,7 @@ mod tests {
             Some(fixture.open.summary.id.clone()),
             "the unsaved summary holds the note open"
         );
-        note.update(cx, |note, cx| note.keep_this_version(cx));
+        note.update(cx, |note, cx| note.keep_this_version_for_test(cx));
         settle(cx, |cx| {
             stored_body(&runtime, "first").contains("Mine")
                 && !note.read_with(cx, |note, cx| note.has_unsaved_summary(cx))
@@ -9864,7 +9864,7 @@ mod tests {
         let release_reload = hold();
         complete(cx, &id, named.title);
         let release_version = hold();
-        note.update(cx, |note, cx| note.keep_this_version(cx));
+        note.update(cx, |note, cx| note.keep_this_version_for_test(cx));
         release_reload();
         deferred(cx);
         release_version();
