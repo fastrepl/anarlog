@@ -329,15 +329,6 @@ impl LibraryView {
         self.timeline.rows.is_empty()
     }
 
-    pub fn has_upcoming_meeting(&self) -> bool {
-        self.timeline
-            .meeting
-            .is_some_and(|item| match self.timeline.items[item].source {
-                Source::Session(index) => self.active.as_ref() != Some(&self.page.items[index].id),
-                Source::Event(_) => true,
-            })
-    }
-
     fn rebuild(&mut self, remeasure: bool, cx: &mut Context<Self>) {
         let events = self.events.clone();
         let active = self.active.as_ref();
