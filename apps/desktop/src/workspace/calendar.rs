@@ -1162,30 +1162,32 @@ pub fn open_event_in(
             Some(folder) => Some(folder),
             None => series_folder(executor, event).await?,
         };
-        let mut statements = Vec::new();
         if let Some(folder) = folder.as_deref().filter(|_| create) {
+            super::folders::ensure(executor, &folder.into()).await?;
             super::folders::filesystem(&services.vault)
                 .create_folder(folder)
                 .map_err(failure)?;
-            statements.extend(super::folders::insert_missing(&folder.into()));
         }
-        statements.extend([
-            event_session_insert_statement(
-                &id,
-                &event_json,
-                &event_id,
-                tracking,
-                provider,
-                viewer.as_deref(),
-                calendar_id,
-                calendar_tracking_id,
-                folder.as_deref(),
-                None,
-                None,
-            ),
-            statement("INSERT INTO session_documents(id,workspace_id,session_id,kind,body_format,body,created_by,updated_by) SELECT id,workspace_id,id,'note','prosemirror_json','{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}',owner_user_id,owner_user_id FROM sessions WHERE id=?".into(), vec![json!(id)], None),
-        ]);
-        transaction(executor, statements).await?;
+        transaction(
+            executor,
+            vec![
+                event_session_insert_statement(
+                    &id,
+                    &event_json,
+                    &event_id,
+                    tracking,
+                    provider,
+                    viewer.as_deref(),
+                    calendar_id,
+                    calendar_tracking_id,
+                    folder.as_deref(),
+                    None,
+                    None,
+                ),
+                statement("INSERT INTO session_documents(id,workspace_id,session_id,kind,body_format,body,created_by,updated_by) SELECT id,workspace_id,id,'note','prosemirror_json','{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}',owner_user_id,owner_user_id FROM sessions WHERE id=?".into(), vec![json!(id)], None),
+            ],
+        )
+        .await?;
         let created = id;
         let id = resolve_event_session(
             executor,
@@ -4184,6 +4186,13 @@ pub(in crate::workspace) mod tests {
         );
 
         sql("UPDATE events SET title='Planning'");
+        sql(
+            "CREATE TRIGGER refuse BEFORE INSERT ON folders BEGIN SELECT RAISE(ABORT,'refused'); END",
+        );
+        assert!(file().is_err());
+        assert!(!on_disk.exists());
+
+        sql("DROP TRIGGER refuse");
         file().unwrap();
         assert_eq!(
             sql("SELECT folder_path FROM sessions")[0]["folder_path"],

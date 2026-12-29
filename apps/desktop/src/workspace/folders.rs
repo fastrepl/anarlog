@@ -665,25 +665,7 @@ fn insert_folder(path: &str, id: Option<&str>, expected: Option<u64>) -> Transac
     )
 }
 
-pub(super) fn insert_missing(folder: &Target) -> Vec<TransactionStatement> {
-    let path = &*folder.path;
-    let mut statements = Vec::new();
-    let mut ancestor = String::new();
-    for segment in path.split('/') {
-        if !ancestor.is_empty() {
-            ancestor.push('/');
-        }
-        ancestor.push_str(segment);
-        let claim = match &folder.claim {
-            Some(claim) if ancestor == path => Some(claim),
-            _ => folder.claims.get(ancestor.as_str()),
-        };
-        statements.push(insert_folder(&ancestor, claim.map(|id| &**id), None));
-    }
-    statements
-}
-
-async fn ensure(executor: &DbExecutor, folder: &Target) -> Result<Value> {
+pub(super) async fn ensure(executor: &DbExecutor, folder: &Target) -> Result<Value> {
     if let Some(claim) = &folder.claim {
         let rows = executor
             .execute(
@@ -700,11 +682,25 @@ async fn ensure(executor: &DbExecutor, folder: &Target) -> Result<Value> {
             };
         }
     }
-    transaction(executor, insert_missing(folder)).await?;
+    let path = &*folder.path;
+    let mut statements = Vec::new();
+    let mut ancestor = String::new();
+    for segment in path.split('/') {
+        if !ancestor.is_empty() {
+            ancestor.push('/');
+        }
+        ancestor.push_str(segment);
+        let claim = match &folder.claim {
+            Some(claim) if ancestor == path => Some(claim),
+            _ => folder.claims.get(ancestor.as_str()),
+        };
+        statements.push(insert_folder(&ancestor, claim.map(|id| &**id), None));
+    }
+    transaction(executor, statements).await?;
     let rows = executor
         .execute(
             "SELECT * FROM folders WHERE path=? AND deleted_at IS NULL".into(),
-            vec![json!(folder.path)],
+            vec![json!(path)],
         )
         .await
         .map_err(failure)?;
