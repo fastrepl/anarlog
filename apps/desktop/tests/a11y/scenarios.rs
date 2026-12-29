@@ -12459,3 +12459,27 @@ fn a_held_escape_only_answers_the_question_about_names() {
     app.key_press("escape");
     assert_eq!(title(&app).1.as_deref(), Some("Names"));
 }
+
+#[test]
+fn the_question_about_names_waits_for_composed_title_text() {
+    let app = Harness::start();
+    let session = open_a_note_that_will_ask_about_names(&app);
+    let title = |app: &Harness| {
+        let tree = app.tree();
+        let field = tree.find(Role::TextInput, "Session title");
+        (field.id, field.value().map(str::to_owned))
+    };
+    app.focus(title(&app).0);
+    app.compose(Some("\u{d558}"));
+    retranscribe_until_it_asks_about_names(&app, &session);
+    assert!(app.tree().try_find(Role::Button, "Keep original").is_none());
+
+    app.compose(Some("\u{d55c}"));
+    app.compose(None);
+    app.until("the question", |tree| {
+        tree.try_find(Role::Button, "Keep original").map(|_| ())
+    });
+    app.key_press("escape");
+    assert_eq!(title(&app).1.as_deref(), Some("Names\u{d55c}"));
+    assert!(app.tree().try_find(Role::Button, "Keep original").is_none());
+}

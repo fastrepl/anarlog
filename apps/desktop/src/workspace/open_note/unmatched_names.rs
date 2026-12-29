@@ -1,5 +1,6 @@
 use gpui::{
-    AnyElement, ClickEvent, Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, FocusHandle, Focusable, KeyDownEvent, Window, div, prelude::*,
+    px,
 };
 
 use super::{NoteView, Theme, Uploads};
@@ -32,6 +33,10 @@ impl NoteView {
     pub(super) fn sync_unmatched_names(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let asking = self.asks_about_names(cx);
         if asking && self.unmatched_names.is_none() {
+            let title = self.title.read(cx);
+            if title.buffer.marked.is_some() && title.focus_handle(cx).is_focused(window) {
+                return;
+            }
             let dialog = UnmatchedNamesDialog {
                 focus: cx.focus_handle(),
                 keep: cx.focus_handle(),
