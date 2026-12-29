@@ -3573,6 +3573,14 @@ msgstr "Պատկերակներ չեն գտնվել"
 msgid "No imports yet."
 msgstr "Ներմուծումներ դեռ չկան։"
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "{file} ֆայլը չափազանց մեծ է որպես նշում բացելու համար, ուստի այն չի ներմուծվել։ Բաժանեք այն ավելի փոքր ֆայլերի և նորից ներմուծեք։"
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "{file} ֆայլը չափազանց մեծ է որպես նշում բացելու համար, ուստի ոչինչ չի ներմուծվել։ Բաժանեք այն ավելի փոքր ֆայլերի և նորից ներմուծեք։"
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Համապատասխան կոնտակտ չի գտնվել այստեղ՝ {providers}։"
@@ -7618,6 +7626,10 @@ msgstr "Այս նշումն այս սարքում պանակ չունի։"
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ձեր մուտքագրածը դեռ պահված չէ։ Պատճենեք այն, նախքան Anarlog-ը փակելը։"
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Ձեր մուտքագրածը դեռ պահված չէ։ Պատճենեք այն և տեղադրեք այլ տեղում, նախքան Anarlog-ը փակելը։"
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Սխալ առաջացավ։ Փակեք և նորից բացեք այս մանրամասները, ապա կրկին փորձեք։"
@@ -8619,6 +8631,10 @@ msgstr "Պատկերի լայնությունը պետք է լինի թիվ"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Պատկերները պետք է լինեն 8 ՄԲ կամ ավելի փոքր։"
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Ֆայլերը պետք է լինեն 32 ՄԲ կամ ավելի փոքր։"
 
 #: src/product/local/data.rs
 #: src/product/local/imports.rs

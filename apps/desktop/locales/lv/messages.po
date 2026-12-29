@@ -3581,6 +3581,14 @@ msgstr "Nav atrasta neviena ikona"
 msgid "No imports yet."
 msgstr "Vēl nekas nav importēts."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Fails {file} ir pārāk liels, lai to atvērtu kā piezīmi, tāpēc tas netika importēts. Sadaliet to mazākos failos un importējiet vēlreiz."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Fails {file} ir pārāk liels, lai to atvērtu kā piezīmi, tāpēc nekas netika importēts. Sadaliet to mazākos failos un importējiet vēlreiz."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Atbilstoša kontaktpersona nav atrasta: {providers}."
@@ -9290,6 +9298,10 @@ msgstr "Šai piezīmei šajā ierīcē nav mapes."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Jūsu ierakstītais vēl nav saglabāts. Nokopējiet to, pirms aizverat Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Jūsu ierakstītais vēl nav saglabāts. Nokopējiet to un ielīmējiet citur, pirms aizverat Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Radās kļūda. Aizveriet šo informāciju, atveriet to no jauna un mēģiniet vēlreiz."
@@ -9395,6 +9407,10 @@ msgstr "Ignorēt {app}?"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Attēli nedrīkst būt lielāki par 8 MB."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Faili nedrīkst būt lielāki par 32 MB."
 
 msgid "Integration refreshed."
 msgstr "Integrācija ir atsvaidzināta."

@@ -311,6 +311,7 @@ impl NoteView {
                 .hover(|s| s.text_color(colors.foreground))
                 .tooltip(crate::ui::components::tooltip(tooltip))
                 .on_click(cx.listener(|this, _, window, cx| this.open_menu(window, cx)))
+                .a11y_run_when_uncovered(cx, |this, window, cx| this.open_menu(window, cx))
                 .child(icon(
                     "product/CloudOffIcon.svg",
                     14.,

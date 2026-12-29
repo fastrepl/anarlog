@@ -505,6 +505,7 @@ pub const PATH_VARIABLE_READ_FAILED: &str = "Could not read PATH: {error}";
 pub const PATH_VARIABLE_UPDATE_FAILED: &str = "Could not update the user PATH: {error}";
 pub const USER_ENVIRONMENT_OPEN_FAILED: &str = "Could not open the user environment: {error}";
 
+pub const IMPORT_STOPPED_BY_LARGE_NOTE: &str = "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again.";
 pub const WEBHOOK_LIMIT_REACHED: &str = "at most {max} webhook endpoints can be configured";
 pub const WEBHOOK_NOT_FOUND: &str = "webhook '{id}' not found";
 pub const INTEGRATION_SIGN_IN_TIMED_OUT: &str = "{name} sign-in timed out. Try again.";
@@ -574,6 +575,7 @@ const MESSAGE_TEMPLATES: &[&str] = &[
     PATH_VARIABLE_READ_FAILED,
     PATH_VARIABLE_UPDATE_FAILED,
     USER_ENVIRONMENT_OPEN_FAILED,
+    IMPORT_STOPPED_BY_LARGE_NOTE,
     WEBHOOK_LIMIT_REACHED,
     WEBHOOK_NOT_FOUND,
     INTEGRATION_SIGN_IN_TIMED_OUT,
@@ -778,6 +780,9 @@ fn capture_slots<'a>(
 }
 
 const ACTION_REASONS: &[&str] = &[
+    crate::workspace::folders::NAME_TAKEN,
+    crate::workspace::folders::RECORDING,
+    crate::workspace::folders::FILE_TOO_LARGE,
     "Choose an existing folder",
     "Document is read-only",
     "Finish composition before restoring.",
@@ -841,23 +846,62 @@ pub fn action_error_or(
     tf_resolved(message, &[], cx)
 }
 
-const UNSAVED_TEXT: &str = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+pub(crate) const UNSAVED_TEXT: &str =
+    "What you typed isn't saved yet. Copy it before you close Anarlog.";
 
 pub fn unsaved_text_error(
     error: &desktop_runtime::ServiceError,
     cx: &App,
 ) -> (String, &'static str) {
-    use desktop_runtime::ServiceError;
-    let unsaved = t_resolved(UNSAVED_TEXT, cx);
-    if matches!(error, ServiceError::Conflict) {
-        return (unsaved.text.to_owned(), unsaved.locale);
+    if matches!(error, desktop_runtime::ServiceError::Closed) {
+        return action_error(error, cx);
     }
-    let (reason, locale) = action_error_or(error, UNSAVED_TEXT, cx);
-    if reason == unsaved.text || matches!(error, ServiceError::Closed) {
+    with_reason(error, UNSAVED_TEXT, cx)
+}
+
+const DETACHED_TEXT: &str =
+    "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog.";
+
+pub fn detached_text_error(
+    error: &desktop_runtime::ServiceError,
+    cx: &App,
+) -> (String, &'static str) {
+    with_reason(error, DETACHED_TEXT, cx)
+}
+
+fn with_reason(
+    error: &desktop_runtime::ServiceError,
+    advice: &'static str,
+    cx: &App,
+) -> (String, &'static str) {
+    use desktop_runtime::ServiceError;
+    let shown = t_resolved(advice, cx);
+    if matches!(error, ServiceError::Conflict | ServiceError::Closed) {
+        return (shown.text.to_owned(), shown.locale);
+    }
+    let (reason, locale) = action_error_or(error, advice, cx);
+    if reason == shown.text {
         (reason, locale)
     } else {
-        (format!("{reason} {}", unsaved.text), unsaved.locale)
+        (format!("{reason} {}", shown.text), shown.locale)
     }
+}
+
+pub fn quit_save_error(
+    error: desktop_runtime::ServiceError,
+    unsaved_text: bool,
+    cx: &App,
+) -> desktop_runtime::ServiceError {
+    use desktop_runtime::ServiceError;
+    if matches!(error, ServiceError::Conflict) {
+        return error;
+    }
+    let (message, _) = if unsaved_text {
+        unsaved_text_error(&error, cx)
+    } else {
+        action_error(&error, cx)
+    };
+    ServiceError::Failed(message.into())
 }
 
 pub fn message_resolved(message: &str, cx: &App) -> (String, &'static str) {

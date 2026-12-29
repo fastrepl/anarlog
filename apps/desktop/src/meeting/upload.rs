@@ -3027,6 +3027,9 @@ mod tests {
         catalog_session_audio_file(&fixture.runtime, audio, fixture.session.clone(), false)
             .await
             .unwrap();
+        let subtitle = "1\n00:00:01,000 --> 00:00:02,000\nHello.\n";
+        let regular = fixture.directory.join("regular.srt");
+        std::fs::write(&regular, subtitle).unwrap();
         let path = fixture.directory.join("meeting.srt");
         assert!(
             crate::platform::process::command("mkfifo")
@@ -3035,47 +3038,25 @@ mod tests {
                 .unwrap()
                 .success()
         );
-        let (reading, reader_opened) = std::sync::mpsc::channel();
-        let (synced, sync_done) = std::sync::mpsc::channel::<()>();
-        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (pipe, finished) = (path.clone(), done.clone());
-        let writer = std::thread::spawn(move || {
-            let mut first = true;
-            loop {
-                let Ok(mut writer) = std::fs::OpenOptions::new().write(true).open(&pipe) else {
-                    return;
-                };
-                if finished.load(std::sync::atomic::Ordering::SeqCst) {
-                    return;
-                }
-                if std::mem::take(&mut first) {
-                    let _ = reading.send(());
-                    let _ = sync_done.recv();
-                }
-                let _ = std::io::Write::write_all(
-                    &mut writer,
-                    b"1\n00:00:01,000 --> 00:00:02,000\nHello.\n",
-                );
-            }
-        });
         let (runtime, session, pipe) = (
             fixture.runtime.clone(),
             fixture.session.clone(),
             path.clone(),
         );
         let import = tokio::spawn(async move { import_subtitle(&runtime, session, pipe).await });
-        tokio::task::spawn_blocking(move || reader_opened.recv().unwrap())
-            .await
-            .unwrap();
+        let pipe = path.clone();
+        let mut writer = tokio::task::spawn_blocking(move || {
+            std::fs::OpenOptions::new().write(true).open(pipe).unwrap()
+        })
+        .await
+        .unwrap();
+        std::fs::rename(&regular, &path).unwrap();
         fixture
             .rows("UPDATE session_attachments SET sha256 = 'newer-version', metadata_json = json_set(metadata_json, '$.untranscribed_audio', json('true')) WHERE session_id = ? AND source_type = 'session_audio'")
             .await;
-        synced.send(()).unwrap();
+        std::io::Write::write_all(&mut writer, subtitle.as_bytes()).unwrap();
+        drop(writer);
         assert_eq!(import.await.unwrap().unwrap(), 1);
-        done.store(true, std::sync::atomic::Ordering::SeqCst);
-        let reader = std::fs::File::open(&path).unwrap();
-        writer.join().unwrap();
-        drop(reader);
 
         let rows = fixture
             .rows("SELECT json_extract(metadata_json, '$.transcript_status') AS status, json_extract(metadata_json, '$.untranscribed_audio') AS untranscribed FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'")

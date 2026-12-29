@@ -3573,6 +3573,14 @@ msgstr "Ma nstabux ikoni"
 msgid "No imports yet."
 msgstr "Għad m'hemmx importazzjonijiet."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Il-fajl {file} huwa kbir wisq biex jinfetaħ bħala nota, u għalhekk ma ġiex importat. Aqsmu f'fajls iżgħar, imbagħad erġa' importa."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Il-fajl {file} huwa kbir wisq biex jinfetaħ bħala nota, u għalhekk ma ġie importat xejn. Aqsmu f'fajls iżgħar, imbagħad erġa' importa."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Ma nstab l-ebda kuntatt li jaqbel f'{providers}."
@@ -7618,6 +7626,10 @@ msgstr "Din in-nota m'għandhiex folder fuq dan l-apparat."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Dak li ktibt għadu ma ġiex issejvjat. Ikkopjah qabel tagħlaq Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Dak li ktibt għadu ma ġiex issejvjat. Ikkopjah u waħħlu x'imkien ieħor qabel tagħlaq Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Xi ħaġa marret ħażin. Agħlaq dawn id-dettalji u erġa' iftaħhom, imbagħad erġa' pprova."
@@ -8619,6 +8631,10 @@ msgstr "Il-wisa' tal-immaġni jrid ikun numru"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "L-immaġnijiet iridu jkunu 8 MB jew iżgħar."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Il-fajls iridu jkunu 32 MB jew iżgħar."
 
 #: src/product/local/data.rs
 #: src/product/local/imports.rs

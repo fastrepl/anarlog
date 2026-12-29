@@ -1662,7 +1662,7 @@ impl SharePopover {
                     .text_xs()
                     .line_height(px(16.))
                     .when(disabled, |field| field.opacity(0.5))
-                    .child(div().w_full().overflow_hidden().child(input)),
+                    .child(div().w_full().min_w_0().child(input)),
             )
             .child(
                 Button::new(

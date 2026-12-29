@@ -3565,6 +3565,14 @@ msgstr "Inga ikoner hittades"
 msgid "No imports yet."
 msgstr "Inga importer än."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Filen {file} är för stor för att öppnas som en anteckning, så den importerades inte. Dela upp den i mindre filer och importera igen."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Filen {file} är för stor för att öppnas som en anteckning, så inget importerades. Dela upp den i mindre filer och importera igen."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Ingen matchande kontakt hittades i {providers}."
@@ -8120,6 +8128,10 @@ msgstr "Den här anteckningen har ingen mapp på den här enheten."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Det du har skrivit är inte sparat än. Kopiera det innan du stänger Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Det du har skrivit är inte sparat än. Kopiera det och klistra in det någon annanstans innan du stänger Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Något gick fel. Stäng de här uppgifterna, öppna dem igen och försök på nytt."
@@ -8915,6 +8927,10 @@ msgstr "Bildbredden måste vara ett tal"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Bilder får vara högst 8 MB."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Filer får vara högst 32 MB."
 
 #: src/product/local/data.rs
 #: src/product/local/imports.rs

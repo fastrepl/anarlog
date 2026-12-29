@@ -3573,6 +3573,14 @@ msgstr "Значкі не знойдзены"
 msgid "No imports yet."
 msgstr "Імпарту яшчэ не было."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Файл {file} завялікі, каб адкрыць яго як нататку, таму ён не імпартаваны. Падзяліце яго на меншыя файлы і паўтарыце імпарт."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Файл {file} завялікі, каб адкрыць яго як нататку, таму нічога не імпартавана. Падзяліце яго на меншыя файлы і паўтарыце імпарт."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "У {providers} не знойдзена адпаведнага кантакту."
@@ -9331,6 +9339,10 @@ msgstr "У гэтай нататкі няма папкі на гэтай пры�
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Уведзены вамі тэкст яшчэ не захаваны. Скапіруйце яго, перш чым закрыць Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Уведзены вамі тэкст яшчэ не захаваны. Скапіруйце яго і ўстаўце ў іншае месца, перш чым закрыць Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Нешта пайшло не так. Закрыйце і зноў адкрыйце гэтыя звесткі, а потым паспрабуйце яшчэ раз."
@@ -9436,6 +9448,10 @@ msgstr "Ігнараваць {app}?"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Памер відарысаў не можа перавышаць 8 МБ."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Памер файлаў не можа перавышаць 32 МБ."
 
 msgid "Integration refreshed."
 msgstr "Інтэграцыя абноўлена."

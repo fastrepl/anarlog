@@ -2,6 +2,9 @@ use std::time::{Duration, Instant};
 
 use gpui::BackgroundExecutor;
 
+#[cfg(target_os = "linux")]
+pub(crate) mod glyphs;
+
 #[track_caller]
 pub(crate) fn wait_until(executor: BackgroundExecutor, what: &str, mut done: impl FnMut() -> bool) {
     let started = Instant::now();

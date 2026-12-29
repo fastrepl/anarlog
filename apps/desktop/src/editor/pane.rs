@@ -61,6 +61,8 @@ const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your d
 const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
 const WATCH_STOPPED_MESSAGE: &str =
     "This note stopped updating. Copy any unsaved text, then restart Anarlog.";
+pub(crate) const FLUSH_NOT_READY: &str =
+    "Finish composition and loading before flushing the editor";
 static SAVE_CONFLICTS: AtomicU64 = AtomicU64::new(1);
 const SYNC_PROJECTION_MAX_UNITS: usize = 4_096;
 const ACTIVE_SYNC_PROJECTION_MAX_UNITS: usize = 32_768;
@@ -3031,9 +3033,7 @@ impl EditorPane {
             return journal.flush(model.revision);
         }
         let (sender, receiver) = oneshot::channel();
-        let _ = sender.send(Err(ServiceError::Failed(
-            "Finish composition and loading before flushing the editor".into(),
-        )));
+        let _ = sender.send(Err(ServiceError::Failed(FLUSH_NOT_READY.into())));
         receiver
     }
 
@@ -3222,15 +3222,17 @@ impl EditorPane {
             .ok()?;
         let (slash, query) = super::menu::slash_query(&text)?;
         let start = resolved.start + text[..slash].encode_utf16().count();
-        let selected = self
+        let (selected, scroll) = self
             .slash
             .as_ref()
             .filter(|menu| menu.query == query && menu.start == start)
-            .map_or(0, |menu| menu.selected);
+            .map(|menu| (menu.selected, menu.scroll.clone()))
+            .unwrap_or_default();
         Some(SlashMenu {
             start,
             query: query.into(),
             selected,
+            scroll,
         })
     }
 
@@ -5131,17 +5133,13 @@ impl EditorPane {
                             this.mark_remotely_deleted(observed_seq, cx);
                         }
                     }
-                    Err(error) => {
+                    Err(_) => {
+                        tracing::warn!("the conflicting version was not read");
                         this.enter(SyncState::SaveConflict {
                             generation,
                             remote: ConflictRemote::LoadFailed,
                         });
-                        this.warn_as(
-                            format!(
-                                "Draft retained. Cannot load the conflicting revision: {error}"
-                            ),
-                            "Draft retained. Cannot load the conflicting revision.",
-                        );
+                        this.warn("Draft retained. Cannot load the conflicting revision.");
                     }
                 }
                 cx.notify();
@@ -6611,6 +6609,9 @@ impl Render for EditorPane {
             .or(self.mention.as_ref().map(|menu| menu.start));
         let menu_position =
             popup_position(trigger.and_then(anchor_at).or(caret), 280., 256., true, 4.);
+        let slash_height = self.viewport.map_or(px(256.), |viewport| {
+            (viewport.size.height - menu_position.y).clamp(px(64.), px(256.))
+        });
         let toolbar_position = popup_position(caret, 186., 36., false, 8.);
         self.prune_projection();
         self.layouts.clear();
@@ -6645,8 +6646,9 @@ impl Render for EditorPane {
                         .left(menu_position.x)
                         .top(menu_position.y)
                         .w(px(224.))
-                        .max_h(px(256.))
+                        .max_h(slash_height)
                         .overflow_y_scroll()
+                        .track_scroll(&menu.scroll)
                         .p_1()
                         .rounded(crate::ui::theme::radius::LG)
                         .border_1()
@@ -6716,7 +6718,7 @@ impl Render for EditorPane {
                                             .flex_1()
                                             .truncate()
                                             .text_sm()
-                                            .line_height(px(16.))
+                                            .line_height(px(32.))
                                             .child(label),
                                     )
                             },
@@ -6790,7 +6792,7 @@ impl Render for EditorPane {
                                         .min_w_0()
                                         .truncate()
                                         .text_sm()
-                                        .line_height(px(16.))
+                                        .line_height(px(32.))
                                         .child(candidate.label.clone()),
                                 )
                         },

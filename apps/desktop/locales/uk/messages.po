@@ -2922,6 +2922,10 @@ msgstr "Ця нотатка не має папки на цьому пристр�
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Введений текст ще не збережено. Скопіюйте його, перш ніж закрити Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Введений текст ще не збережено. Скопіюйте його та вставте в інше місце, перш ніж закрити Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Щось пішло не так. Закрийте й знову відкрийте ці відомості, а потім спробуйте ще раз."
@@ -4876,6 +4880,10 @@ msgstr "Ширина зображення має бути числом"
 msgid "Images must be 8 MB or smaller."
 msgstr "Розмір зображень має бути не більшим за 8 МБ."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Розмір файлів має бути не більшим за 32 МБ."
+
 #: src/product/local/data.rs
 #: src/product/local/imports.rs
 msgid "Import exceeds 20 MB per file or 100 MB total"
@@ -6368,6 +6376,14 @@ msgstr "Піктограм не знайдено"
 #: src/imports/screen.tsx
 msgid "No imports yet."
 msgstr "Імпорту ще не було."
+
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Файл {file} завеликий, щоб відкрити його як нотатку, тому його не імпортовано. Розділіть його на менші файли й повторіть імпорт."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Файл {file} завеликий, щоб відкрити його як нотатку, тому нічого не імпортовано. Розділіть його на менші файли й повторіть імпорт."
 
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
