@@ -11054,9 +11054,6 @@ fn a_note_with_missing_details_says_to_reopen_it_only_when_no_text_would_be_lost
     write();
     let save = retry();
     tab("Memos");
-    for _ in 0..8 {
-        app.settle();
-    }
     shows("a failed save in another tab", MISSING);
     run_sql(&app, "DROP TRIGGER hold_text;");
     tab("Summary");

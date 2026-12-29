@@ -1576,7 +1576,7 @@ impl NoteView {
                 let session = session_id.clone();
                 cx.subscribe(&editor, move |this, _, event: &EditorEvent, cx| {
                     if let EditorEvent::Saved(snapshot) = event {
-                        this.details_resume.notify_one();
+                        this.text_saved();
                         if session.0.as_ref() != "anarlog-onboarding-demo-v1"
                             && this.details.is_welcome == Some(false)
                             && snapshot_has_content(snapshot)
@@ -2625,7 +2625,7 @@ impl NoteView {
                 };
                 match result {
                     Ok(session) => {
-                        this.details_resume.notify_one();
+                        this.text_saved();
                         let updated = Arc::new(session);
                         this.current = Some(updated.clone());
                         this.newer_session = None;
@@ -3691,7 +3691,7 @@ impl NoteView {
     fn summary_event(&mut self, id: &DocumentId, event: &EditorEvent, cx: &mut Context<Self>) {
         match event {
             EditorEvent::Saved(_) => {
-                self.details_resume.notify_one();
+                self.text_saved();
                 self.apply_saved_summary_headings(false, cx);
                 if let Some(session_id) = self.current.as_ref().map(|s| s.summary.id.clone()) {
                     self.retry_deferred_share_reconciliation(&session_id, cx);
@@ -3720,6 +3720,11 @@ impl NoteView {
         self.transcript
             .as_ref()
             .is_some_and(|transcript| transcript.read(cx).has_blocking_drafts(cx))
+    }
+
+    fn text_saved(&mut self) {
+        self.details_resume.notify_one();
+        self.reopen_task = None;
     }
 
     fn update_keep_open(&mut self, cx: &mut Context<Self>) {
@@ -4436,6 +4441,9 @@ impl NoteView {
                 let view = transcript.read(cx);
                 let state = (view.has_blocking_drafts(cx), view.edit_mode());
                 if this.transcript_state != state {
+                    if state.0 {
+                        this.reopen_task = None;
+                    }
                     this.transcript_state = state;
                     cx.notify();
                 }
@@ -8258,8 +8266,21 @@ mod tests {
         }
         assert!(!held_after(3, cx));
 
+        execute(
+            &fixture.runtime,
+            "CREATE TRIGGER hold_text BEFORE UPDATE ON session_documents
+             BEGIN SELECT RAISE(ABORT, 'held'); END",
+            vec![],
+        );
+        edit_summary(&editor, summary_body("Standup", "Held"), cx);
         note.update(cx, |note, cx| {
             note.select_tab(NoteTab::Summary("second".into()), cx)
+        });
+        assert!(held_after(6, cx));
+        execute(&fixture.runtime, "DROP TRIGGER hold_text", vec![]);
+        editor.update(cx, |editor, cx| editor.retry_save(cx));
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| !editor.is_dirty())
         });
         execute(
             &fixture.runtime,
@@ -8283,6 +8304,107 @@ mod tests {
         );
         editor.read_with(cx, |editor, _| editor.resume_watch());
         settle(cx, |cx| !held_after(1, cx));
+    }
+
+    #[gpui::test]
+    fn a_save_that_no_frame_saw_restarts_the_wait_for_advice_to_reopen(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, _workspace, _, cx) =
+            crate::workspace::shell::tests::shortcut_workspace(cx, directory.path());
+        let open =
+            futures::executor::block_on(runtime.create_note("Planning".into()).unwrap().receive())
+                .unwrap();
+        execute(
+            &runtime,
+            "INSERT INTO session_documents (id, session_id, kind, title, body_format, body)
+             VALUES ('summary', ?, 'summary', '', 'prosemirror_json', ?)",
+            vec![
+                json!(open.summary.id),
+                json!(summary_body("Planning", "Body")),
+            ],
+        );
+        execute(
+            &runtime,
+            "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t', ?, ?)",
+            vec![
+                json!(open.summary.id),
+                json!(r#"[{"id":"w","text":"Hello","start_ms":0,"end_ms":500,"channel":0}]"#),
+            ],
+        );
+        let (note_window, cx) = cx.add_window_view(|window, cx| {
+            crate::note_window::NoteWindow::new(
+                runtime.clone(),
+                open,
+                directory.path().to_path_buf(),
+                gpui::WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        let note = note_window.read_with(cx, |view, _| view.note());
+        settle(cx, |cx| {
+            note_window.read_with(cx, |view, cx| view.is_editor_loaded(cx))
+                && note.read_with(cx, |note, _| {
+                    note.details.has_transcript && !note.summary_editors.is_empty()
+                })
+        });
+        let memo = note.read_with(cx, |note, _| note.memo().unwrap());
+        let summary = summary_editor(&note, "summary", cx);
+        note.update(cx, |note, cx| note.select_transcript_tab(cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.transcript.is_some())
+        });
+        let transcript = note.read_with(cx, |note, _| note.transcript.clone().unwrap());
+        transcript.update(cx, |view, cx| view.set_edit_mode(true, cx));
+        settle(cx, |cx| {
+            transcript.read_with(cx, |view, _| view.has_segment_editor())
+        });
+        cx.update(|window, cx| window.replace_root(cx, |_, _| gpui::Empty));
+        note.update(cx, |note, _| {
+            note.details_task = None;
+            note.details_failed = true;
+        });
+        let frame_after = |seconds: u64, cx: &mut gpui::VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_secs(seconds));
+            cx.run_until_parked();
+            note.update(cx, |note, cx| {
+                note.update_keep_open(cx);
+                note.keep_open
+            })
+        };
+
+        for text in ["memo", "summary", "transcript", "title"] {
+            note.update(cx, |note, _| note.keep_open = true);
+            assert!(frame_after(0, cx), "{text}");
+            assert!(frame_after(3, cx), "{text}");
+            match text {
+                "memo" => edit_summary(&memo, summary_body("Agenda", "Typed"), cx),
+                "summary" => edit_summary(&summary, summary_body("Planning", "Typed"), cx),
+                "transcript" => note.update(cx, |note, cx| {
+                    transcript.update(cx, |view, cx| view.edit_first_segment("Typed", cx));
+                    note.flush_transcript(false, cx);
+                }),
+                _ => note.update(cx, |note, cx| {
+                    note.edit_title_draft("Typed".into(), cx);
+                    note.rename(cx);
+                }),
+            }
+            settle(cx, |cx| {
+                note.read_with(cx, |note, cx| {
+                    !note.has_unsaved_title(cx)
+                        && !note.has_unsaved_transcript(cx)
+                        && !note
+                            .editors()
+                            .iter()
+                            .any(|editor| editor.read(cx).is_dirty())
+                })
+            });
+            assert!(frame_after(3, cx), "{text}");
+            assert!(!frame_after(6, cx), "{text}");
+        }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]

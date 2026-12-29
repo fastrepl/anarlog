@@ -490,6 +490,19 @@ impl TranscriptView {
         self.edit_mode
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_segment_editor(&self) -> bool {
+        !self.editors.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn edit_first_segment(&self, text: &str, cx: &mut App) {
+        let editor = self.editors.values().next().unwrap();
+        editor
+            .input
+            .update(cx, |input, cx| input.set_text(text.into(), cx));
+    }
+
     pub fn has_blocking_drafts(&self, cx: &App) -> bool {
         self.editors
             .values()
