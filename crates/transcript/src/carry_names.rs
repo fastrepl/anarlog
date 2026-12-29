@@ -13,7 +13,6 @@ const TEXT_WINDOW_MS: f64 = 500.0;
 const MIN_TEXT_AGREEMENT_RATIO: f64 = 0.5;
 const MIN_HEARD_RATIO: f64 = 0.5;
 const MAX_FRAGMENT_WORDS: usize = 3;
-const MIN_FRAGMENT_MATCHES: usize = 2;
 const MIC_CHANNEL: i64 = 0;
 const REMOTE_CHANNEL: i64 = 1;
 const MIXED_CHANNEL: i64 = 2;
@@ -664,17 +663,31 @@ fn rests_on_one_word(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timel
         .iter()
         .filter(|word| word.timed && !word.text.is_empty() && word.start >= end)
         .count();
-    let matched: HashSet<&str> = fragment
+    let matches: Vec<_> = fragment
         .iter()
-        .filter(|word| {
-            heard
-                .over(word.start - TEXT_WINDOW_MS, word.end + TEXT_WINDOW_MS)
-                .map(|(index, _)| &next[index])
-                .any(|other| other.text == word.text && compatible(word.channel, other.channel))
+        .filter_map(|word| {
+            let starts = || {
+                heard
+                    .over(word.start - TEXT_WINDOW_MS, word.end + TEXT_WINDOW_MS)
+                    .map(|(index, _)| &next[index])
+                    .filter(|other| {
+                        other.text == word.text && compatible(word.channel, other.channel)
+                    })
+                    .map(|other| other.start)
+            };
+            Some((
+                word,
+                starts().min_by(f64::total_cmp)?,
+                starts().max_by(f64::total_cmp)?,
+            ))
         })
-        .map(|word| word.text.as_str())
         .collect();
-    after > fragment.len() && matched.len() < MIN_FRAGMENT_MATCHES
+    let two = matches.iter().enumerate().any(|(at, (left, first, _))| {
+        matches[at + 1..].iter().any(|(right, _, last)| {
+            left.text != right.text && (left.end > right.start || first < last)
+        })
+    });
+    after > fragment.len() && !two
 }
 
 fn in_channel_order<'a>(words: &'a [Speech<'_>]) -> Vec<(usize, &'a Speech<'a>)> {
@@ -1913,6 +1926,18 @@ mod tests {
                 vec![said("yeah", 0), said("yeah", 350)],
                 "- -",
                 true,
+            ),
+            (
+                vec![said("hello", 0), said("there", 400)],
+                vec![said("there", 0), said("hello", 400)],
+                "- -",
+                true,
+            ),
+            (
+                vec![said("hello", 0), said("there", 100)],
+                vec![said("there", 50), said("hello", 150)],
+                "ana ana",
+                false,
             ),
             (
                 vec![said("hello", 0), said("there", 400)],
