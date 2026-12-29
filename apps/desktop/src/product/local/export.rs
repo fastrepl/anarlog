@@ -319,23 +319,33 @@ fn typed_text(
         if code {
             return vec![node];
         }
-        if !links.is_empty() && marks.len() == links.len() && !text.contains(['\r', '\n']) {
-            node["text"] = json!(placeholder(names, escape_markdown(&text)));
-            return vec![node];
-        }
     }
-    let space = |text: &str| {
-        let marks: &[Value] = if text.contains(['\r', '\n']) {
-            &[]
+    let marks = node["marks"].as_array().cloned().unwrap_or_default();
+    let edge = |space: &str| {
+        if space.contains(['\r', '\n']) {
+            &[][..]
         } else {
-            &links
-        };
-        json!({"type": "text", "text": text, "marks": marks})
+            &links[..]
+        }
     };
-    let mut nodes = Vec::new();
+    let mut parts: Vec<(&[Value], String)> = Vec::new();
+    let mut push = |marks, text: &str| match parts.last_mut() {
+        _ if text.is_empty() => {}
+        Some((last, joined)) if *last == marks => joined.push_str(text),
+        _ => parts.push((marks, text.to_owned())),
+    };
     let mut end = 0;
     for line in LINE.find_iter(&text) {
-        nodes.push(space(&text[end..line.start()]));
+        let space = &text[end..line.start()];
+        let is_blank_line = space.matches('\n').count() > 1;
+        push(
+            match end {
+                0 => edge(space),
+                _ if is_blank_line => &[],
+                _ => &marks,
+            },
+            space,
+        );
         let mut literal = if !links.is_empty() || format == Format::Pdf {
             escape_markdown(line.as_str())
         } else {
@@ -368,13 +378,14 @@ fn typed_text(
             }
             literal.push_str(&encoded(ch));
         }
-        node["text"] = json!(placeholder(names, literal));
-        nodes.push(node.clone());
+        push(&marks, &placeholder(names, literal));
         end = line.end();
     }
-    nodes.push(space(&text[end..]));
-    nodes.retain(|node| node["text"] != "");
-    nodes
+    push(edge(&text[end..]), &text[end..]);
+    parts
+        .into_iter()
+        .map(|(marks, text)| json!({"type": "text", "text": text, "marks": marks}))
+        .collect()
 }
 
 fn encoded(ch: char) -> String {
@@ -469,8 +480,11 @@ fn escape_around_addresses(text: &str, alone: bool) -> String {
                 ch.is_whitespace() || "(*_~".contains(ch)
             }
         });
+        if !starts_address {
+            continue;
+        }
         let length = address_length(&text[from..]);
-        if starts_address && length > 0 {
+        if length > 0 {
             from += length;
             let url = &text[prefix.start()..from];
             let scheme = if has_scheme { "" } else { "http://" };
