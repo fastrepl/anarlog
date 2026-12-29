@@ -9843,6 +9843,26 @@ msgstr "Яҙма әле йөкләнә."
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Яҙманың һуңғы мәғлүмәттәрен йөкләп булманы. Ҡабатлап ҡарау өсөн был яҙманы яңынан асығыҙ."
 
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Был текст асыу өсөн артыҡ ҙур."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Ул әле лә һаҡланған, әммә уны бында күрһәтеп йәки мөхәррирләп булмай. Уны файлдан импортлаған булһағыҙ, ул файлды юймағыҙ."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Был текстты асып булманы."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Асырға тырышыу һаҡланғанды үҙгәртмәне, әммә текстты бында күрһәтеп йәки мөхәррирләп булмай. Уны файлдан импортлаған булһағыҙ, ул файлды юймағыҙ."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Был яҙманың ҡайһы бер мәғлүмәттәрен күрһәтеп булмай."
+
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
 msgstr "Яҙмалар исемлеген яңыртып булманы. Ул иҫкергән булыуы мөмкин."
