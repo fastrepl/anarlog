@@ -20,7 +20,8 @@ use crate::{
 };
 
 const SCREEN_SQL: &str = "SELECT id, body,
-        (SELECT folder_path FROM sessions WHERE id = session_id) AS folder FROM (
+        CASE WHEN LAG(id) OVER (ORDER BY sort_order, created_at, id) IS NULL
+        THEN (SELECT hex(folder_path) FROM sessions WHERE id = session_id) END AS folder FROM (
         SELECT id, session_id, body, created_at, sort_order FROM session_documents
         WHERE session_id = ? AND kind = 'meeting_screen' AND deleted_at IS NULL
         ORDER BY sort_order DESC, created_at DESC, id DESC LIMIT 1000)
@@ -390,6 +391,10 @@ mod tests {
                 .into(),
             vec![],
         );
+        futures::executor::block_on(seeded.unwrap().receive()).unwrap();
+        let folder = "INSERT INTO sessions (id, folder_path)
+             VALUES ('s', CAST(x'FF' AS TEXT) || printf('%17000c', 'x'))";
+        let seeded = runtime.read_rows(folder.into(), vec![]);
         futures::executor::block_on(seeded.unwrap().receive()).unwrap();
         let attachments = AttachmentService::new(runtime.clone(), profile.path().join("vault"));
         let records = cx
