@@ -718,36 +718,8 @@ impl EditorPane {
         self.update_mention(cx);
         accepted
     }
-}
 
-impl EntityInputHandler for EditorPane {
-    fn text_for_range(
-        &mut self,
-        range: Range<usize>,
-        actual: &mut Option<Range<usize>>,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<String> {
-        let text = clipboard::text_for_range(&self.model.as_ref()?.document, range.clone()).ok()?;
-        *actual = Some(range);
-        Some(text)
-    }
-    fn selected_text_range(
-        &mut self,
-        _: bool,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<UTF16Selection> {
-        let selection = self.model.as_ref()?.selection;
-        Some(UTF16Selection {
-            range: selection.range(),
-            reversed: selection.head < selection.anchor,
-        })
-    }
-    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        self.model.as_ref()?.marked_range()
-    }
-    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn finish_composition(&mut self, cx: &mut Context<Self>) {
         Caret::reset_entity(&self.caret, cx);
         let (model_read_only, revision, document) = {
             let Some(model) = &mut self.model else {
@@ -786,6 +758,38 @@ impl EntityInputHandler for EditorPane {
             }
         }
         cx.notify();
+    }
+}
+
+impl EntityInputHandler for EditorPane {
+    fn text_for_range(
+        &mut self,
+        range: Range<usize>,
+        actual: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let text = clipboard::text_for_range(&self.model.as_ref()?.document, range.clone()).ok()?;
+        *actual = Some(range);
+        Some(text)
+    }
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let selection = self.model.as_ref()?.selection;
+        Some(UTF16Selection {
+            range: selection.range(),
+            reversed: selection.head < selection.anchor,
+        })
+    }
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        self.model.as_ref()?.marked_range()
+    }
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.finish_composition(cx);
     }
     fn replace_text_in_range(
         &mut self,

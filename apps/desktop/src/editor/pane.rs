@@ -3211,10 +3211,10 @@ impl EditorPane {
         else {
             return;
         };
+        self.finish_composition(cx);
         let Some(model) = &mut self.model else {
             return;
         };
-        model.commit_composition();
         let before = model.revision;
         let result = model.transaction(|model| {
             model.replace(menu.start..model.selection.head, "")?;

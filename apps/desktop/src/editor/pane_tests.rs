@@ -5688,6 +5688,34 @@ fn a_locked_note_offers_no_slash_commands(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_refused_slash_command_still_saves_the_composed_text(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+
+    let heading = json!({"type": "heading", "attrs": {"level": 2},
+        "content": [{"type": "text", "text": "Plan /"}]});
+    let (fixture, cx) = fixture(cx, vec![heading]);
+    let editor = fixture.editor.clone();
+    block_on(editor.update(cx, |editor, _| editor.flush()))
+        .unwrap()
+        .unwrap();
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.journal.as_ref().unwrap().is_clean())
+    });
+    caret_to_start(&editor, cx);
+    cx.simulate_keystrokes("end");
+    editor.update_in(cx, |editor, window, cx| {
+        editor.replace_and_mark_text_in_range(None, "bul", None, window, cx)
+    });
+    frame(cx);
+    editor.update(cx, |editor, cx| {
+        assert!(editor.journal.as_ref().unwrap().is_clean());
+        editor.slash_commit(cx);
+        assert!(!editor.journal.as_ref().unwrap().is_clean());
+    });
+    assert_eq!(texts(&editor, cx), ["Plan /bul"]);
+}
+
+#[gpui::test]
 fn markdown_shortcuts_are_not_offered_inside_inline_code(cx: &mut TestAppContext) {
     let slash = |marks: Value| json!({"type": "paragraph", "content": [{"type": "text", "text": "/", "marks": marks}]});
     let (fixture, cx) = fixture(cx, vec![slash(json!([])), slash(json!([{"type": "code"}]))]);
