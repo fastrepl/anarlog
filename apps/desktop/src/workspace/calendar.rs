@@ -1461,24 +1461,28 @@ impl CalendarView {
                     break;
                 }
                 watch.snapshots.borrow_and_update();
-                let result = async {
-                    if let Some(error) = watch
-                        .terminal_error()
-                        .or_else(|| watch.errors.try_recv().ok())
-                    {
-                        return Err(error);
-                    }
-                    runtime
-                        .read_display_rows(
-                            cancel.clone(),
-                            ITEM_QUERY.into(),
-                            query_bounds(from, to).to_vec(),
-                            "title",
-                        )?
-                        .receive()
-                        .await
-                }
-                .await;
+                let Some(result) = cancel
+                    .run_until_cancelled(async {
+                        if let Some(error) = watch
+                            .terminal_error()
+                            .or_else(|| watch.errors.try_recv().ok())
+                        {
+                            return Err(error);
+                        }
+                        runtime
+                            .read_display_rows(
+                                cancel.clone(),
+                                ITEM_QUERY.into(),
+                                query_bounds(from, to).to_vec(),
+                                "title",
+                            )?
+                            .receive()
+                            .await
+                    })
+                    .await
+                else {
+                    break;
+                };
                 if cancel.is_cancelled() {
                     break;
                 }
@@ -3672,44 +3676,62 @@ pub(in crate::workspace) mod tests {
     }
 
     #[gpui::test]
-    fn leaving_the_calendar_while_the_queue_is_full_frees_its_watch(cx: &mut gpui::TestAppContext) {
+    fn leaving_the_calendar_frees_its_watch_while_a_read_waits(cx: &mut gpui::TestAppContext) {
         use crate::test_support::{block_queue, run_queued, wait_until};
 
-        let (_directory, runtime) = library(cx);
-        let sync = cx.new(|_| super::super::calendar_accounts::CalendarSync::new());
-        let view = cx.new(|cx| CalendarView::new(runtime.clone(), sync, cx));
-        view.update(cx, |view, cx| view.activate(cx));
-        run_queued(cx.executor(), &runtime);
-        let take_watch = || {
-            let reply = runtime.watch_query("SELECT 1".into(), vec![]).ok()?;
-            futures::executor::block_on(reply.receive()).ok()
-        };
-        let watches = std::iter::from_fn(take_watch).collect::<Vec<_>>();
+        for full in [false, true] {
+            let (_directory, runtime) = library(cx);
+            let sync = cx.new(|_| super::super::calendar_accounts::CalendarSync::new());
+            let view = cx.new(|cx| CalendarView::new(runtime.clone(), sync, cx));
+            view.update(cx, |view, cx| view.activate(cx));
+            run_queued(cx.executor(), &runtime);
+            let watches = std::iter::from_fn(|| {
+                let reply = runtime.watch_query("SELECT 1".into(), vec![]).unwrap();
+                futures::executor::block_on(reply.receive()).ok()
+            })
+            .collect::<Vec<_>>();
 
-        let release = block_queue(&runtime, "SELECT 1".into(), true);
-        let mut ahead = runtime.queue_space().boxed();
-        assert!(ahead.as_mut().now_or_never().is_none());
-        let change = runtime.service(|services| async move {
-            services
-                .executor
-                .execute(
-                    "INSERT INTO events(id,title) VALUES('one','First')".into(),
-                    vec![],
-                )
+            let release = block_queue(&runtime, "SELECT 1".into(), full);
+            let change = runtime.service(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO events(id,title) VALUES('one','First')".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)
+            });
+            futures::executor::block_on(change.unwrap().receive()).unwrap();
+            wait_until(cx.executor(), "a read that has to wait", || {
+                if full {
+                    view.read_with(cx, |view, _| view.message.contains("queue is full"))
+                } else {
+                    runtime.metrics().queued == 1
+                }
+            });
+            view.update(cx, |view, _| view.suspend());
+            cx.run_until_parked();
+            release();
+            let handle = runtime.clone();
+            let freed = runtime.service(move |_| async move {
+                tokio::time::timeout(std::time::Duration::from_secs(20), async {
+                    while handle
+                        .watch_query("SELECT 1".into(), vec![])?
+                        .receive()
+                        .await
+                        .is_err()
+                    {}
+                    Ok(())
+                })
                 .await
-                .map_err(failure)
-        });
-        futures::executor::block_on(change.unwrap().receive()).unwrap();
-        wait_until(cx.executor(), "the refused change", || {
-            view.read_with(cx, |view, _| view.message.contains("queue is full"))
-        });
-        view.update(cx, |view, _| view.suspend());
-        release();
-        wait_until(cx.executor(), "the calendar's watch to be free", || {
-            take_watch().is_some()
-        });
-        drop((ahead, watches));
-        futures::executor::block_on(runtime.shutdown()).unwrap();
+                .map_err(failure)?
+            });
+            futures::executor::block_on(freed.unwrap().receive())
+                .expect("the calendar's watch should be free");
+            drop(watches);
+            futures::executor::block_on(runtime.shutdown()).unwrap();
+        }
     }
 
     #[test]
