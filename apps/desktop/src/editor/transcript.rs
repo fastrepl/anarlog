@@ -11,7 +11,7 @@ use anlg_transcript::{
     ChannelProfile, RenderTranscriptHuman, RenderedTranscriptSegment, SegmentKey, SegmentWord,
     SpeakerContext, SpeakerLabeler,
 };
-use desktop_runtime::{RuntimeHandle, SessionId};
+use desktop_runtime::{RuntimeHandle, ServiceError, SessionId};
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     FontStyle, FontWeight, HighlightStyle, Hsla, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -46,6 +46,11 @@ use crate::{
     workspace::resource_list,
 };
 
+enum EditProblem {
+    Changed(&'static str),
+    NotSaved(ServiceError),
+}
+
 struct SegmentWords {
     row_index: usize,
     words: Vec<(Range<usize>, i64, bool)>,
@@ -63,11 +68,12 @@ pub struct TranscriptView {
     viewer: Option<Arc<str>>,
     speaker_context: Option<SpeakerContext>,
     latest_started_at: i64,
-    sole_remote: Option<RenderTranscriptHuman>,
     awaits_retry: bool,
     loaded: bool,
     audio: Option<PathBuf>,
-    error: Option<String>,
+    unavailable: Option<String>,
+    error: Option<ServiceError>,
+    failures: u64,
     live: Option<Entity<LiveState>>,
     scroll: BottomAnchor,
     full_width: bool,
@@ -157,6 +163,7 @@ struct SegmentEditor {
     source_words: Vec<crate::meeting::store::SplitSourceWord>,
     cue_texts: HashMap<String, String>,
     source_conflict: Option<SourceConflict>,
+    problem: Option<EditProblem>,
     revision: u64,
     _subscriptions: [Subscription; 2],
 }
@@ -294,11 +301,12 @@ impl TranscriptView {
             viewer,
             speaker_context: None,
             latest_started_at: 0,
-            sole_remote: None,
             awaits_retry: false,
             loaded: false,
             audio: None,
+            unavailable: None,
             error: None,
+            failures: 0,
             live,
             scroll: BottomAnchor::new(false),
             full_width: true,
@@ -356,7 +364,7 @@ impl TranscriptView {
                     AND json_extract(t.metadata_json, '$.self_human_id') = h.id
                   )
                 )) AS humans,
-               NULL AS participants, 0 AS awaits_retry, NULL AS profile
+               0 AS awaits_retry, NULL AS profile
              FROM transcripts t
              WHERE t.session_id = ?1 AND t.deleted_at IS NULL
              UNION ALL
@@ -375,10 +383,6 @@ impl TranscriptView {
                     WHERE a.id = 'self_human_id' AND instr(a.value_json, h.id) > 0
                   )
                 )) AS humans,
-               (SELECT json_group_array(json_object('id', p.human_id, 'name', h.name, 'display_name', p.display_name))
-                FROM session_participants p LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL
-                WHERE p.session_id = ?1 AND p.deleted_at IS NULL AND p.source <> 'excluded'
-                  AND (p.human_id = '' OR p.human_id IS NOT (SELECT s.owner_user_id FROM sessions s WHERE s.id = p.session_id))) AS participants,
                EXISTS (SELECT 1 FROM app_settings a WHERE a.id = 'capture_retry:' || ?1) AS awaits_retry,
                {} AS profile
              ORDER BY row_kind DESC, started_at_ms, created_at, id", speaker::PROFILE_SQL),
@@ -389,7 +393,7 @@ impl TranscriptView {
                 Ok(watch) => watch,
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.error = Some(error.to_string());
+                        this.unavailable = Some(error.to_string());
                         cx.notify();
                     });
                     return;
@@ -415,16 +419,15 @@ impl TranscriptView {
                                 this.self_identity = rendered.self_identity;
                                 this.speaker_context = rendered.speaker_context;
                                 this.latest_started_at = rendered.latest_started_at;
-                                this.sole_remote = rendered.sole_remote;
                                 this.awaits_retry = rendered.awaits_retry;
                                 this.clear_refreshed_splits();
                                 this.hovered = None;
                                 this.sync_editors(cx);
                             }
-                            Err(error) => this.error = Some(error),
+                            Err(error) => this.unavailable = Some(error),
                         }
                         if let Some(error) = error {
-                            this.error = Some(error);
+                            this.unavailable = Some(error);
                         }
                         this.loaded = true;
                         let is_live = this.live(cx).is_some();
@@ -698,6 +701,7 @@ impl TranscriptView {
                 source_words,
                 cue_texts,
                 source_conflict: None,
+                problem: None,
                 revision: 0,
                 _subscriptions: [blur, submit],
             },
@@ -769,10 +773,9 @@ impl TranscriptView {
             _ => {}
         }
         if editor.source_conflict.is_some() {
-            self.error = Some(
-                "This segment changed elsewhere. Reconcile or discard your draft before saving."
-                    .into(),
-            );
+            editor.problem = Some(EditProblem::Changed(
+                "This segment changed elsewhere. Reconcile or discard your draft before saving.",
+            ));
             cx.notify();
             return want_flush.then(|| {
                 let (tx, rx) = futures::channel::oneshot::channel();
@@ -801,7 +804,7 @@ impl TranscriptView {
         ) {
             Ok(reply) => reply,
             Err(error) => {
-                self.error = Some(format!("Transcript edit not saved: {error}"));
+                editor.problem = Some(EditProblem::NotSaved(error.clone()));
                 cx.notify();
                 return want_flush.then(|| {
                     let (tx, rx) = futures::channel::oneshot::channel();
@@ -844,6 +847,9 @@ impl TranscriptView {
                     } else {
                         editor.queued_saves.retain(|(rev, _)| *rev != save_revision);
                     }
+                    if let Err(error) = &result {
+                        editor.problem = Some(EditProblem::NotSaved(error.clone()));
+                    }
                     if is_latest || editor.queued_saves.is_empty() {
                         finished_waiters = std::mem::take(&mut editor.save_waiters);
                     }
@@ -852,18 +858,12 @@ impl TranscriptView {
                 for waiter in finished_waiters {
                     let _ = waiter.send(waiter_result.clone());
                 }
-                match &result {
-                    Ok(_) if !this.edit_mode => {
-                        this.editors.retain(|id, editor| {
-                            editor.source_conflict.is_some()
-                                || editor.unsaved(cx)
-                                || this.pending_splits.contains_key(id)
-                        });
-                    }
-                    Ok(_) => {}
-                    Err(error) => {
-                        this.error = Some(format!("Transcript edit not saved: {error}"));
-                    }
+                if result.is_ok() && !this.edit_mode {
+                    this.editors.retain(|id, editor| {
+                        editor.source_conflict.is_some()
+                            || editor.unsaved(cx)
+                            || this.pending_splits.contains_key(id)
+                    });
                 }
                 this.sync_editors(cx);
                 cx.notify();
@@ -878,14 +878,13 @@ impl TranscriptView {
             return;
         }
         self.sync_editors(cx);
-        let Some(editor) = self.editors.get(id) else {
+        let Some(editor) = self.editors.get_mut(id) else {
             return;
         };
         if editor.source_conflict.is_some() {
-            self.error = Some(
-                "This segment changed elsewhere. Reconcile or reload your draft before splitting."
-                    .into(),
-            );
+            editor.problem = Some(EditProblem::Changed(
+                "This segment changed elsewhere. Reconcile or reload your draft before splitting.",
+            ));
             cx.notify();
             return;
         }
@@ -961,9 +960,11 @@ impl TranscriptView {
             &editor.source_words,
         );
         editor.source_conflict = None;
+        editor.problem = None;
         if !self.edit_mode && !is_live {
             self.edit_mode = true;
         }
+        self.unavailable = None;
         self.error = None;
         cx.notify();
         true
@@ -1013,6 +1014,7 @@ impl TranscriptView {
                 );
                 editor.original = authoritative.clone();
                 editor.source_conflict = None;
+                editor.problem = None;
                 editor
                     .input
                     .update(cx, |input, cx| input.set_text(authoritative, cx));
@@ -1023,6 +1025,7 @@ impl TranscriptView {
         } else {
             self.editors.remove(id);
         }
+        self.unavailable = None;
         self.error = None;
         cx.notify();
     }
@@ -1070,6 +1073,9 @@ impl TranscriptView {
         let word_sources = &self.word_sources;
         let self_identity = &self.self_identity;
         self.editors.retain(|id, editor| {
+            if !editor.unsaved(cx) {
+                editor.problem = None;
+            }
             let keep_for_split =
                 active_split.as_deref() == Some(id.as_str()) || pending_splits.contains_key(id);
             match editor_watch_state(id, editor, &segments, transcript_revisions, word_sources) {
@@ -1237,7 +1243,6 @@ struct RenderedTranscripts {
     self_identity: SelfIdentity,
     speaker_context: Option<SpeakerContext>,
     latest_started_at: i64,
-    sole_remote: Option<RenderTranscriptHuman>,
     awaits_retry: bool,
 }
 
@@ -1252,7 +1257,6 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
     let mut latest_transcript = None;
     let mut latest_started_at = 0;
     let mut humans = Vec::new();
-    let mut participants: Vec<RenderTranscriptHuman> = Vec::new();
     let mut speaker_context = None;
     let mut raw_self_human_id = None;
     let mut profile = &Value::Null;
@@ -1278,20 +1282,6 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
                 .as_str()
                 .and_then(speaker::parse_self_human_id);
             profile = &row["profile"];
-            for participant in parse(row, "participants")? {
-                let participant = speaker::render_participant(
-                    participant["id"].as_str().unwrap_or_default(),
-                    participant["name"].as_str(),
-                    participant["display_name"].as_str(),
-                );
-                if participant.human_id.is_empty()
-                    || !participants
-                        .iter()
-                        .any(|known| known.human_id == participant.human_id)
-                {
-                    participants.push(participant);
-                }
-            }
             continue;
         }
         let id: Arc<str> = row["id"].as_str().unwrap_or_default().into();
@@ -1343,10 +1333,9 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
         })
         .unwrap_or_default()
         .with_profile(profile);
-    let (mut segments, sole_remote) = speaker::render_session_transcript(
+    let mut segments = speaker::render_session_transcript_segments(
         transcripts,
         speaker_context.clone(),
-        &participants,
         self_identity.human_id.clone(),
         humans,
     );
@@ -1369,7 +1358,6 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
         self_identity,
         speaker_context,
         latest_started_at,
-        sole_remote,
         awaits_retry,
     })
 }
@@ -1452,7 +1440,6 @@ fn merge(
     self_identity: Option<&SelfIdentity>,
     speaker_context: Option<&SpeakerContext>,
     live_started_at: i64,
-    sole_remote: Option<&RenderTranscriptHuman>,
 ) -> Vec<Row> {
     let live_ids: HashSet<&str> = live.iter().map(|segment| segment.id.as_str()).collect();
     let live_words: HashSet<&str> = live
@@ -1536,12 +1523,6 @@ fn merge(
                 && identity.own_id() == Some(human_id)
             {
                 return (SharedString::from(identity.label().to_owned()), true, true);
-            }
-            if segment.key.channel == ChannelProfile::RemoteParty
-                && segment.key.speaker_human_id.is_none()
-                && let Some(remote) = sole_remote
-            {
-                return (SharedString::from(remote.name.clone()), false, false);
             }
             rows.iter()
                 .find(|row| row.key == segment.key && !owner_rows.contains(&row.id))
@@ -2075,7 +2056,6 @@ impl TranscriptView {
             Some(&self.self_identity),
             self.speaker_context.as_ref(),
             self.latest_started_at,
-            self.sole_remote.as_ref(),
         )
     }
 
@@ -2128,8 +2108,11 @@ impl TranscriptView {
             }
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(()) => this.clear_selection(),
-                    Err(error) => this.error = Some(format!("Segments not merged: {error}")),
+                    Ok(()) => {
+                        this.error = None;
+                        this.clear_selection();
+                    }
+                    Err(error) => this.report_failure(error),
                 }
                 cx.notify();
             });
@@ -2404,8 +2387,71 @@ impl TranscriptView {
             .collect()
     }
 
-    fn retry_position(&self) -> usize {
-        usize::from(self.error.is_some()) + usize::from(self.has_detached_drafts())
+    fn report_failure(&mut self, error: ServiceError) {
+        self.error = Some(error);
+        self.failures += 1;
+    }
+
+    fn unsaved_problems(&self, cx: &App) -> Vec<(String, &'static str)> {
+        let mut problems: Vec<_> = self
+            .editors
+            .values()
+            .filter_map(|editor| match editor.problem.as_ref()? {
+                EditProblem::Changed(message) => editor
+                    .source_conflict
+                    .is_some()
+                    .then(|| crate::i18n::message_resolved(message, cx)),
+                EditProblem::NotSaved(error) => editor.unsaved(cx).then(|| {
+                    let typed = !editor.input.read(cx).buffer.text.trim().is_empty();
+                    crate::i18n::save_error(error, typed, cx)
+                }),
+            })
+            .collect();
+        problems.sort_unstable();
+        problems.dedup();
+        let shown = problems.clone();
+        problems.retain(|(message, _)| {
+            !shown
+                .iter()
+                .any(|(other, _)| other != message && other.contains(message.as_str()))
+        });
+        problems
+    }
+
+    fn problem_lines(&self, colors: Theme, cx: &App) -> Option<gpui::Div> {
+        let line = |id: gpui::ElementId, (message, locale): (String, &'static str)| {
+            div()
+                .id(id)
+                .a11y_status_language(message.clone(), false, locale)
+                .px_2()
+                .text_sm()
+                .text_color(colors.muted_foreground)
+                .child(message)
+        };
+        let mut lines = Vec::new();
+        if let Some(error) = &self.unavailable {
+            let message = format!("Transcript unavailable: {error}");
+            lines.push(line(
+                "transcript-unavailable".into(),
+                (message, crate::i18n::SOURCE_LOCALE),
+            ));
+        }
+        for problem in self.unsaved_problems(cx) {
+            let id = SharedString::from(format!("transcript-unsaved-{}", problem.0));
+            lines.push(line(id.into(), problem));
+        }
+        if let Some(error) = &self.error {
+            let problem = crate::i18n::action_error(error, cx);
+            lines.push(line(("transcript-failure", self.failures).into(), problem));
+        }
+        (!lines.is_empty()).then(|| div().children(lines))
+    }
+
+    fn retry_position(&self, cx: &App) -> usize {
+        let problems = self.unavailable.is_some()
+            || self.error.is_some()
+            || !self.unsaved_problems(cx).is_empty();
+        usize::from(problems) + usize::from(self.has_detached_drafts())
     }
 
     fn offers_retry(&self, cx: &App) -> bool {
@@ -2533,7 +2579,7 @@ impl TranscriptView {
         if let Some((row, _)) = self.found(cx).get(active)
             && self
                 .scroll
-                .scroll_to_item(row + self.retry_position() + usize::from(self.offers_retry(cx)))
+                .scroll_to_item(row + self.retry_position(cx) + usize::from(self.offers_retry(cx)))
         {
             self.user_scrolled_away = true;
         }
@@ -2596,7 +2642,7 @@ impl Render for TranscriptView {
         let recording = live
             .as_ref()
             .is_some_and(|live| live.mode == SessionMode::Active);
-        if !self.loaded && self.error.is_none() {
+        if !self.loaded && self.unavailable.is_none() {
             return div().id("note-transcript").size_full();
         }
         let has_words = self
@@ -2636,6 +2682,7 @@ impl Render for TranscriptView {
             self.word_layouts.clear();
             self.pending_seek = None;
         }
+        let problems = self.problem_lines(colors, cx);
         let full_width = self.full_width;
         let width =
             |content: AnyElement| crate::chat::note_width(div().px_1().child(content), full_width);
@@ -2967,16 +3014,7 @@ impl Render for TranscriptView {
                             }))
                             .pt_2()
                             .pb(px(if recording { 16. } else { 80. }))
-                            .when_some(self.error.clone(), |view, error| {
-                                view.child(width(
-                                    div()
-                                        .px_2()
-                                        .text_sm()
-                                        .text_color(colors.muted_foreground)
-                                        .child(format!("Transcript unavailable: {error}"))
-                                        .into_any_element(),
-                                ))
-                            })
+                            .children(problems.map(|lines| width(lines.into_any_element())))
                             .children(detached_panel.map(width))
                             .when(awaits_retry, |view| {
                                 view.child(width(
@@ -3204,17 +3242,7 @@ impl Render for TranscriptView {
                             .flex()
                             .flex_col()
                             .pt_2()
-                            .when_some(self.error.clone(), |view, error| {
-                                view.child(width(
-                                    div()
-                                        .px_2()
-                                        .pb_2()
-                                        .text_sm()
-                                        .text_color(colors.muted_foreground)
-                                        .child(format!("Transcript unavailable: {error}"))
-                                        .into_any_element(),
-                                ))
-                            })
+                            .children(problems.map(|lines| width(lines.pb_2().into_any_element())))
                             .child(width(detached))
                             .child(div().flex_1().child(status_view)),
                     )
@@ -3657,7 +3685,7 @@ impl TranscriptView {
                 self.focus.focus(window, cx);
                 cx.stop_propagation();
             } else if !modifiers.shift && self.focus.is_focused(window) {
-                self.scroll.scroll_to_item(self.retry_position());
+                self.scroll.scroll_to_item(self.retry_position(cx));
                 self.retry_focus.focus(window, cx);
                 cx.stop_propagation();
             }
@@ -3981,6 +4009,7 @@ impl TranscriptView {
                         self.deleting = true;
                         self.picker = None;
                         self.find = None;
+                        self.unavailable = None;
                         self.error = None;
                         let uploads = self.uploads.clone();
                         cx.spawn(async move |this, cx| {
@@ -4234,7 +4263,7 @@ mod tests {
             text: String::new(),
             words: vec![word(Some("b"), " there", true), word(None, " frie", false)],
         })];
-        let rows = merge(&stored, &live, &HashMap::new(), None, None, None, 0, None);
+        let rows = merge(&stored, &live, &HashMap::new(), None, None, None, 0);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].label.as_ref(), "Speaker 1");
         let (text, highlights, _) = row_text(&rows[0], None, None, false, gpui::black());
@@ -4244,7 +4273,7 @@ mod tests {
     }
 
     #[test]
-    fn a_live_remote_turn_shows_the_only_other_participant_beside_an_older_numbered_voice() {
+    fn a_live_remote_turn_keeps_the_number_of_the_same_stored_voice() {
         let key = SegmentKey {
             channel: ChannelProfile::RemoteParty,
             speaker_index: Some(0),
@@ -4268,25 +4297,12 @@ mod tests {
             text: String::new(),
             words: vec![word(Some("b"), "Later", true)],
         })];
-        let ana = RenderTranscriptHuman {
-            human_id: "h-ana".into(),
-            name: "Ana Lima".into(),
-        };
-        let rows = merge(
-            &stored,
-            &live,
-            &HashMap::new(),
-            None,
-            None,
-            None,
-            0,
-            Some(&ana),
-        );
+        let rows = merge(&stored, &live, &HashMap::new(), None, None, None, 0);
         assert_eq!(
             rows.iter()
                 .map(|row| row.label.as_ref())
                 .collect::<Vec<_>>(),
-            ["Speaker 1", "Ana Lima"]
+            ["Speaker 1"]
         );
     }
 
@@ -4597,6 +4613,161 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_unsaved_row_keeps_its_warning_until_that_row_saves(cx: &mut gpui::TestAppContext) {
+        const TYPED: &str = "What you typed isn't saved yet. Copy it before you close Anarlog.";
+        let (_directory, runtime, view, cx, _) = editing(cx);
+        sql(
+            &runtime,
+            r#"UPDATE transcripts SET words_json = '[{"id":"a","text":"Hello","start_ms":0,"end_ms":200,"channel":0},
+              {"id":"b","text":"Later","start_ms":500,"end_ms":700,"channel":1}]'"#,
+        );
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.segments.len() == 2
+                    && view
+                        .segments
+                        .iter()
+                        .all(|row| view.editors.contains_key(&row.id))
+            })
+        });
+        let rows = view.read_with(cx, |view, _| {
+            [view.segments[0].id.clone(), view.segments[1].id.clone()]
+        });
+        let refuse = |trigger: &'static str| {
+            sql(&runtime, "DROP TRIGGER IF EXISTS refuse");
+            sql(&runtime, trigger);
+        };
+        let save = |row: &str, text: &str, cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |view, cx| {
+                let input = view.editors[row].input.clone();
+                input.update(cx, |input, cx| input.set_text(text.into(), cx));
+                view.commit(row, cx);
+            });
+            settle(cx, &|cx| {
+                view.read_with(cx, |view, _| !view.editors[row].is_saving())
+            });
+        };
+        let assign = |cx: &mut gpui::VisualTestContext| {
+            view.update_in(cx, |view, window, cx| {
+                view.selected = HashSet::from([rows[1].clone()]);
+                view.change_selected_speaker(window, cx);
+                view.picker.as_mut().unwrap().selected =
+                    Some(speakers::Choice::New("Alice".into()));
+                view.confirm_speaker(cx);
+            });
+        };
+        let warnings = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |view, cx| {
+                view.unsaved_problems(cx)
+                    .into_iter()
+                    .map(|(message, _)| message)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let full = format!("Your disk is full. Free up some space, then try again. {TYPED}");
+        let denied = format!(
+            "Anarlog can't use its data folder. Check the folder's permissions, then try again. {TYPED}"
+        );
+
+        refuse(
+            "CREATE TRIGGER refuse BEFORE UPDATE ON transcripts
+             BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END",
+        );
+        save(&rows[0], "One", cx);
+        refuse(
+            "CREATE TRIGGER refuse BEFORE UPDATE ON transcripts
+             BEGIN SELECT RAISE(ABORT, 'attempt to write a readonly database'); END",
+        );
+        save(&rows[1], "Two", cx);
+        assert_eq!(warnings(cx), [denied.clone(), full.clone()]);
+
+        assign(cx);
+        settle(cx, &|cx| view.read_with(cx, |view, _| view.error.is_some()));
+        assert_eq!(warnings(cx), [denied, full.clone()]);
+
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let (started, running) = futures::channel::oneshot::channel();
+        let blocker = runtime
+            .submit(move |_| async move {
+                let _ = started.send(());
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(running).unwrap();
+        let queued: Vec<_> =
+            std::iter::from_fn(|| runtime.submit(|_| async { Ok(()) }).ok()).collect();
+        save(&rows[1], "Two more", cx);
+        view.read_with(cx, |view, _| {
+            assert!(matches!(
+                view.editors[&rows[1]].problem,
+                Some(EditProblem::NotSaved(ServiceError::Busy))
+            ));
+        });
+        assert_eq!(warnings(cx), std::slice::from_ref(&full));
+        release.send(()).unwrap();
+        futures::executor::block_on(blocker.receive()).unwrap();
+        for reply in queued {
+            futures::executor::block_on(reply.receive()).unwrap();
+        }
+
+        sql(&runtime, "DROP TRIGGER refuse");
+        save(&rows[1], "Two saved", cx);
+        assert_eq!(warnings(cx), std::slice::from_ref(&full));
+        assert!(view.read_with(cx, |view, _| view.error.is_some()));
+
+        assign(cx);
+        settle(cx, &|cx| view.read_with(cx, |view, _| view.error.is_none()));
+        assert_eq!(warnings(cx), [full]);
+
+        save(&rows[0], "One saved", cx);
+        assert!(warnings(cx).is_empty());
+        assert!(stored_words(&runtime).contains("One"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_older_save_keeps_the_warning_for_newer_unsaved_text(cx: &mut gpui::TestAppContext) {
+        let (_directory, runtime, view, cx, id) = editing(cx);
+        let save = |text: &str, cx: &mut gpui::VisualTestContext| {
+            view.update(cx, |view, cx| {
+                let input = view.editors[&id].input.clone();
+                input.update(cx, |input, cx| input.set_text(text.into(), cx));
+                view.commit(&id, cx);
+            });
+        };
+        let settled = |cx: &mut gpui::VisualTestContext| {
+            settle(cx, &|cx| {
+                view.read_with(cx, |view, _| !view.editors[&id].is_saving())
+            });
+            view.read_with(cx, |view, cx| view.unsaved_problems(cx).len())
+        };
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let (started, running) = futures::channel::oneshot::channel();
+        let blocker = runtime
+            .submit(move |_| async move {
+                let _ = started.send(());
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(running).unwrap();
+        save("One", cx);
+        let queued: Vec<_> =
+            std::iter::from_fn(|| runtime.submit(|_| async { Ok(()) }).ok()).collect();
+        save("Two", cx);
+        release.send(()).unwrap();
+        futures::executor::block_on(blocker.receive()).unwrap();
+        drop(queued);
+        assert_eq!(settled(cx), 1);
+        assert!(stored_words(&runtime).contains("One"));
+        save("Two", cx);
+        assert_eq!(settled(cx), 0);
+        assert!(stored_words(&runtime).contains("Two"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn a_failed_transcript_edit_is_kept_and_saved_on_the_next_blur(cx: &mut gpui::TestAppContext) {
         let (_directory, runtime, view, cx, id) = editing(cx);
         sql(&runtime, "UPDATE sessions SET locked = 1 WHERE id = 's'");
@@ -4605,7 +4776,9 @@ mod tests {
             input.update(cx, |input, cx| input.set_text("Hello world.".into(), cx));
             view.commit(&id, cx);
         });
-        settle(cx, &|cx| view.read_with(cx, |view, _| view.error.is_some()));
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.editors[&id].problem.is_some())
+        });
         view.update(cx, |view, cx| view.set_edit_mode(false, cx));
         settle(cx, &|cx| {
             view.read_with(cx, |view, _| !view.editors[&id].is_saving())
@@ -5809,6 +5982,7 @@ mod tests {
                 .expect("failed split must retain the unsaved editor draft");
             assert!(editor.unsaved(cx));
             assert_eq!(editor.input.read(cx).buffer.text, "Retry wor");
+            assert_eq!(view.unsaved_problems(cx).len(), 1);
         });
         sql(&runtime, "UPDATE sessions SET locked = 0 WHERE id = 's'");
         view.update(cx, |view, cx| view.commit(&id, cx));
@@ -6432,7 +6606,7 @@ mod tests {
                 view.picker.is_none(),
                 "unreconciled stale draft must not open a fresh split preview"
             );
-            assert!(view.error.is_some());
+            assert!(view.editors[&id].problem.is_some());
             assert_eq!(view.editors[&id].input.read(cx).buffer.text, "Hi wor");
         });
         let persisted: Vec<crate::meeting::model::Word> =
@@ -8100,7 +8274,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn transcript_view_names_remote_voices_after_the_only_other_participant(
+    fn transcript_view_numbers_remote_voices_beside_the_only_other_participant(
         cx: &mut gpui::TestAppContext,
     ) {
         cx.executor().allow_parking();
@@ -8153,13 +8327,13 @@ mod tests {
             });
         };
 
-        wait_labels(cx, ["You", "Ana Lima", "Ana Lima", "Ana Lima"]);
+        wait_labels(cx, ["You", "Speaker 1", "Speaker 2", "Speaker 3"]);
 
         sql(
             &runtime,
             r#"UPDATE transcripts SET speaker_hints_json = json_insert(speaker_hints_json, '$[#]', json('{"id":"w4:user_speaker_assignment","word_id":"w4","type":"user_speaker_assignment","value":"{\"human_id\":\"h-cy\",\"scope\":\"speaker\",\"channel\":1,\"speaker_index\":2}"}')), content_revision = content_revision + 1 WHERE id = 't'"#,
         );
-        wait_labels(cx, ["You", "Ana Lima", "Ana Lima", "Cy Park"]);
+        wait_labels(cx, ["You", "Speaker 1", "Speaker 2", "Cy Park"]);
 
         sql(
             &runtime,
@@ -8171,7 +8345,7 @@ mod tests {
             &runtime,
             "UPDATE session_participants SET source = 'excluded' WHERE id = 'p-ben'",
         );
-        wait_labels(cx, ["You", "Ana Lima", "Ana Lima", "Cy Park"]);
+        wait_labels(cx, ["You", "Speaker 1", "Speaker 2", "Cy Park"]);
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

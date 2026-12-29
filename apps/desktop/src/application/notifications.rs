@@ -203,6 +203,14 @@ impl Notice {
             self.sticky,
         )
     }
+
+    fn rewords_restart(&self, shown: &Self) -> bool {
+        [self, shown]
+            .iter()
+            .all(|notice| matches!(notice.action, Some((_, Act::Install))))
+            && self.id == shown.id
+            && self.lifecycle == shown.lifecycle
+    }
 }
 
 struct Inputs<'a> {
@@ -762,6 +770,10 @@ impl ApplicationView {
             return;
         }
         let previous = self.notifications.shown.take();
+        let reworded = previous
+            .as_ref()
+            .zip(notice.as_ref())
+            .is_some_and(|((previous, _), notice)| notice.rewords_restart(previous));
         self.notifications.shown = notice.clone().zip(presentation);
         cx.defer_in(window, move |this, _, cx| {
             if let Some((previous, _)) = previous
@@ -772,7 +784,12 @@ impl ApplicationView {
                 toasts::dismiss(&previous.id, cx);
             }
             if let Some(notice) = notice {
-                toasts::show(this.notice_toast(notice, cx), cx);
+                let toast = this.notice_toast(notice, cx);
+                if reworded {
+                    toasts::reword(toast, cx);
+                } else {
+                    toasts::show(toast, cx);
+                }
             }
         });
     }

@@ -710,15 +710,9 @@ impl WorkspaceView {
             {
                 tracing::warn!(%error, "deleted note's shared link was not removed");
                 cx.update(|cx| {
-                    let message = crate::i18n::t_resolved(
+                    toasts::sticky_warning(
+                        "shared-link-removal-failed",
                         "Note deleted, but its shared link could not be removed.",
-                        cx,
-                    );
-                    toasts::show(
-                        toasts::Toast::warning(message.text)
-                            .locale(message.locale)
-                            .id("shared-link-removal-failed")
-                            .sticky(),
                         cx,
                     )
                 });
@@ -2036,6 +2030,44 @@ mod tests {
         assert_eq!(shares(&reopened, &session), 1);
         drop(editor);
         shut_down(&reopened, cx);
+    }
+
+    #[gpui::test]
+    fn a_failed_shared_link_removal_warns_in_the_current_language(cx: &mut gpui::TestAppContext) {
+        use wiremock::{Mock, ResponseTemplate, matchers::path};
+
+        const ID: &str = "shared-link-removal-failed";
+        let (_directory, runtime, workspace, cx) = workspace(cx);
+        let (notes, rt, server) = shared_notes(&runtime, &["Shared"], cx);
+        let session = notes[0].summary.id.clone();
+        execute(
+            &runtime,
+            "INSERT INTO app_settings (id, value_json) SELECT 'gpui.share.' || owner_user_id || '.' || id, json_object('share_id', ?, 'workspace_id', workspace_id, 'revision', 1) FROM sessions WHERE id = ?".into(),
+            vec![json!(uuid::Uuid::new_v4().to_string()), json!(session.0)],
+        );
+        rt.block_on(
+            Mock::given(path("/rest/v1/rpc/delete_session_share_by_session"))
+                .respond_with(ResponseTemplate::new(500))
+                .with_priority(1)
+                .mount(&server),
+        );
+        workspace.update(cx, |workspace, cx| {
+            workspace.delete_notes(std::slice::from_ref(&session), false, cx)
+        });
+        settle(cx, |cx| {
+            workspace.read_with(cx, |workspace, _| workspace.undo_offered(&session))
+        });
+        workspace.update(cx, |workspace, cx| workspace.confirm_pending_deletions(cx));
+        settle(cx, |cx| cx.update(|_, cx| toasts::is_showing(ID, cx)));
+        cx.update(|_, cx| cx.set_global(crate::i18n::LocaleState::new("fr")));
+        assert_eq!(
+            cx.update(|_, cx| toasts::message(ID, cx)).as_deref(),
+            Some(crate::i18n::t_static(
+                "fr",
+                "Note deleted, but its shared link could not be removed."
+            ))
+        );
+        shut_down(&runtime, cx);
     }
 
     #[gpui::test]

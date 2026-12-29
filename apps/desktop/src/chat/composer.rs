@@ -1045,9 +1045,26 @@ impl Composer {
                 MentionKind::Organization => "editor/Building03Icon.svg",
                 MentionKind::Folder => "chat/Folder01Icon.svg",
             };
+            let unnamed = match item.kind {
+                MentionKind::Session => Some(("Untitled", "Notes")),
+                MentionKind::Human => Some(("Unnamed", "People")),
+                MentionKind::Organization => Some(("Unnamed", "Organizations")),
+                MentionKind::Folder => None,
+            }
+            .filter(|_| item.unnamed)
+            .map(|(name, kind)| (crate::i18n::t_resolved(name, cx), crate::i18n::t(kind, cx)));
+            let label = unnamed.map_or_else(
+                || SharedString::from(item.label.clone()),
+                |(name, _)| SharedString::new_static(name.text),
+            );
+            let spoken = unnamed.map_or_else(
+                || label.clone(),
+                |(name, kind)| format!("{}, {kind}", name.text).into(),
+            );
             div()
                 .id(("chat-mention-option", index))
-                .a11y_option(item.label.clone(), index == mention.selected)
+                .a11y_option(spoken, index == mention.selected)
+                .when_some(unnamed, |view, (name, _)| view.a11y_language(name.locale))
                 .a11y_press(cx, move |this, _, cx| this.insert_mention(index, cx))
                 .w_full()
                 .h(px(32.))
@@ -1081,13 +1098,7 @@ impl Composer {
                         .flex_none()
                         .text_color(colors.muted_foreground),
                 )
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .line_height(px(32.))
-                        .child(SharedString::from(item.label.clone())),
-                )
+                .child(div().min_w_0().truncate().line_height(px(32.)).child(label))
         });
         Some(
             deferred(
@@ -1923,6 +1934,7 @@ mod tests {
                         id: label.into(),
                         kind: MentionKind::Human,
                         label: label.into(),
+                        unnamed: false,
                     })
                     .into();
                 cx.notify();

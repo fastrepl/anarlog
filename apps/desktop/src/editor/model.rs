@@ -2,6 +2,7 @@ use std::{
     collections::{HashSet, VecDeque},
     ops::Range,
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Map, Value, json};
@@ -17,6 +18,7 @@ use super::{
 const HISTORY_BYTES: usize = 8 * 1024 * 1024;
 const HISTORY_ENTRIES: usize = 2048;
 const MAX_INSERT_BYTES: usize = 1024 * 1024;
+const TYPING_PAUSE: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Selection {
@@ -66,6 +68,11 @@ struct InputRuleUndo {
     revision: u64,
 }
 
+struct Typing {
+    revision: u64,
+    at: Instant,
+}
+
 #[derive(Clone, Debug)]
 pub struct Mapping {
     pub old: Range<usize>,
@@ -104,6 +111,8 @@ pub struct EditorModel {
     composition: Option<Composition>,
     batch_cost: Option<usize>,
     last_input_rule: Option<InputRuleUndo>,
+    typing: Option<Typing>,
+    joining_bytes: Option<usize>,
 }
 
 impl EditorModel {
@@ -123,6 +132,8 @@ impl EditorModel {
             composition: None,
             batch_cost: None,
             last_input_rule: None,
+            typing: None,
+            joining_bytes: None,
         }
     }
 
@@ -194,8 +205,15 @@ impl EditorModel {
         result
     }
 
-    fn push_history(&mut self, before: Checkpoint, bytes: usize) {
+    fn push_history(&mut self, mut before: Checkpoint, mut bytes: usize) {
         self.redo.clear();
+        if let Some(joining) = self.joining_bytes.take()
+            && let Some(group) = self.undo.pop_back()
+        {
+            self.history_bytes -= group.bytes;
+            before = group.before;
+            bytes = group.bytes + joining;
+        }
         let entry = HistoryEntry {
             before,
             after: self.checkpoint(),
@@ -214,6 +232,7 @@ impl EditorModel {
         self.selection = selection;
         self.stored_marks = None;
         self.last_input_rule = None;
+        self.typing = None;
     }
 
     pub fn normalize_endpoint(&self, position: usize, prefer_end: bool) -> usize {
@@ -440,19 +459,58 @@ impl EditorModel {
 
     pub fn type_text(&mut self, range: Range<usize>, text: &str) -> EditResult<()> {
         self.ensure_editable()?;
-        if range.is_empty() && text.chars().count() == 1 && self.composition.is_none() {
-            let before = self.checkpoint();
-            if let Some(Ok(())) = self.try_input_rule(range.clone(), text) {
-                self.last_input_rule = Some(InputRuleUndo {
-                    before,
-                    trigger_range: range,
-                    trigger_text: text.to_owned(),
-                    revision: self.revision,
-                });
-                return Ok(());
-            }
+        if self.apply_input_rule(&range, text) {
+            return Ok(());
         }
         self.replace(range, text)
+    }
+
+    pub fn type_text_at(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        now: Instant,
+    ) -> EditResult<()> {
+        self.ensure_editable()?;
+        let previous = self.typing.take();
+        if self.apply_input_rule(&range, text) {
+            return Ok(());
+        }
+        let typed = self.composition.is_none()
+            && range == self.selection.range()
+            && text.graphemes(true).count() == 1;
+        let joins = typed
+            && range.is_empty()
+            && previous.is_some_and(|typing| {
+                typing.revision == self.revision && now.duration_since(typing.at) < TYPING_PAUSE
+            });
+        self.joining_bytes = joins.then_some(text.len());
+        let result = self.replace(range, text);
+        self.joining_bytes = None;
+        if typed && result.is_ok() {
+            self.typing = Some(Typing {
+                revision: self.revision,
+                at: now,
+            });
+        }
+        result
+    }
+
+    fn apply_input_rule(&mut self, range: &Range<usize>, text: &str) -> bool {
+        if !range.is_empty() || text.chars().count() != 1 || self.composition.is_some() {
+            return false;
+        }
+        let before = self.checkpoint();
+        let applied = matches!(self.try_input_rule(range.clone(), text), Some(Ok(())));
+        if applied {
+            self.last_input_rule = Some(InputRuleUndo {
+                before,
+                trigger_range: range.clone(),
+                trigger_text: text.to_owned(),
+                revision: self.revision,
+            });
+        }
+        applied
     }
 
     pub fn undo_input_rule(&mut self) -> EditResult<bool> {
@@ -1487,6 +1545,7 @@ impl EditorModel {
                 .unwrap_or_default();
             toggle_marks(&mut marks, kind, None);
             self.stored_marks = Some(marks);
+            self.typing = None;
             return Ok(());
         }
         let (through, right) = split_inline(&from.node.children, to.offset)?;
@@ -3078,6 +3137,20 @@ impl EditorModel {
         Ok(())
     }
 
+    pub fn task_at_caret(&self) -> Option<usize> {
+        let Selection { anchor, head } = if self.selection.is_empty() {
+            Selection::caret(self.normalize_endpoint(self.selection.head, false))
+        } else {
+            self.selection
+        };
+        let resolved = self.document.resolve(head).ok()?;
+        let (_, parent) = resolved.path.split_last()?;
+        (resolved.node.kind() == "paragraph"
+            && self.document.node(parent)?.kind() == "taskItem"
+            && self.document.resolve(anchor).ok()?.path == resolved.path)
+            .then_some(head)
+    }
+
     pub fn toggle_task(&mut self, position: usize) -> EditResult<()> {
         let resolved = self.document.resolve(position)?;
         for depth in (1..resolved.path.len()).rev() {
@@ -3086,16 +3159,14 @@ impl EditorModel {
                 && node.kind() == "taskItem"
             {
                 let checked = node.task_done();
-                return self.update_node_attrs(
-                    path,
-                    Map::from_iter([
-                        ("checked".into(), json!(!checked)),
-                        (
-                            "status".into(),
-                            json!(if checked { "todo" } else { "done" }),
-                        ),
-                    ]),
-                );
+                let attrs = Map::from_iter([
+                    ("checked".into(), json!(!checked)),
+                    (
+                        "status".into(),
+                        json!(if checked { "todo" } else { "done" }),
+                    ),
+                ]);
+                return self.transaction(|model| model.update_node_attrs(path, attrs));
             }
         }
         Err("Selection is not in a task".into())

@@ -281,13 +281,14 @@ impl NoteWindow {
         lock: Option<EditorReadOnlyReason>,
         cx: &mut Context<Self>,
     ) -> BoxFuture<'static, Result<()>> {
-        let flushed = self.flush_parts(lock, cx);
+        let flushed = self.flush_parts(lock, false, cx);
         Box::pin(async move { flushed.await.map_err(|(error, _)| error) })
     }
 
     fn flush_parts(
         &mut self,
         lock: Option<EditorReadOnlyReason>,
+        leaving: bool,
         cx: &mut Context<Self>,
     ) -> BoxFuture<'static, std::result::Result<(), (ServiceError, Unsaved)>> {
         let busy_before_lock = self.has_unsaved_title_or_version(cx);
@@ -310,6 +311,7 @@ impl NoteWindow {
         let memo = self
             .editor
             .as_ref()
+            .filter(|editor| !(leaving && editor.read(cx).never_loaded()))
             .map(|editor| editor.update(cx, |editor, _| editor.flush()));
         let flushes = summaries
             .into_iter()
@@ -338,7 +340,7 @@ impl NoteWindow {
     }
 
     pub fn pause(&mut self, cx: &mut Context<Self>) -> BoxFuture<'static, Result<()>> {
-        let paused = self.pause_to_quit(cx);
+        let paused = self.pause_editors(false, cx);
         Box::pin(async move { paused.await.map_err(|(error, _)| error) })
     }
 
@@ -346,10 +348,18 @@ impl NoteWindow {
         &mut self,
         cx: &mut Context<Self>,
     ) -> BoxFuture<'static, std::result::Result<(), (ServiceError, Unsaved)>> {
+        self.pause_editors(true, cx)
+    }
+
+    fn pause_editors(
+        &mut self,
+        leaving: bool,
+        cx: &mut Context<Self>,
+    ) -> BoxFuture<'static, std::result::Result<(), (ServiceError, Unsaved)>> {
         self.paused = true;
         self.sync_input_blocked(cx);
         cx.notify();
-        self.flush_parts(Some(EditorReadOnlyReason::WritersPaused), cx)
+        self.flush_parts(Some(EditorReadOnlyReason::WritersPaused), leaving, cx)
     }
 
     pub(crate) fn quit_error(
@@ -538,10 +548,10 @@ impl NoteWindow {
             CloseHold::Version => note.is_versions_busy(),
             CloseHold::Draft => {
                 self.has_unsaved_draft(cx)
-                    || self
-                        .editor
-                        .as_ref()
-                        .is_some_and(|editor| !editor.read(cx).is_loaded())
+                    || self.editor.as_ref().is_some_and(|editor| {
+                        let editor = editor.read(cx);
+                        !editor.is_loaded() && !editor.never_loaded()
+                    })
             }
         };
         if !holds {
@@ -595,9 +605,9 @@ impl NoteWindow {
         self.close_state = CloseState::Flushing;
         self.sync_input_blocked(cx);
         cx.notify();
-        let flush = self.flush(false, cx);
+        let flush = self.flush_parts(None, true, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let result = flush.await;
+            let result = flush.await.map_err(|(error, _)| error);
             let _ = this.update_in(cx, |this, window, cx| {
                 this.close_state = CloseState::Open;
                 this.unlock_read_only(EditorReadOnlyReason::WindowClosing, cx);

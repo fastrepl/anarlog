@@ -38,7 +38,7 @@ impl NoteView {
     fn text_has_focus(&self, window: &Window, cx: &gpui::App) -> bool {
         let tabs = self.tabs();
         let tab = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
-        matches!(self.find_target(&tab), Some((FindTarget::Editor(editor), _))
+        matches!(self.find_target(&tab, cx), Some((FindTarget::Editor(editor), _))
             if editor.upgrade().is_some_and(|editor| editor.focus_handle(cx).is_focused(window)))
     }
 

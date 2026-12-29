@@ -307,3 +307,178 @@ pub fn build_typst_content(input: &ExportInput) -> String {
 
     content
 }
+
+#[cfg(test)]
+mod tests {
+    use typst::layout::{Frame, FrameItem, PagedDocument, Point, Size};
+    use typst::model::Destination;
+
+    use super::*;
+    use crate::typst::world::TypstWorld;
+    use crate::{ExportMetadata, Transcript, TranscriptItem};
+
+    fn render(content: String) -> (String, Vec<(String, String)>) {
+        fn collect(
+            frame: &Frame,
+            origin: Point,
+            text: &mut Vec<(Point, String)>,
+            links: &mut Vec<(Point, Size, String)>,
+        ) {
+            for (position, item) in frame.items() {
+                let position = origin + *position;
+                match item {
+                    FrameItem::Group(group) => collect(&group.frame, position, text, links),
+                    FrameItem::Text(item) => text.push((position, item.text.to_string())),
+                    FrameItem::Link(Destination::Url(url), size) => {
+                        links.push((position, *size, url.to_string()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let document: PagedDocument = typst::compile(&TypstWorld::new(content)).output.unwrap();
+        let mut visible = String::new();
+        let mut clickable: Vec<(String, String)> = Vec::new();
+        for page in &document.pages {
+            let (mut text, mut links) = (Vec::new(), Vec::new());
+            collect(&page.frame, Point::zero(), &mut text, &mut links);
+            visible.extend(text.iter().map(|(_, text)| text.as_str()));
+            for (start, size, url) in links {
+                let end = start + size.to_point();
+                let label = text
+                    .iter()
+                    .filter(|(at, _)| {
+                        start.x <= at.x && at.x < end.x && start.y <= at.y && at.y <= end.y
+                    })
+                    .map(|(_, text)| text.as_str())
+                    .collect::<String>();
+                match clickable.last_mut() {
+                    Some((last, whole)) if *last == url => whole.push_str(&label),
+                    _ => clickable.push((url, label)),
+                }
+            }
+        }
+        (visible, clickable)
+    }
+
+    #[test]
+    fn typed_text_is_shown_as_written() {
+        for (markdown, visible) in [
+            (r"\~5 // a \\\\b \<c> /* d", r"~5 // a \\b <c> /* d"),
+            (r#"--x "q" it's ... -5"#, r#"--x "q" it's ... -5"#),
+            ("= a", "= a"),
+            ("**007. a** b", "007. a b"),
+            ("un**believ**able *x*y", "unbelievable xy"),
+            ("`a`(b) `c`.d `e`; f", "a(b) c.d e; f"),
+            ("[a](https://x.invalid)(b)", "a(b)"),
+        ] {
+            assert_eq!(render(markdown_to_typst(markdown)).0, visible);
+        }
+
+        let typed = "1. #x // ~5 -- y";
+        let (visible, _) = render(build_typst_content(&ExportInput {
+            enhanced_md: String::new(),
+            memo_md: None,
+            transcript: Some(Transcript {
+                items: vec![TranscriptItem {
+                    speaker: Some(typed.into()),
+                    text: typed.into(),
+                }],
+            }),
+            metadata: Some(ExportMetadata {
+                title: typed.into(),
+                created_at: typed.into(),
+                participants: vec![typed.into()],
+                event_title: Some(typed.into()),
+                duration: None,
+            }),
+        }));
+        assert_eq!(visible.to_lowercase().matches(typed).count(), 7);
+    }
+
+    #[test]
+    fn nested_list_items_get_their_own_markers() {
+        let nest = |levels: usize| -> String {
+            (0..levels)
+                .map(|level| format!("{}- L{level}\n", "  ".repeat(level)))
+                .collect()
+        };
+        let split: String = (0..16)
+            .map(|level| format!("{}L{level}", ["•", "‣", "–"][level % 3]))
+            .collect();
+        let joined: String = (1..20).map(|level| format!(" - L{level}")).collect();
+        for (markdown, visible) in [
+            (
+                "- outer\n  - inner_a\n    - deep\n  - inner_b\n- next",
+                "•outer‣inner_a–deep‣inner_b•next",
+            ),
+            (
+                "1. one\n   - a\n   - b\n2. two\n   1. c\n   2. d",
+                "1.one•a•b2.two1.c2.d",
+            ),
+            ("- [ ] todo\n  - [x] done", "•☐ todo‣☑\u{fe0e} done"),
+            (&nest(16), &split),
+            (
+                &format!("{}\nz\n\n- a\n  - b", nest(20)),
+                &format!("•L0{joined}z•a‣b"),
+            ),
+            (
+                &format!("- a\n  - b\n    - {}", "7c".repeat(32)),
+                &format!("•a‣b–{}", "7c".repeat(32)),
+            ),
+            (
+                &format!("- a\n  - b\n    - {}", "7c".repeat(41)),
+                &format!("•a - b - {}", "7c".repeat(41)),
+            ),
+            (
+                &format!("- a\n  - `https://x.invalid/{}`", "a".repeat(84)),
+                &format!("•a - https://x.invalid/{}", "a".repeat(84)),
+            ),
+        ] {
+            assert_eq!(render(markdown_to_typst(markdown)).0, visible);
+        }
+    }
+
+    #[test]
+    fn whole_link_opens_its_address() {
+        let long = format!("https://x.invalid/{}", "a_b/".repeat(60));
+        let too_long = format!("https://x.invalid/{}", "a".repeat(8000));
+        for (markdown, links) in [
+            (
+                "https://x.invalid/a_b?c_d=1#e_f, https://x.invalid/a(b",
+                vec![
+                    (
+                        "https://x.invalid/a_b?c_d=1#e_f",
+                        "https://x.invalid/a_b?c_d=1#e_f",
+                    ),
+                    ("https://x.invalid/a(b", "https://x.invalid/a(b"),
+                ],
+            ),
+            (
+                "# [https://x.invalid/a_b](<https://x.invalid/é_\"#c>)",
+                vec![("https://x.invalid/é_\"#c", "https://x.invalid/a_b")],
+            ),
+            (&long, vec![(&long, &long)]),
+            (
+                "<a_b@x.invalid>",
+                vec![("mailto:a_b@x.invalid", "a_b@x.invalid")],
+            ),
+            (
+                "[a <https://x.invalid/1> b https://x.invalid/2](https://y.invalid)",
+                vec![(
+                    "https://y.invalid",
+                    "a https://x.invalid/1 b https://x.invalid/2",
+                )],
+            ),
+            ("[a]()", vec![]),
+            (&format!("[a]({too_long})"), vec![]),
+        ] {
+            let expected: Vec<(String, String)> = links
+                .into_iter()
+                .map(|(url, label): (&str, &str)| (url.into(), label.into()))
+                .collect();
+            assert_eq!(render(markdown_to_typst(markdown)).1, expected);
+        }
+    }
+}

@@ -1,4 +1,4 @@
-use std::{io::Write, path::Path};
+use std::{collections::HashMap, io::Write, path::Path, sync::LazyLock};
 
 use desktop_runtime::Result;
 use serde_json::{Value, json};
@@ -198,9 +198,63 @@ pub fn content(
 }
 
 fn insert_names(text: String, names: &[(String, String)]) -> String {
-    names
+    let Some((first, _)) = names.first() else {
+        return text;
+    };
+    let texts: HashMap<_, _> = names
         .iter()
-        .fold(text, |text, (marker, name)| text.replacen(marker, name, 1))
+        .map(|(marker, text)| (marker.as_str(), text.as_str()))
+        .collect();
+    regex::Regex::new(&format!("{}[0-9a-f]{{8}}", &first[..24]))
+        .expect("constant expression")
+        .replace_all(&text, |captures: &regex::Captures<'_>| {
+            let marker = &captures[0];
+            texts.get(marker).copied().unwrap_or(marker).to_owned()
+        })
+        .into_owned()
+}
+
+fn placeholder(names: &mut Vec<(String, String)>, text: String) -> String {
+    let prefix = names.first().map_or_else(
+        || uuid::Uuid::new_v4().simple().to_string()[..24].to_owned(),
+        |(first, _)| first[..24].to_owned(),
+    );
+    let marker = format!("{prefix}{:08x}", names.len());
+    names.push((marker.clone(), text));
+    marker
+}
+
+fn plain_text(node: &Value) -> Option<String> {
+    if node["type"] == "hardBreak" {
+        return Some("\n".into());
+    }
+    let marks = node["marks"].as_array().map_or(&[][..], Vec::as_slice);
+    if marks.iter().any(|mark| {
+        !matches!(
+            mark["type"].as_str(),
+            Some("bold" | "italic" | "code" | "link")
+        )
+    }) {
+        return None;
+    }
+    let text = match node["type"].as_str()? {
+        "text" => node["text"].as_str()?.to_owned(),
+        "mention-@" if node["content"].as_array().is_none_or(Vec::is_empty) => {
+            node["attrs"]["label"]
+                .as_str()?
+                .replace(char::is_control, " ")
+        }
+        _ => return None,
+    };
+    let link = marks.iter().find(|mark| mark["type"] == "link");
+    let attribute = |name: &str| link.and_then(|link| link["attrs"][name].as_str());
+    let href = attribute("href").unwrap_or_default();
+    Some(match attribute("title") {
+        _ if href.is_empty() => text,
+        Some(title) => format!("{text} ({href} \"{title}\")"),
+        None if [href, href.trim_start_matches("mailto:")].contains(&text.as_str()) => text,
+        None => format!("{text} ({href})"),
+    })
 }
 
 fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(String, String)>) {
@@ -214,15 +268,27 @@ fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(
         let text = if name.is_empty() {
             json!({"type": "text", "text": "Attachment"})
         } else if matches!(format, Format::Text | Format::Org) {
-            let marker = uuid::Uuid::new_v4().simple().to_string();
             let prefix = if format == Format::Org { ": " } else { "" };
-            names.push((marker.clone(), format!("{prefix}{name}")));
-            json!({"type": "text", "text": marker})
+            json!({"type": "text", "text": placeholder(names, format!("{prefix}{name}"))})
         } else {
             json!({"type": "text", "text": name, "marks": [{"type": "code"}]})
         };
         *node = json!({"type": "paragraph", "content": [text]});
-    } else if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
+    } else {
+        if format == Format::Text
+            && node["type"] == "heading"
+            && node["content"].as_array().is_some_and(|content| {
+                content
+                    .iter()
+                    .filter_map(plain_text)
+                    .any(|text| text.contains('\n'))
+            })
+        {
+            node["type"] = json!("paragraph");
+        }
+        let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) else {
+            return;
+        };
         if let [.., mention, space] = children.as_slice()
             && mention["type"] == "mention-@"
             && space["text"]
@@ -231,14 +297,82 @@ fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(
         {
             children.pop();
         }
-        for mut child in std::mem::take(children) {
-            if let Some(text) = mention_text(&child, format, names) {
+        let mut nodes = std::mem::take(children).into_iter().peekable();
+        while let Some(mut child) = nodes.next() {
+            if format == Format::Org {
+                keep_addresses(&mut child, names);
+            }
+            if format == Format::Text
+                && let Some(mut text) = plain_text(&child)
+            {
+                while let Some(next) = nodes.peek().and_then(plain_text) {
+                    text.push_str(&next);
+                    nodes.next();
+                }
+                let text = text
+                    .split('\n')
+                    .map(|line| placeholder(names, line.to_owned()))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                children.push(json!({"type": "text", "text": text}));
+            } else if let Some(text) = mention_text(&child, format, names) {
                 children.extend(text);
             } else {
                 replace_embeds_with_names(&mut child, format, names);
                 children.push(child);
             }
         }
+    }
+}
+
+static ADDRESS: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"\w+://[^\s<>]*").expect("constant expression"));
+
+fn keep_addresses(node: &mut Value, names: &mut Vec<(String, String)>) {
+    let marks = node["marks"].as_array().map_or(&[][..], Vec::as_slice);
+    let is_code = marks.iter().any(|mark| mark["type"] == "code");
+    let link = marks.iter().position(|mark| mark["type"] == "link");
+    let is_innermost = link.is_some_and(|link| link + 1 == marks.len());
+    let (label, target) = if node["type"] == "image" {
+        (&node["attrs"]["alt"], "/attrs/src".to_owned())
+    } else {
+        let link = link.unwrap_or_default();
+        (&node["text"], format!("/marks/{link}/attrs/href"))
+    };
+    let label = label.as_str().unwrap_or_default().to_owned();
+    let address = node.pointer(&target).and_then(Value::as_str);
+    let address = address.unwrap_or_default().to_owned();
+    if !label.contains('&') && !address.contains('&') {
+        return;
+    }
+    let ampersand = placeholder(names, "&".into());
+    let is_bare =
+        is_innermost && [&*address, address.trim_start_matches("mailto:")].contains(&&*label);
+    if is_bare {
+        node["text"] = json!(label.replace('&', &ampersand));
+    } else if node["type"] == "text" && !is_code {
+        let text = ADDRESS.replace_all(&label, |captures: &regex::Captures<'_>| {
+            captures[0].replace('&', &ampersand)
+        });
+        node["text"] = json!(text);
+    }
+    if address.contains('&')
+        && let Some(target) = node.pointer_mut(&target)
+    {
+        let becomes_link = !is_bare
+            && !label.is_empty()
+            && !label.contains(']')
+            && !address.contains(|ch: char| ch == '\\' || ch.is_control())
+            && address.split_once(':').is_some_and(|(scheme, _)| {
+                ["https", "http", "mailto"]
+                    .iter()
+                    .any(|kind| scheme.eq_ignore_ascii_case(kind))
+            });
+        *target = json!(if becomes_link {
+            placeholder(names, address.replace('[', r"\[").replace(']', r"\]"))
+        } else {
+            address.replace('&', &ampersand)
+        });
     }
 }
 
@@ -275,8 +409,7 @@ fn mention_text(
         .unwrap_or_default();
 
     let mut literal = |text: String, marks: Vec<Value>| {
-        let marker = uuid::Uuid::new_v4().simple().to_string();
-        names.push((marker.clone(), text));
+        let marker = placeholder(names, text);
         json!({"type": "text", "text": marker, "marks": marks})
     };
     let mut nodes = Vec::new();
