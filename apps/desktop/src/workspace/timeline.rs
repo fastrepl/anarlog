@@ -68,7 +68,7 @@ const EVENT_QUERY: &str = concat!(
 );
 
 pub const MENU_BAR_QUERY: &str = concat!(
-    "SELECT e.id, substr(e.title,1,4096) AS title, e.meeting_link, e.started_at, e.ended_at,
+    "SELECT e.id, CAST(substr(e.title,1,4096) AS BLOB) AS title, e.meeting_link, e.started_at, e.ended_at,
         e.is_all_day, trim(e.meeting_link) <> '' AS has_link, e.participants_json AS participants, ",
     has_note!(),
     " AS noted

@@ -9277,7 +9277,7 @@ mod tests {
         );
         cx.update(|cx| {
             crate::ui::theme::UiFonts::init(cx);
-            crate::i18n::set_locale("ru", cx);
+            cx.set_global(crate::i18n::LocaleState::new("ru"));
         });
         let services = fixture.services.clone();
         let (page, cx) =
@@ -9331,7 +9331,7 @@ mod tests {
         );
         cx.update(|cx| {
             crate::ui::theme::UiFonts::init(cx);
-            crate::i18n::set_locale("ru", cx);
+            cx.set_global(crate::i18n::LocaleState::new("ru"));
         });
         let services = fixture.services.clone();
         let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
@@ -9366,7 +9366,7 @@ mod tests {
         let fixture = fixture(cx);
         cx.update(|cx| {
             crate::ui::theme::UiFonts::init(cx);
-            crate::i18n::set_locale("uk", cx);
+            cx.set_global(crate::i18n::LocaleState::new("uk"));
         });
         let services = fixture.services.clone();
         let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
