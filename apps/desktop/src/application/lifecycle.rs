@@ -11450,7 +11450,11 @@ mod tests {
             wait_until(cx, |cx| {
                 cx.read(|cx| {
                     crate::application::toasts::is_showing(
-                        "Interrupted recording recovery failed: Something went wrong. Try again.",
+                        if keyed {
+                            "Interrupted recording recovery failed: Authentication failed. Please check your API key in settings."
+                        } else {
+                            "Interrupted recording recovery failed: Your transcription provider needs an API key. Add it in Settings."
+                        },
                         cx,
                     )
                 })
