@@ -7,6 +7,7 @@ use std::{
 use anlg_db_execute::TransactionStatement;
 use desktop_runtime::{
     CancellationToken, Result, RuntimeHandle, ServiceError, Services, SessionId,
+    has_note_body_content,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -215,7 +216,7 @@ pub async fn import_files(
                         .file_stem()
                         .and_then(|v| v.to_str())
                         .unwrap_or("Imported meeting");
-                    let parsed = parse_cancellable(&extension, title, &content, &cancel)?;
+                    let parsed = parse_file(&extension, title, &content, &cancel)?;
                     if let Some(refusal) = markdown_refusal(&extension, &parsed) {
                         return Err(failure(crate::i18n::source_message(
                             match refusal {
@@ -835,6 +836,35 @@ pub fn parse(extension: &str, title: &str, content: &str) -> Result<Vec<Canonica
     parse_cancellable(extension, title, content, &CancellationToken::new())
 }
 
+pub fn parse_file(
+    extension: &str,
+    title: &str,
+    content: &str,
+    cancel: &CancellationToken,
+) -> Result<Vec<CanonicalMeeting>> {
+    if !matches!(extension, "md" | "markdown") {
+        return parse_cancellable(extension, title, content, cancel);
+    }
+    let mut body = anlg_tiptap::md_to_tiptap_json(content).map_err(failure)?;
+    if has_note_body_content(&body.to_string(), "prosemirror_json") {
+        finish_checked_tasks(&mut body);
+    }
+    Ok(vec![from_body(title, body)])
+}
+
+fn finish_checked_tasks(node: &mut Value) {
+    if node["type"] == "taskItem"
+        && node["attrs"]["checked"] == true
+        && node["attrs"].get("status").is_none()
+    {
+        node["attrs"]["status"] = json!("done");
+    }
+    let children = node.get_mut("content").and_then(Value::as_array_mut);
+    for child in children.into_iter().flatten() {
+        finish_checked_tasks(child);
+    }
+}
+
 fn parse_cancellable(
     extension: &str,
     title: &str,
@@ -960,12 +990,16 @@ fn parse_cancellable(
 }
 
 fn from_markdown(title: &str, content: &str) -> Result<CanonicalMeeting> {
+    let body = anlg_tiptap::md_to_tiptap_json(content).map_err(failure)?;
+    Ok(from_body(title, body))
+}
+
+fn from_body(title: &str, mut body: Value) -> CanonicalMeeting {
     let id = Uuid::new_v4().to_string();
-    let mut body = anlg_tiptap::md_to_tiptap_json(content).map_err(failure)?;
     if body["content"].as_array().is_some_and(Vec::is_empty) {
         body["content"] = json!([{"type": "paragraph"}]);
     }
-    Ok(CanonicalMeeting {
+    CanonicalMeeting {
         version: 1,
         session: json!({"id":id,"title":title,"kind":"meeting"}),
         documents: vec![
@@ -975,7 +1009,7 @@ fn from_markdown(title: &str, content: &str) -> Result<CanonicalMeeting> {
         participants: vec![],
         humans: vec![],
         self_human_id: None,
-    })
+    }
 }
 
 fn iso_date(value: &Value) -> Option<String> {

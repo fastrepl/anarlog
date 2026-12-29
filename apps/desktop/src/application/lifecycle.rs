@@ -7641,6 +7641,142 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_note_that_never_loaded_holds_everything_but_closing_its_window_and_quitting(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fixture = open_app_with_detached_note(cx);
+        let unreadable = new_note(&fixture, "Unreadable");
+        run_sql(
+            &fixture.runtime,
+            format!(
+                "UPDATE session_documents SET body_format = 'unreadable' WHERE session_id = '{}'",
+                unreadable.0
+            ),
+        );
+        let summary = json!({"type": "doc", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Summary"}]}
+        ]});
+        run_sql(
+            &fixture.runtime,
+            format!(
+                "INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+                 VALUES ('unreadable-summary', '{}', 'summary', '', 'prosemirror_json', '{summary}', 0)",
+                unreadable.0
+            ),
+        );
+        let body = stored_memo(&fixture.runtime, &unreadable);
+        let open = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                fixture.app_entity.update(cx, |app, cx| {
+                    app.workspace.update(cx, |_, cx| {
+                        cx.emit(crate::workspace::WorkspaceAction::OpenNoteWindow(
+                            unreadable.clone(),
+                        ))
+                    })
+                })
+            });
+            let mut opened = None;
+            wait_until(cx, |cx| {
+                let window = cx.read(|cx| {
+                    fixture
+                        .app_entity
+                        .read(cx)
+                        .note_windows
+                        .get(&unreadable)
+                        .copied()
+                });
+                let Some(window) = window else {
+                    return false;
+                };
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+                    .unwrap();
+                opened = cx.read(|cx| {
+                    let view = window.read(cx).ok()?;
+                    let summary = view.note().read(cx).summary_editors().first()?.clone();
+                    (view.editor()?.read(cx).never_loaded() && summary.read(cx).is_loaded())
+                        .then_some((window, summary))
+                });
+                opened.is_some()
+            });
+            opened.unwrap()
+        };
+        let close_window = |window: gpui::WindowHandle<crate::note_window::NoteWindow>,
+                            cx: &mut gpui::TestAppContext| {
+            window
+                .update(cx, |view, window, cx| view.close_for_test(window, cx))
+                .unwrap()
+        };
+        let refuse_text = "CREATE TRIGGER refuse_text BEFORE UPDATE ON session_documents
+             BEGIN SELECT RAISE(ABORT, 'no such column'); END";
+        let (window, summary) = open(cx);
+
+        let actions: [fn(&mut ApplicationView, &mut Context<ApplicationView>) -> _; 2] = [
+            ApplicationView::flush_drafts,
+            ApplicationView::pause_writers,
+        ];
+        for action in actions {
+            let result = cx.update(|cx| fixture.app_entity.update(cx, action));
+            let (tx, mut rx) = futures::channel::oneshot::channel();
+            cx.spawn(async move |_| {
+                let _ = tx.send(result.await);
+            })
+            .detach();
+            let mut refused = None;
+            wait_until(cx, |_| {
+                refused = rx.try_recv().unwrap().map(|result| result.is_err());
+                refused.is_some()
+            });
+            assert_eq!(refused, Some(true));
+            cx.update(|cx| {
+                fixture
+                    .app_entity
+                    .update(cx, |app, cx| app.resume_writers(cx))
+            });
+        }
+
+        run_sql(&fixture.runtime, refuse_text.into());
+        assert!(try_edit(window.into(), &summary, "mine ", cx));
+        close_window(window, cx);
+        let warned = |cx: &mut gpui::TestAppContext| {
+            cx.read(|cx| window.read(cx).unwrap().close_warning(cx).is_some())
+        };
+        wait_until(cx, |cx| warned(cx));
+        run_sql(&fixture.runtime, "DROP TRIGGER refuse_text".into());
+        cx.update(|cx| summary.update(cx, |editor, cx| editor.retry_save(cx)));
+        wait_until(cx, |cx| !warned(cx));
+        assert!(!cx.read(|cx| summary.read(cx).is_dirty()));
+        close_window(window, cx);
+        wait_until(cx, |cx| {
+            !cx.update(|cx| cx.windows().contains(&window.into()))
+        });
+
+        open(cx);
+        run_sql(&fixture.runtime, refuse_text.into());
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " kept",
+            cx
+        ));
+        assert!(!quit_outcome(&fixture, cx));
+        assert!(cx.read(|cx| fixture.main_memo.read(cx).is_dirty()));
+        run_sql(&fixture.runtime, "DROP TRIGGER refuse_text".into());
+        cx.update(|cx| {
+            fixture
+                .main_memo
+                .update(cx, |editor, cx| editor.retry_save(cx))
+        });
+        wait_until(cx, |cx| {
+            !cx.read(|cx| fixture.main_memo.read(cx).is_dirty())
+        });
+        assert_eq!(stored_memo(&fixture.runtime, &unreadable), body);
+        assert!(stored_memo(&fixture.runtime, &fixture.session_id).contains("kept"));
+        assert!(quit_outcome(&fixture, cx));
+        close(fixture, cx);
+    }
+
+    #[gpui::test]
     fn a_save_failing_after_leaving_for_home_is_shown(cx: &mut gpui::TestAppContext) {
         fail_while_offscreen(crate::workspace::navigation::Route::Home, cx);
     }

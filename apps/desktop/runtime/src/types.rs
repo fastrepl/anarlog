@@ -21,7 +21,7 @@ resource_id!(DocumentId);
 resource_id!(HumanId);
 resource_id!(AttachmentId);
 
-#[derive(Clone, Debug, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ServiceError {
     #[error(
         "The runtime is starting or its work queue is full. Wait for readiness or pending work."

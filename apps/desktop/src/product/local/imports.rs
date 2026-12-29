@@ -504,7 +504,12 @@ async fn import_file(
         .file_stem()
         .and_then(|value| value.to_str())
         .unwrap_or("Imported meeting");
-    let mut meetings = data::parse(&extension, title, &file.content)?;
+    let mut meetings = match mode {
+        Mode::Connection => data::parse(&extension, title, &file.content)?,
+        Mode::Export => {
+            data::parse_file(&extension, title, &file.content, &CancellationToken::new())?
+        }
+    };
     if let Some(refusal) = data::markdown_refusal(&extension, &meetings) {
         let (files, reason) = match refusal {
             Refusal::TooLarge => (
@@ -739,6 +744,7 @@ mod tests {
     use desktop_runtime::Profile;
 
     use super::*;
+    use crate::editor::document::{Document, NodeRef};
 
     #[test]
     fn detection_matches_names_and_bundle_ids_and_always_offers_google_meet() {
@@ -866,6 +872,69 @@ mod tests {
             let retried = import(&parts).await;
             assert_eq!((retried.imported, retried.errors), (2, 0));
             assert_eq!(stored().await, json!({"notes": 3, "documents": 3}));
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn tasks_finished_in_a_markdown_file_open_as_done() {
+        let directory = tempfile::tempdir().unwrap();
+        let markdown =
+            "- [x] Send agenda\n- [ ] Book room\n  - [X] Ask Mina\n\n> 1. [x] Pay invoice\n";
+        let write = |name: &str, content: &str| {
+            let path = directory.path().join(name);
+            std::fs::write(&path, content).unwrap();
+            path
+        };
+        let paths = vec![
+            write("markdown.md", markdown),
+            write("json.json", &json!({"notes": markdown}).to_string()),
+        ];
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(async {
+            ready.receive().await.unwrap();
+            data::import_files(&runtime, paths.clone(), CancellationToken::new())
+                .await
+                .unwrap();
+            run(
+                &runtime,
+                "granola",
+                read_files(paths).unwrap(),
+                Mode::Export,
+            )
+            .await
+            .unwrap();
+            let notes = runtime
+                .read_rows(
+                    "SELECT s.title, d.body FROM sessions s JOIN session_documents d ON d.session_id = s.id".into(),
+                    vec![],
+                )
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            assert_eq!(notes.len(), 4);
+            for note in notes {
+                fn tasks(node: &NodeRef, found: &mut Vec<(bool, Value)>) {
+                    if node.kind() == "taskItem" {
+                        found.push((node.task_done(), json!(node.attrs())));
+                    }
+                    node.children.visit(&mut |child| tasks(child, found));
+                }
+                let mut found = Vec::new();
+                let body = note["body"].as_str().unwrap();
+                tasks(&Document::parse(body.into()).unwrap().root, &mut found);
+                let open = (false, json!({"checked": false}));
+                let checked = if note["title"] == "markdown" {
+                    (true, json!({"checked": true, "status": "done"}))
+                } else {
+                    (false, json!({"checked": true}))
+                };
+                assert_eq!(found, [checked.clone(), open, checked.clone(), checked]);
+            }
             runtime.shutdown().await.unwrap();
         });
     }
