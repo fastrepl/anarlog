@@ -11447,6 +11447,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "আপনি যা টাইপ করেছেন তা এখনও সেভ হয়নি। Anarlog বন্ধ করার আগে তা কপি করুন।"
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "কিছুই বদলানো হয়নি, কারণ এতে স্তর খুব বেশি হয়ে যেত। কম স্তর ব্যবহার করুন, তারপর আবার চেষ্টা করুন।"
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "আপনি যা টাইপ করেছেন তা এখনও সেভ হয়নি। Anarlog বন্ধ করার আগে তা কপি করে অন্য কোথাও পেস্ট করুন।"
 
