@@ -225,6 +225,9 @@ fn placeholder(names: &mut Vec<(String, String)>, text: String) -> String {
 }
 
 fn plain_text(node: &Value) -> Option<String> {
+    if node["type"] == "hardBreak" {
+        return Some("\n".into());
+    }
     let marks = node["marks"].as_array().map_or(&[][..], Vec::as_slice);
     if marks.iter().any(|mark| {
         !matches!(
@@ -236,7 +239,6 @@ fn plain_text(node: &Value) -> Option<String> {
     }
     let text = match node["type"].as_str()? {
         "text" => node["text"].as_str()?.to_owned(),
-        "hardBreak" => return Some("\n".into()),
         "mention-@" if node["content"].as_array().is_none_or(Vec::is_empty) => {
             node["attrs"]["label"]
                 .as_str()?
@@ -339,7 +341,7 @@ fn mention_text(
     let name = start.trim_end_matches(' ');
     let leading = label.len() - start.len();
     let trailing = start.len() - name.len();
-    let plain = format == Format::Org;
+    let plain = matches!(format, Format::Text | Format::Org);
     let space = if format == Format::Pdf { "\u{a0}" } else { " " };
     let before = if format == Format::Markdown && leading > 0 {
         format!("&#x20;{}", space.repeat(leading - 1))

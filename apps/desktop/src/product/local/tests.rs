@@ -2662,7 +2662,7 @@ fn text_export_keeps_typed_characters_exactly() {
     let link = json!({"type":"link","attrs":{"href":href}});
     let mail = json!({"type":"link","attrs":{"href":"mailto:a_b_c@example.invalid"}});
     let heading = json!({"type":"heading","attrs":{"level":1},"content":[
-        text("R&D"), {"type":"hardBreak"}, text("Q&A")
+        text("R&D"), {"type":"hardBreak","marks":[{"type":"strike"}]}, text("Q&A")
     ]});
     let body = json!({"type":"doc","content":[
         paragraph(json!([text(typed)])),
