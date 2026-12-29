@@ -8465,14 +8465,9 @@ mod tests {
 
     #[gpui::test]
     fn tab_from_the_title_choices_reaches_the_shown_transcript(cx: &mut gpui::TestAppContext) {
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
         let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
+        let (runtime, _workspace, _, cx) =
+            crate::workspace::shell::tests::shortcut_workspace(cx, directory.path());
         let open =
             futures::executor::block_on(runtime.create_note("Planning".into()).unwrap().receive())
                 .unwrap();
