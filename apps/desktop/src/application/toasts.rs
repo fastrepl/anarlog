@@ -84,6 +84,7 @@ struct Countdown {
 #[derive(Clone)]
 pub struct Toast {
     id: SharedString,
+    alert: Option<u64>,
     message: SharedString,
     locale: &'static str,
     description: Option<SharedString>,
@@ -101,9 +102,9 @@ pub struct Toast {
 
 impl Toast {
     fn new(tone: Tone, message: impl Into<SharedString>, duration: Option<Duration>) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
-            id: format!("notification-{}", NEXT.fetch_add(1, Ordering::Relaxed) + 1).into(),
+            id: format!("notification-{}", Self::next()).into(),
+            alert: None,
             message: message.into(),
             locale: crate::i18n::SOURCE_LOCALE,
             description: None,
@@ -118,6 +119,11 @@ impl Toast {
             on_dismiss: None,
             on_timeout: None,
         }
+    }
+
+    fn next() -> u64 {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        NEXT.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     pub fn info(message: impl Into<SharedString>) -> Self {
@@ -145,6 +151,11 @@ impl Toast {
 
     pub fn id(mut self, id: impl Into<SharedString>) -> Self {
         self.id = id.into();
+        self
+    }
+
+    pub(super) fn announce_again(mut self) -> Self {
+        self.alert = Some(Self::next());
         self
     }
 
@@ -270,6 +281,14 @@ impl Toast {
 
     pub fn id_ref(&self) -> &SharedString {
         &self.id
+    }
+
+    fn element_id(&self) -> SharedString {
+        match self.alert {
+            Some(alert) => format!("toast-{}-{alert}", self.id),
+            None => format!("toast-{}", self.id),
+        }
+        .into()
     }
 }
 
@@ -1297,7 +1316,7 @@ impl Toasts {
         let offset = STACK_OFFSET * depth as f32;
         let inset = (depth as f32 * STACK_SCALE_STEP).min(0.12) / 2.;
         div()
-            .id(SharedString::from(format!("toast-{}", toast.id)))
+            .id(toast.element_id())
             .a11y_status_language(
                 toast.message.clone(),
                 toast.tone == Tone::Error,
@@ -1760,7 +1779,7 @@ impl Toasts {
             }
         };
         let card = div()
-            .id(SharedString::from(format!("toast-{id}")))
+            .id(toast.element_id())
             .when(!ghost, |card| {
                 card.a11y_status_language(
                     toast.message.clone(),
