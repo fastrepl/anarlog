@@ -719,7 +719,7 @@ async fn ensure(executor: &DbExecutor, folder: &Target) -> Result<Value> {
         .ok_or(ServiceError::Conflict)
 }
 
-fn named(path: &str) -> Result<String> {
+pub(super) fn named(path: &str) -> Result<String> {
     let path = normalize_folder_path(path.trim()).map_err(failure)?;
     if path.is_empty() {
         return Err(failure("A folder name is required"));

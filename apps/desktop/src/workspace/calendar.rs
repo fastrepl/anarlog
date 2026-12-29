@@ -1220,6 +1220,11 @@ async fn file_event_note(
     create: bool,
 ) -> Result<SessionId> {
     let filed = session.is_some();
+    let folder = if create && !filed {
+        super::folders::named(&folder)?.into()
+    } else {
+        folder
+    };
     let id = match session {
         Some(id) => id,
         None => {
