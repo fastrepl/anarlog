@@ -11676,6 +11676,66 @@ fn the_display_language_can_be_chosen_with_the_keyboard_alone() {
 }
 
 #[test]
+fn tab_in_an_open_settings_list_returns_to_its_selector() {
+    let app = Harness::start();
+    run_sql(
+        &app,
+        "INSERT INTO app_settings (id, value_json, updated_at)
+         VALUES ('notification_completion_sound', 'true', 'fixture');",
+    );
+    let select = |name: &str| {
+        let tree = app.tree();
+        let row = tree.find(Role::Group, name);
+        row.items(Role::ComboBox)[0].id
+    };
+    let lists = || app.tree().root().items(Role::ListBox).len();
+    let closed_on = |name: &str| {
+        assert_eq!(lists(), 0, "{name}");
+        assert_eq!(app.tree().focus, select(name), "{}", app.tree().outline());
+    };
+    for (page, names) in [
+        ("app", &["Timezone", "Week starts on", "Theme"][..]),
+        ("notifications", &["Sound"]),
+    ] {
+        app.open(Route::Settings(page.into()));
+        for name in names {
+            app.focus(select(name));
+            for key in ["tab", "shift-tab"] {
+                app.key_press("enter");
+                assert_eq!(lists(), 1, "{name}");
+                app.key_down(key, &[false]);
+                app.key_down(key, &[true, false]);
+                app.key_up(key);
+                closed_on(name);
+            }
+            app.key_press("tab");
+            assert_ne!(app.tree().focus, select(name), "a new press moves on");
+        }
+    }
+
+    app.open(Route::Settings("app".into()));
+    app.focus(app.tree().find(Role::Switch, "Start Anarlog at login").id);
+    app.press(select("Timezone"));
+    app.compose(Some("\u{314e}"));
+    app.key_press("tab");
+    assert_eq!(lists(), 1, "the key belongs to the composition");
+    app.press(select("Theme"));
+    app.key_press("tab");
+    closed_on("Theme");
+
+    app.open(Route::Settings("notifications".into()));
+    app.focus(select("Sound"));
+    app.key_press("enter");
+    run_sql(
+        &app,
+        "UPDATE app_settings SET value_json = 'false' WHERE id = 'notification_completion_sound';",
+    );
+    app.focus(app.tree().find(Role::Switch, "Allow notifications").id);
+    app.key_press("tab");
+    assert_eq!(app.tree().focused().label(), "Summary ready");
+}
+
+#[test]
 fn the_language_selector_keeps_focus_when_the_language_changes() {
     use desktop_gpui::{i18n, product::settings};
 
