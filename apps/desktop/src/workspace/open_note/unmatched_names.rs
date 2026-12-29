@@ -1071,6 +1071,45 @@ mod tests {
     }
 
     #[test]
+    fn keeping_the_original_never_ends_a_retry_for_audio_still_waiting() {
+        use crate::meeting::resend;
+
+        let recording = Recording::new(&[voice("ana", 0), voice("ben", 1)]);
+        recording.hears(without_ben);
+        recording.offer(json!(["saved", "live:part"]), true);
+        recording.sql(
+            "INSERT INTO app_settings (id, value_json) VALUES ('capture_retry:other', '[\"saved\"]')",
+            vec![],
+        );
+        recording.sql(
+            "ALTER TABLE transcript_live_deltas RENAME TO moved_deltas",
+            vec![],
+        );
+        recording.retry();
+        block_until("the retry", || {
+            recording.window.draw_tree();
+            !recording.retrying()
+        });
+        recording.sql(
+            "ALTER TABLE moved_deltas RENAME TO transcript_live_deltas",
+            vec![],
+        );
+        recording.retranscribe();
+        block_until("the question", || recording.asks());
+        recording.press("Keep original");
+        assert!(!recording.asks());
+        assert_eq!(recording.sent(), 1);
+        resend::forget(&recording.session);
+        assert!(recording.offered());
+        let waiting = recording.sql(
+            "SELECT id FROM app_settings WHERE id = 'capture_retry:other' OR id = 'capture_lifecycle_pending:' || ?",
+            vec![json!(recording.session)],
+        );
+        assert_eq!(waiting.len(), 2);
+        recording.close();
+    }
+
+    #[test]
     fn a_note_deleted_while_its_answer_is_saved_still_offers_retry_after_undo() {
         use crate::{meeting::resend, workspace::undo_delete};
 
