@@ -404,6 +404,46 @@ fn edit_in_place(
     })
 }
 
+fn is_title_block(node: &Value) -> bool {
+    matches!(node["type"].as_str(), Some("paragraph" | "heading"))
+}
+
+fn is_blank_block(node: &Value) -> bool {
+    is_title_block(node)
+        && node.as_object().is_some_and(|fields| {
+            fields.iter().all(|(name, value)| match name.as_str() {
+                "type" => true,
+                "content" => value.as_array().is_some_and(Vec::is_empty),
+                "attrs" => value.as_object().is_some_and(|attrs| {
+                    attrs.iter().all(|(name, value)| {
+                        node["type"] == "heading" && name == "level" && value.is_u64()
+                    })
+                }),
+                _ => false,
+            })
+        })
+}
+
+fn repair_title_block(body: String) -> String {
+    let opens = |body: &str| Document::parse(body.into()).is_ok();
+    if opens(&body) {
+        return body;
+    }
+    let Ok(mut document) = serde_json::from_str::<Value>(&body) else {
+        return body;
+    };
+    if let Some(children) = document
+        .pointer_mut("/content/0")
+        .filter(|block| is_title_block(block))
+        .and_then(|block| block.get_mut("content"))
+        .and_then(Value::as_array_mut)
+    {
+        children.retain(|child| !is_blank_block(child));
+    }
+    let repaired = document.to_string();
+    if opens(&repaired) { repaired } else { body }
+}
+
 fn opens(body: &str, title: &str) -> bool {
     let titled = ensure_first_line_title(body, title);
     Document::parse(titled.as_deref().unwrap_or(body).into()).is_ok()
@@ -589,7 +629,7 @@ pub async fn apply(
             let next = match edit_in_place(&text(row, "body"), &current, &replaced, &old, &new)
                 .filter(|next| opens(next, next_title))
             {
-                Some(next) => next,
+                Some(next) => repair_title_block(next),
                 None => anlg_tiptap::md_to_tiptap_json(&replaced)
                     .map_err(failure)?
                     .to_string(),
@@ -1414,6 +1454,78 @@ mod tests {
             json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Budget is 12kLast line"}]}]})
         );
         runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn correcting_a_summary_with_a_damaged_title_line_lets_it_open_under_any_title() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("title-line.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('open', 'Plan 10k')",
+        )
+        .await;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, body) VALUES ('summary', 'open', 'summary', '{"type":"doc","content":[
+            {"type":"paragraph","content":[{"type":"text","text":"Plan 10k"},{"type":"paragraph"}]},
+            {"type":"fileAttachment","attrs":{"name":"agenda.pdf","attachmentId":"file"}}
+        ]}')"#).await;
+        assert_eq!(correct(&runtime, "10k", "12k").await, 1);
+        let stored = summary(&runtime).await.1;
+        assert_eq!(
+            serde_json::from_str::<Value>(&stored).unwrap(),
+            json!({"type": "doc", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "Plan 12k"}]},
+                {"type": "fileAttachment", "attrs": {"name": "agenda.pdf", "attachmentId": "file"}},
+            ]})
+        );
+        for title in ["Plan 10k", "Plan 12k", "Renamed", ""] {
+            assert!(opens(&stored, title), "{title}");
+        }
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn repairing_a_title_line_keeps_everything_but_blank_blocks() {
+        let body = |kind: &str, child: Value| {
+            json!({"type": "doc", "content": [{"type": kind, "content": [child]}]}).to_string()
+        };
+        for blank in [
+            json!({"type": "paragraph", "attrs": {}, "content": []}),
+            json!({"type": "heading", "attrs": {"level": 2}}),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<Value>(&repair_title_block(body("heading", blank))).unwrap(),
+                json!({"type": "doc", "content": [{"type": "heading", "content": []}]})
+            );
+        }
+        for (kind, kept) in [
+            (
+                "paragraph",
+                json!({"type": "paragraph", "content": [{"type": "text", "text": "Plan"}]}),
+            ),
+            ("paragraph", json!({"type": "paragraph", "content": "Plan"})),
+            ("paragraph", json!({"type": "paragraph", "text": "Plan"})),
+            (
+                "paragraph",
+                json!({"type": "paragraph", "attrs": {"id": "block"}}),
+            ),
+            (
+                "paragraph",
+                json!({"type": "heading", "attrs": {"level": 1, "id": "block"}}),
+            ),
+            (
+                "paragraph",
+                json!({"type": "image", "attrs": {"attachmentId": "image"}}),
+            ),
+            ("bulletList", json!({"type": "paragraph"})),
+        ] {
+            let body = body(kind, kept);
+            assert_eq!(repair_title_block(body.clone()), body);
+        }
     }
 
     #[test]
