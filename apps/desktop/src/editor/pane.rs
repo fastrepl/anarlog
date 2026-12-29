@@ -2395,6 +2395,41 @@ impl EditorPane {
             .map(|body| body.to_string())
     }
 
+    pub fn set_title(&mut self, title: &str) {
+        self.title = Some(title.to_owned().into());
+    }
+
+    pub fn follow_title(&mut self, title: &str, cx: &mut Context<Self>) -> bool {
+        let title = title.trim();
+        let Some(added) = self.title.clone().filter(|added| added.trim() != title) else {
+            return false;
+        };
+        if title.is_empty()
+            || self.read_only
+            || self.save_conflict()
+            || self.journal.as_ref().is_some_and(SaveJournal::is_saving)
+            || super::title::first_line_title(&self.init.document.body).as_deref() != Some(title)
+        {
+            return false;
+        }
+        let dirty = self.is_dirty();
+        let Some(mut model) = self.model.take() else {
+            return false;
+        };
+        if !model.remove_added_title(added.trim(), title) {
+            self.model = Some(model);
+            return false;
+        }
+        let before = model.revision;
+        model.revision += u64::from(dirty);
+        self.set_title(title);
+        self.install_displayed_model_clean(model, cx);
+        if dirty {
+            self.edited(before, Ok(()), cx);
+        }
+        true
+    }
+
     pub fn saved_snapshot(&self) -> Option<(u64, DocumentSnapshot)> {
         self.journal.as_ref().and_then(SaveJournal::saved)
     }

@@ -107,7 +107,6 @@ impl State {
         !matches!(self.phase, JournalPhase::Clean)
     }
 
-    #[cfg(test)]
     fn is_saving(&self) -> bool {
         matches!(self.phase, JournalPhase::Saving { .. })
     }
@@ -496,7 +495,6 @@ impl SaveJournal {
         )
     }
 
-    #[cfg(test)]
     pub(crate) fn is_saving(&self) -> bool {
         self.shared
             .state

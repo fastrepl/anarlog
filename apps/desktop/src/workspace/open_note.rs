@@ -172,6 +172,7 @@ impl RenameState {
 pub struct NoteView {
     runtime: RuntimeHandle,
     title: Entity<TextInput>,
+    typing_title: bool,
     current: Option<Arc<OpenSession>>,
     content: Option<AnyView>,
     message: String,
@@ -297,6 +298,7 @@ impl EventEmitter<NoteEvent> for NoteView {}
 #[derive(Default)]
 struct Details {
     metadata: meeting_info::Metadata,
+    title: Option<Arc<str>>,
     folder_path: Arc<str>,
     folder_id: Option<Arc<str>>,
     memo: (String, String),
@@ -732,6 +734,8 @@ impl NoteView {
                     if let Some(session_id) = this.current.as_ref().map(|s| s.summary.id.clone()) {
                         EditorRevisions::record_title_edit(&session_id, cx);
                     }
+                    this.typing_title |=
+                        this.has_unsaved_title(cx) || this.title.read(cx).buffer.marked.is_some();
                 }
             }
             cx.notify();
@@ -852,6 +856,7 @@ impl NoteView {
         Self {
             runtime,
             title,
+            typing_title: false,
             current: None,
             content: None,
             message: "Select a note from your local library.".into(),
@@ -1616,6 +1621,7 @@ impl NoteView {
         {
             return;
         }
+        self.typing_title = false;
         if self.rename_state.is_failed() {
             self.first_title = None;
             self.reload_title(cx);
@@ -1644,6 +1650,10 @@ impl NoteView {
     fn leave_title(&mut self, cx: &mut Context<Self>) {
         if self.summary_locks.is_empty() && !self.versions.is_restoring_title() {
             self.rename(cx);
+            self.typing_title = false;
+            if self.newer_session.is_some() && !self.has_unsaved_title(cx) {
+                self.restore_title(cx);
+            }
             self.reopen_retitled_summaries(cx);
         }
     }
@@ -1823,6 +1833,7 @@ impl NoteView {
 
     pub fn show(&mut self, session: OpenSession, cx: &mut Context<Self>) {
         self.reset_title_lifecycle(|| Err(desktop_runtime::ServiceError::Cancelled));
+        self.typing_title = false;
         self.cancel_open();
         self.find.update(cx, |find, cx| find.close(cx));
         self.content = None;
@@ -1889,6 +1900,7 @@ impl NoteView {
         self.details_pending = true;
         let reply = self.runtime.follow_query(
             format!("SELECT s.*,
+               (SELECT title FROM sessions WHERE id = s.id) AS title,
                (SELECT f.id FROM folders f WHERE f.path = s.folder_path AND f.deleted_at IS NULL
                  LIMIT 1) AS folder_id,
                EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = s.id AND t.deleted_at IS NULL
@@ -1949,6 +1961,7 @@ impl NoteView {
                             this.details_failed = true;
                         } else if let Some(row) = rows.first() {
                             this.apply_details(row);
+                            this.follow_stored_title(cx);
                             this.attach_share_comments_to_summary(cx);
                         }
                         cx.notify();
@@ -2005,6 +2018,7 @@ impl NoteView {
             .collect();
         self.details = Details {
             metadata: meeting_info::Metadata::from_row(row),
+            title: row["title"].as_str().map(Into::into),
             folder_id: row["folder_id"].as_str().map(Into::into),
             folder_path,
             memo: (
@@ -2168,6 +2182,9 @@ impl NoteView {
             if summary.heading != heading {
                 summary.heading = heading.clone();
                 if let Some(title) = heading {
+                    summary
+                        .editor
+                        .update(cx, |editor, _| editor.set_title(&title));
                     next_title = Some((title, snapshot.id));
                 }
             }
@@ -2347,6 +2364,7 @@ impl NoteView {
                         let updated = Arc::new(session);
                         this.current = Some(updated.clone());
                         this.newer_session = None;
+                        this.typing_title = this.has_unsaved_title(cx);
                         cx.emit(NoteEvent::TitleUpdated(updated));
                         this.message.clear();
                         this.retry_deferred_share_reconciliation(&session_id, cx);
@@ -2560,10 +2578,26 @@ impl NoteView {
     }
 
     fn settle_named_refresh(&mut self, cx: &mut Context<Self>) {
-        if !self.is_busy()
-            && let Some(named_title) = self.named_refresh.take()
-        {
-            self.refresh_session(Some(named_title), cx);
+        if self.is_busy() {
+            return;
+        }
+        match self.named_refresh.take() {
+            Some(named_title) => self.refresh_session(Some(named_title), cx),
+            None => self.follow_stored_title(cx),
+        }
+    }
+
+    fn follow_stored_title(&mut self, cx: &mut Context<Self>) {
+        let (Some(session), Some(stored)) = (&self.current, &self.details.title) else {
+            return;
+        };
+        if self.is_busy() {
+            return;
+        }
+        if session.summary.title == *stored {
+            self.newer_session = None;
+        } else {
+            self.refresh_session(None, cx);
         }
     }
 
@@ -2571,6 +2605,7 @@ impl NoteView {
         let Some(id) = self.session_id().cloned() else {
             return;
         };
+        let generation = self.rename_generation;
         let reply = self
             .runtime
             .open_session(id.clone(), CancellationToken::new());
@@ -2582,10 +2617,11 @@ impl NoteView {
                 if this.session_id() != Some(&id) {
                     return;
                 }
-                if this.is_busy() {
+                if this.is_busy() || this.rename_generation != generation {
                     if named_title.is_some() {
                         this.named_refresh = named_title;
                     }
+                    this.settle_named_refresh(cx);
                     return;
                 }
                 let generated = named_title.as_deref() == Some(session.summary.title.as_ref());
@@ -2597,7 +2633,8 @@ impl NoteView {
                 let stored = session.summary.title.clone();
                 if previous.as_ref() != Some(&stored) {
                     let input = this.title.read(cx).buffer.text.clone();
-                    let draft = input != *stored && previous.as_deref() != Some(input.as_str());
+                    let draft = input != *stored
+                        && (this.typing_title || previous.as_deref() != Some(input.as_str()));
                     if draft && !generated {
                         this.newer_session =
                             this.current.clone().map(|base| (base, Arc::new(session)));
@@ -2606,11 +2643,20 @@ impl NoteView {
                     if input != *stored && !draft {
                         this.title
                             .update(cx, |title, cx| title.set_text(stored.to_string(), cx));
+                        for summary in this.summary_editors.values_mut() {
+                            if summary
+                                .editor
+                                .update(cx, |editor, cx| editor.follow_title(&stored, cx))
+                            {
+                                summary.heading = Some(stored.trim().to_owned());
+                            }
+                        }
+                        this.reopen_retitled_summaries(cx);
                     }
                     let session = Arc::new(session);
                     this.current = Some(session.clone());
                     cx.emit(NoteEvent::TitleUpdated(session));
-                    if draft && this.rename_state.is_failed() {
+                    if this.rename_state.is_failed() {
                         this.rename(cx);
                     }
                 } else {
@@ -7312,6 +7358,263 @@ mod tests {
             first_line_title(&stored_body(&fixture.runtime, "summary")).as_deref(),
             Some("New")
         );
+    }
+
+    fn retitle_elsewhere(runtime: &RuntimeHandle, base: &str, title: &str) {
+        let session = execute(
+            runtime,
+            "SELECT id FROM sessions WHERE title = ?",
+            vec![json!(base)],
+        )[0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let open = futures::executor::block_on(
+            runtime
+                .open_session(SessionId(session.into()), CancellationToken::new())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        futures::executor::block_on(
+            runtime
+                .rename_session(RenameSession {
+                    base: open.summary,
+                    title: title.into(),
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+    }
+
+    #[gpui::test]
+    fn a_title_saved_elsewhere_replaces_the_shown_title_and_summary_heading(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        retitle_elsewhere(&runtime, "Old", "Theirs");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                note.title.read(cx).buffer.text == "Theirs"
+                    && !note.has_unsaved_title(cx)
+                    && note.summary_editors.values().any(|summary| {
+                        summary.heading.as_deref() == Some("Theirs")
+                            && summary.editor.read(cx).is_loaded()
+                    })
+            })
+        });
+        let editor = summary_editor(&note, "summary", cx);
+        let shown = editor
+            .read_with(cx, |editor, _| editor.document_body())
+            .unwrap();
+        edit_summary(&editor, shown.replace("Body", "Body edited"), cx);
+        settle(cx, |cx| {
+            stored_body(&runtime, "summary").contains("edited")
+                && !editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+        let body: Value = serde_json::from_str(&stored_body(&runtime, "summary")).unwrap();
+        assert_eq!(body["content"].as_array().unwrap().len(), 2, "{body}");
+        assert_eq!(
+            first_line_title(&body.to_string()).as_deref(),
+            Some("Theirs")
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_summary_edited_before_a_new_title_arrives_keeps_one_heading(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            summary_editor(&note, "summary", cx)
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap_or_default()
+        };
+        let headings = |body: &str| {
+            serde_json::from_str::<Value>(body).unwrap_or_default()["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|block| block["type"] == "heading")
+                .map(|block| block["content"][0]["text"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let store = |body: &str| {
+            execute(
+                &runtime,
+                "UPDATE session_documents
+                 SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = 'summary'",
+                vec![json!(body)],
+            );
+        };
+        for (old, new, edit) in [
+            ("Old", "Newer", "Body one"),
+            ("Newer", "Newest", "Body two"),
+        ] {
+            settle(cx, |cx| headings(&shown(cx)) == [old]);
+            let body = stored_body(&runtime, "summary").replace(old, new);
+            store(&body);
+            settle(cx, |cx| headings(&shown(cx)) == [old, new]);
+            let editor = summary_editor(&note, "summary", cx);
+            let draft = shown(cx).replace("Body", edit);
+            editor.update(cx, |editor, cx| editor.replace_content(&draft, cx));
+            retitle_elsewhere(&runtime, old, new);
+            settle(cx, |cx| {
+                stored_body(&runtime, "summary").contains(edit)
+                    && !editor.read_with(cx, |editor, _| editor.is_dirty())
+            });
+            assert_eq!(headings(&stored_body(&runtime, "summary")), [new]);
+            assert_eq!(headings(&shown(cx)), [new]);
+            assert_eq!(summary_editor(&note, "summary", cx), editor);
+        }
+        assert_eq!(
+            execute(&runtime, "SELECT title FROM sessions", vec![])[0]["title"],
+            "Newest"
+        );
+
+        let editor = summary_editor(&note, "summary", cx);
+        edit_summary(&editor, shown(cx).replace("Newest", "Ours"), cx);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current.as_ref().unwrap().summary.title.as_ref() == "Ours"
+            })
+        });
+        let body = stored_body(&runtime, "summary").replace("Body", "Their body");
+        editor.update_in(cx, |editor, window, cx| {
+            let mut theirs = editor.init.document.clone();
+            theirs.body = body.into();
+            theirs.updated_at = "9999-01-01T00:00:00.000Z".into();
+            theirs.observed_seq = None;
+            window.blur(cx);
+            editor.apply_external_revision(theirs, window, cx);
+        });
+        settle(cx, |cx| shown(cx).contains("Their body"));
+        assert_eq!(headings(&shown(cx)), ["Ours"]);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_title_saved_elsewhere_never_replaces_typing(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, cx| note.title.read(cx).buffer.text.clone())
+        };
+        let newer = |cx: &mut gpui::VisualTestContext, title: &str| {
+            note.read_with(cx, |note, _| {
+                note.newer_session
+                    .as_ref()
+                    .is_some_and(|(_, newer)| newer.summary.title.as_ref() == title)
+            })
+        };
+        note.update(cx, |note, cx| note.edit_title_draft("Local".into(), cx));
+        retitle_elsewhere(&runtime, "Old", "Theirs");
+        settle(cx, |cx| newer(cx, "Theirs"));
+        assert_eq!(shown(cx), "Local");
+        note.update(cx, |note, cx| note.restore_title(cx));
+        assert_eq!(shown(cx), "Theirs");
+
+        let replace = |cx: &mut gpui::VisualTestContext, text: &str| {
+            note.update_in(cx, |note, window, cx| {
+                note.title.update(cx, |title, cx| {
+                    title.select_all(cx);
+                    gpui::EntityInputHandler::replace_text_in_range(title, None, text, window, cx)
+                })
+            });
+        };
+        replace(cx, "Theirs and more");
+        replace(cx, "Theirs");
+        retitle_elsewhere(&runtime, "Theirs", "Newest");
+        settle(cx, |cx| newer(cx, "Newest"));
+        assert_eq!(shown(cx), "Theirs");
+        note.update(cx, |note, cx| {
+            note.leave_title(cx);
+        });
+        assert_eq!(shown(cx), "Newest");
+        assert!(!note.read_with(cx, |note, cx| note.has_unsaved_title(cx)));
+
+        note.update(cx, |note, cx| note.edit_title_draft("Local".into(), cx));
+        retitle_elsewhere(&runtime, "Newest", "Briefly");
+        settle(cx, |cx| newer(cx, "Briefly"));
+        retitle_elsewhere(&runtime, "Briefly", "Newest");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.newer_session.is_none())
+        });
+        retitle_elsewhere(&runtime, "Newest", "Final");
+        settle(cx, |cx| newer(cx, "Final"));
+        note.update(cx, |note, cx| note.rename(cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.rename_state.is_failed())
+        });
+        assert_eq!(shown(cx), "Local");
+        assert_eq!(
+            execute(&runtime, "SELECT title FROM sessions", vec![])[0]["title"],
+            "Final"
+        );
+
+        retitle_elsewhere(&runtime, "Final", "Local");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                !note.rename_state.is_failed() && !note.has_unsaved_title(cx)
+            })
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_title_saved_elsewhere_during_a_version_action_shows_once_it_ends(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        execute(
+            &runtime,
+            "INSERT INTO e2ee_field_conflicts (id, table_name, row_id, field_name, value_json)
+             VALUES ('title', 'sessions', ?, 'title', '\"Remote title\"')",
+            vec![json!(fixture.open.summary.id)],
+        );
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.version_conflicts_len() == 1)
+        });
+        let (release, gate) = futures::channel::oneshot::channel::<()>();
+        let _held = runtime
+            .submit(move |_| async move {
+                let _ = gate.await;
+                Ok(())
+            })
+            .unwrap();
+        note.update(cx, |note, cx| note.keep_this_version(cx));
+        let renamed = runtime
+            .service(|services| async move {
+                services
+                    .executor
+                    .execute("UPDATE sessions SET title = 'Theirs'".into(), vec![])
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            })
+            .unwrap();
+        futures::executor::block_on(renamed.receive()).unwrap();
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.details.title.as_deref() == Some("Theirs")
+            })
+        });
+        note.read_with(cx, |note, cx| {
+            assert!(note.is_versions_busy());
+            assert_eq!(note.title.read(cx).buffer.text, "Old");
+        });
+        release.send(()).unwrap();
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| note.title.read(cx).buffer.text == "Theirs")
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]

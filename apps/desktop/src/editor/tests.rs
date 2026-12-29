@@ -782,6 +782,46 @@ fn multiline_composition_across_containers_can_cancel_and_commit() {
 }
 
 #[test]
+fn removing_an_added_title_keeps_the_edit_cursor_composition_and_undo() {
+    let heading = |text: &str| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
+    let body = |text: &str| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let shown = json!({"type":"doc","content":[heading("Old"), heading("New"), body("Body")]});
+    let end = |editor: &EditorModel, block: usize| caret_at(editor, &[block], 4);
+
+    let mut editor = fixture(shown.clone());
+    let at = end(&editor, 2);
+    editor.select(Selection {
+        anchor: at,
+        head: at,
+    });
+    editor.replace(at..at, " edit").unwrap();
+    editor.compose(None, "日本", 2..2).unwrap();
+    assert!(!editor.remove_added_title("Old", "Newer"));
+    assert!(!editor.remove_added_title("New", "New"));
+    assert!(editor.remove_added_title("Old", "New"));
+    assert!(editor.composing());
+    editor.compose(None, "日本語", 3..3).unwrap();
+    editor.commit_composition();
+    editor.replace(editor.selection.range(), "!").unwrap();
+    assert_eq!(
+        editor.document.root.value(),
+        json!({"type":"doc","content":[heading("New"), body("Body edit日本語!")]})
+    );
+    for _ in 0..3 {
+        editor.undo().unwrap();
+    }
+    assert_eq!(
+        editor.document.root.value(),
+        json!({"type":"doc","content":[heading("New"), body("Body")]})
+    );
+    assert_eq!(editor.selection.head, end(&editor, 1));
+
+    let mut distinct = fixture(shown);
+    distinct.replace(4..4, "er").unwrap();
+    assert!(!distinct.remove_added_title("Old", "New"));
+}
+
+#[test]
 fn runtime_mentions_read_all_three_domains_and_cancel() {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {

@@ -1995,6 +1995,59 @@ impl EditorModel {
         Ok(())
     }
 
+    pub fn remove_added_title(&mut self, added: &str, title: &str) -> bool {
+        let children = &self.document.root.children;
+        let is_title = |index: usize, text: &str| {
+            children.get(index).is_some_and(|block| {
+                block.kind() == "heading"
+                    && block.attr("level").and_then(Value::as_u64) == Some(1)
+                    && super::document::inline_text(&block.children).trim() == text
+            })
+        };
+        if !is_title(0, added) || !is_title(1, title) {
+            return false;
+        }
+        let (id, units) = children
+            .get(0)
+            .map(|block| (block.id, block.units()))
+            .expect("title");
+        let shift = |position: usize| position.saturating_sub(units).max(1);
+        let strip = |checkpoint: &mut Checkpoint| {
+            if checkpoint
+                .root
+                .children
+                .get(0)
+                .is_some_and(|block| block.id == id)
+            {
+                checkpoint.root = checkpoint
+                    .root
+                    .with_children(checkpoint.root.children.split(1).1);
+                checkpoint.selection = Selection {
+                    anchor: shift(checkpoint.selection.anchor),
+                    head: shift(checkpoint.selection.head),
+                };
+            }
+        };
+        let mut current = self.checkpoint();
+        strip(&mut current);
+        self.document.root = current.root;
+        self.selection = current.selection;
+        for entry in self.undo.iter_mut().chain(&mut self.redo) {
+            strip(&mut entry.before);
+            strip(&mut entry.after);
+        }
+        if let Some(composition) = &mut self.composition {
+            strip(&mut composition.before);
+            composition.range = shift(composition.range.start)..shift(composition.range.end);
+        }
+        self.last_input_rule = None;
+        self.last_mapping = Some(Mapping {
+            old: 0..units,
+            inserted: 0,
+        });
+        true
+    }
+
     pub fn atom_path(&self, position: usize, id: u64) -> Option<Vec<usize>> {
         let mut node = self.document.root.clone();
         let mut offset = position;
