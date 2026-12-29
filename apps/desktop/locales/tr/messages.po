@@ -3581,6 +3581,14 @@ msgstr "Simge bulunamadı"
 msgid "No imports yet."
 msgstr "Henüz içe aktarma yok."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "{file} dosyası not olarak açılamayacak kadar büyük, bu yüzden içe aktarılmadı. Daha küçük dosyalara bölüp yeniden içe aktarın."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "{file} dosyası not olarak açılamayacak kadar büyük, bu yüzden hiçbir şey içe aktarılmadı. Daha küçük dosyalara bölüp yeniden içe aktarın."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers} içinde eşleşen kişi bulunamadı."
