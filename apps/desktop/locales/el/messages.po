@@ -6503,6 +6503,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Ο δίσκος σας είναι γεμάτος. Ελευθερώστε χώρο και δοκιμάστε ξανά."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Ο δίσκος σας είναι γεμάτος. Ελευθερώστε χώρο."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Το Anarlog δεν μπορεί να χρησιμοποιήσει τον φάκελο δεδομένων του. Ελέγξτε τα δικαιώματα του φακέλου και δοκιμάστε ξανά."
 
@@ -6661,6 +6665,10 @@ msgstr "Η ενσωμάτωση ανανεώθηκε."
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Αποτυχία ανάκτησης της διακοπείσας εγγραφής: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Το Anarlog δεν μπόρεσε να ολοκληρώσει τον έλεγχο για διακοπείσες εγγραφές. Θα ελέγξει ξανά την επόμενη φορά που θα το ανοίξετε."
 
 msgid "Library refresh failed: {error}. Previous notes retained."
 msgstr "Αποτυχία ανανέωσης της βιβλιοθήκης ({error}). Διατηρήθηκαν οι προηγούμενες σημειώσεις."

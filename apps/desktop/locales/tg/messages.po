@@ -10923,6 +10923,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Диски шумо пур аст. Каме ҷой холӣ кунед ва аз нав кӯшиш кунед."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Диски шумо пур аст. Каме ҷой холӣ кунед."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog ҷузвдони маълумоти худро истифода бурда наметавонад. Иҷозатҳои ҷузвдонро санҷед ва аз нав кӯшиш кунед."
 
@@ -11081,6 +11085,10 @@ msgstr "Ҳамгироӣ навсозӣ шуд."
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Сабти кандашуда барқарор карда нашуд: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog санҷиши мавҷудияти сабтҳои кандашударо ба анҷом расонда натавонист. Ҳангоми кушодани навбатӣ аз нав месанҷад."
 
 msgid "Library refresh failed: {error}. Previous notes retained."
 msgstr "Китобхона навсозӣ нашуд ({error}). Ёддоштҳои пештара нигоҳ дошта шуданд."

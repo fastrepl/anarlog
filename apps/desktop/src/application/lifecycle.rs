@@ -7162,6 +7162,92 @@ mod tests {
         cx.update(|cx| i18n::set_locale("en", cx));
     }
 
+    #[gpui::test]
+    fn a_failed_recording_check_claims_no_recording_and_shows_no_raw_error(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{
+            application::{lock, toasts},
+            i18n,
+        };
+
+        const CHECK: &str = "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it.";
+        const FULL: &str = "Your disk is full. Free up some space, then try again.";
+        let denied = if cfg!(windows) {
+            "Access is denied. (os error 5)"
+        } else {
+            "Permission denied (os error 13)"
+        };
+        let failed = |raw: &str| ServiceError::Failed(raw.into());
+        for locale in ["en", "ko"] {
+            let fixture = open_app_with_detached_note(cx);
+            let note = fixture.session_id.clone();
+            cx.update(|cx| {
+                i18n::set_locale(locale, cx);
+                cx.set_global(crate::meeting::config::ProviderServices {
+                    runtime: fixture.runtime.clone(),
+                    api_url: String::new(),
+                    cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+                    local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+                    on_device: Arc::new(|| Box::pin(async { Default::default() })),
+                    secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+                    secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+                    subscription_coordinator: Default::default(),
+                    antigravity: None,
+                });
+            });
+            wait_until(cx, |cx| cx.read(lock::note_lock_known));
+            let shown = i18n::t_for(locale, CHECK);
+            for broken in [false, true] {
+                if broken {
+                    run_sql(
+                        &fixture.runtime,
+                        "ALTER TABLE app_settings RENAME TO synthetic".into(),
+                    );
+                }
+                cx.update(|cx| lock::resume_deferred_recovery(note.clone(), cx));
+                assert!(cx.read(|cx| lock::recovering(&note, cx)));
+                wait_until(cx, |cx| !cx.read(|cx| lock::recovering(&note, cx)));
+                assert_eq!(cx.read(|cx| toasts::is_showing(&shown, cx)), broken);
+            }
+            cx.read(|cx| {
+                assert_eq!(
+                    i18n::recording_check_error(&failed("database or disk is full"), cx).0,
+                    format!(
+                        "{} {shown}",
+                        i18n::t_for(locale, "Your disk is full. Free up some space.")
+                    )
+                );
+                assert_eq!(i18n::recording_check_error(&failed(denied), cx).0, shown);
+                for (raw, reason) in [
+                    (
+                        "error returned from database: (code: 4874) disk I/O error",
+                        "Something went wrong. Try again.",
+                    ),
+                    (
+                        "Could not load the whisper.cpp model: synthetic",
+                        "Something went wrong. Try again.",
+                    ),
+                    ("database or disk is full", FULL),
+                    ("Provider returned HTTP 401.", "Provider returned HTTP 401."),
+                ] {
+                    let (reason, _) = i18n::message_resolved(reason, cx);
+                    assert_eq!(
+                        i18n::recording_retry_error(&failed(raw), cx).0,
+                        i18n::tf_for(
+                            locale,
+                            "Interrupted recording recovery failed: {error}",
+                            &[("error", &reason)],
+                        ),
+                        "{raw}"
+                    );
+                }
+            });
+            close(fixture, cx);
+        }
+        cx.update(|cx| i18n::set_locale("en", cx));
+    }
+
     fn new_note(fixture: &DetachedNoteFixture, title: &str) -> SessionId {
         futures::executor::block_on(fixture.runtime.create_note(title.into()).unwrap().receive())
             .unwrap()
@@ -11321,6 +11407,14 @@ mod tests {
                 }),
                 "a failed Retry must not promise to send the audio at the next launch"
             );
+            wait_until(cx, |cx| {
+                cx.read(|cx| {
+                    crate::application::toasts::is_showing(
+                        "Interrupted recording recovery failed: Something went wrong. Try again.",
+                        cx,
+                    )
+                })
+            });
 
             has_key.store(true, Ordering::SeqCst);
             provider.refuse.store(false, Ordering::SeqCst);

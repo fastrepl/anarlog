@@ -7609,6 +7609,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Diskiňiz doly. Biraz ýer boşadyň, soň gaýtadan synanyşyň."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Diskiňiz doly. Biraz ýer boşadyň."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog öz maglumat bukjasyny ulanyp bilmeýär. Bukjanyň rugsatlaryny barlaň, soň gaýtadan synanyşyň."
 
@@ -7767,6 +7771,10 @@ msgstr "Integrasiýa täzelendi."
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Kesilen ýazgyny dikeldip bolmady: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog kesilen ýazgylaryň bardygyny ýa-da ýokdugyny ahyryna çenli barlap bilmedi. Indiki gezek açanyňyzda gaýtadan barlar."
 
 #. {error} may already end with a full stop; avoid placing sentence punctuation directly after it (use a bracket, dash or rewording) so two full stops never meet.
 msgid "Library refresh failed: {error}. Previous notes retained."

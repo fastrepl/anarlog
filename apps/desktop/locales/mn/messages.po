@@ -7631,6 +7631,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Таны диск дүүрсэн байна. Зай гаргаад дахин оролдоно уу."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Таны диск дүүрсэн байна. Зай гаргана уу."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog өөрийн өгөгдлийн хавтсыг ашиглаж чадахгүй байна. Хавтасны зөвшөөрлийг шалгаад дахин оролдоно уу."
 
@@ -8752,6 +8756,10 @@ msgstr "Энэ хооронд Хиймэл оюун хэсэг OpenRouter түл
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Тасалдсан бичлэгийг сэргээж чадсангүй: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog тасалдсан бичлэг байгаа эсэхийг шалгаж дуусгаж чадсангүй. Дараагийн удаа нээхэд дахин шалгана."
 
 #: src/meeting/foundation.rs
 msgid "Invalid Foundation Model output."

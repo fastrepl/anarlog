@@ -7623,6 +7623,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "თქვენი დისკი სავსეა. გაათავისუფლეთ ადგილი და სცადეთ ხელახლა."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "თქვენი დისკი სავსეა. გაათავისუფლეთ ადგილი."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog ვერ იყენებს თავის მონაცემთა საქაღალდეს. შეამოწმეთ საქაღალდის ნებართვები და სცადეთ ხელახლა."
 
@@ -8744,6 +8748,10 @@ msgstr "ამასობაში „ინტელექტში“ OpenRou
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "შეწყვეტილი ჩანაწერის აღდგენა ვერ მოხერხდა: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog-მა ვერ დაასრულა შეწყვეტილი ჩანაწერების შემოწმება. ის ხელახლა შეამოწმებს შემდეგ გახსნაზე."
 
 #: src/meeting/foundation.rs
 msgid "Invalid Foundation Model output."

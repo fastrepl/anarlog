@@ -8589,6 +8589,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Disken din er full. Frigjør plass, og prøv igjen."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Disken din er full. Frigjør plass."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog kan ikke bruke datamappen sin. Sjekk mappens tillatelser, og prøv igjen."
 
@@ -9563,6 +9567,10 @@ msgstr "Intelligens lagret en OpenRouter-nøkkel i mellomtiden, så ingenting bl
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Kunne ikke gjenopprette det avbrutte opptaket: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog kunne ikke fullføre sjekken etter avbrutte opptak. Den sjekker igjen neste gang du åpner den."
 
 #. App error shown to the person when this check fails, looked up by its exact text.
 #: src/meeting/foundation.rs

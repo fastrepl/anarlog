@@ -7575,6 +7575,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Diskurin hjá tær er fullur. Ger pláss, og royn aftur."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Diskurin hjá tær er fullur. Ger pláss."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog kann ikki brúka dátumappuna hjá sær. Kanna loyvini hjá mappuni, og royn aftur."
 
@@ -8701,6 +8705,10 @@ msgstr "Vitlíki goymdi ein OpenRouter-lykil ímeðan, so einki varð broytt. Tr
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Endurheintanin av avbrotnu upptøkuni miseydnaðist: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog kundi ikki gera seg lidnan at kanna, um avbrotnar upptøkur eru. Tað kannar aftur, næstu ferð tú letur tað upp."
 
 #: src/meeting/foundation.rs
 msgid "Invalid Foundation Model output."

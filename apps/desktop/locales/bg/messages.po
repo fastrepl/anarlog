@@ -6503,6 +6503,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Дискът ви е пълен. Освободете място и опитайте отново."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Дискът ви е пълен. Освободете място."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog не може да използва папката си с данни. Проверете разрешенията на папката и опитайте отново."
 
@@ -6661,6 +6665,10 @@ msgstr "Интеграцията е обновена."
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Прекъснатият запис не можа да бъде възстановен: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog не можа да довърши проверката за прекъснати записи. Ще провери отново при следващото отваряне."
 
 msgid "Library refresh failed: {error}. Previous notes retained."
 msgstr "Неуспешно обновяване на библиотеката ({error}). Предишните бележки са запазени."

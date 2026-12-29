@@ -698,14 +698,7 @@ impl ApplicationView {
                     this.watch_updates(cx);
                     this.open_onboarding_if_needed(cx);
                     if let Some(error) = recovery_error {
-                        this.status(
-                            crate::i18n::tf_resolved(
-                                "Interrupted recording recovery failed: {error}",
-                                &[("error", &crate::i18n::service_error(&error, cx).0)],
-                                cx,
-                            ),
-                            cx,
-                        );
+                        this.status(crate::i18n::recording_check_error(&error, cx), cx);
                     }
                     lock::recover_interrupted(this.runtime.clone(), interrupted, cx);
                     lock::resume_deferred_recoveries(cx);

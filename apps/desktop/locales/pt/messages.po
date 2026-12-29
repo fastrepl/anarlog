@@ -7950,6 +7950,10 @@ msgstr "A nota não foi criada: {error}"
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Falha ao recuperar a gravação interrompida: {error}"
 
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "O Anarlog não conseguiu terminar de verificar se há gravações interrompidas. Ele vai verificar de novo na próxima vez que você o abrir."
+
 #: src/application/lock.rs
 msgid "lock this note"
 msgstr "bloquear esta nota"
@@ -13264,6 +13268,10 @@ msgstr "Nesse meio-tempo, algo foi alterado ou excluído. Verifique e tente de n
 #: src/i18n.rs
 msgid "Your disk is full. Free up some space, then try again."
 msgstr "Seu disco está cheio. Libere espaço e tente de novo."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Seu disco está cheio. Libere espaço."
 
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."

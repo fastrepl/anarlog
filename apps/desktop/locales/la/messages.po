@@ -6116,6 +6116,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Discus tuus plenus est. Spatium libera, deinde iterum conare."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Discus tuus plenus est. Spatium libera."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog scrinio datorum suo uti non potest. Permissiones scrinii inspice, deinde iterum conare."
 
@@ -6274,6 +6278,10 @@ msgstr "Conexio renovata est."
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Registratio interrupta recuperari non potuit: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog inquisitionem registrationum interruptarum perficere non potuit. Iterum inquiret cum proxime id aperies."
 
 msgid "Library refresh failed: {error}. Previous notes retained."
 msgstr "Bibliotheca renovari non potuit ({error}). Notae priores retentae sunt."

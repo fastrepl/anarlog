@@ -6396,6 +6396,10 @@ msgstr "Kemmet pe zilamet eo bet an enrolladenn roadennoù. Adkargit a-raok gwar
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "N'eus ket bet gallet adtapout an enrolladenn troc'het: {error}"
 
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "N'eo ket deuet Anarlog a-benn da echuiñ gwiriañ hag-eñ ez eus enrolladennoù troc'het. Gwiriañ a raio adarre ar wech a zeu ma tigorit anezhañ."
+
 msgid "Integration refreshed."
 msgstr "Freskaet eo an enframmadur."
 
@@ -9481,6 +9485,10 @@ msgstr "Un dra bennak a zo bet cheñchet pe dilamet er c'heit-se. Gwiriit ha gou
 #: src/i18n.rs
 msgid "Your disk is full. Free up some space, then try again."
 msgstr "Leun eo ho pladenn. Dieubit un tamm plas ha goude-se esaeit adarre."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Leun eo ho pladenn. Dieubit un tamm plas."
 
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."

@@ -7528,6 +7528,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Levysi on täynnä. Vapauta tilaa ja yritä uudelleen."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Levysi on täynnä. Vapauta tilaa."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog ei voi käyttää tietokansiotaan. Tarkista kansion käyttöoikeudet ja yritä uudelleen."
 
@@ -8637,6 +8641,10 @@ msgstr "Tekoäly-sivulla tallennettiin sillä välin OpenRouter-avain, joten mit
 #: src/application/lock.rs
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Keskeytyneen äänityksen palauttaminen epäonnistui: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog ei saanut tarkistettua loppuun, onko keskeytyneitä äänityksiä. Se tarkistaa uudelleen, kun seuraavan kerran avaat sen."
 
 #: src/meeting/foundation.rs
 msgid "Invalid Foundation Model output."

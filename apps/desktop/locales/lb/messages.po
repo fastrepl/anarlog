@@ -6124,6 +6124,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Är Disk ass voll. Maacht Plaz fräi a probéiert et dann nach eng Kéier."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Är Disk ass voll. Maacht Plaz fräi."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog kann säin Datendossier net benotzen. Kuckt d'Rechter vum Dossier no a probéiert et dann nach eng Kéier."
 
@@ -6282,6 +6286,10 @@ msgstr "D'Integratioun gouf aktualiséiert."
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Déi ënnerbrachen Opnam konnt net recuperéiert ginn: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog konnt net fäerdeg nokucken, ob et ënnerbrachen Opname gëtt. Et kuckt nach eng Kéier no, wann Dir et déi nächst Kéier opmaacht."
 
 msgid "Library refresh failed: {error}. Previous notes retained."
 msgstr "D'Bibliothéik konnt net aktualiséiert ginn ({error}). Déi viregt Notize goufe behalen."

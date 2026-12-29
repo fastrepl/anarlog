@@ -631,7 +631,10 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
                     deferred = true;
                     cx.update(|cx| {
                         if !defer_recovery(&session, cx) {
-                            recovery_failed(&error, cx);
+                            super::toasts::localized_error(
+                                crate::i18n::recording_retry_error(&error, cx),
+                                cx,
+                            );
                         }
                     });
                 }
@@ -670,7 +673,12 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
                 Err(error) => {
                     deferred = true;
                     tracing::error!(session_id = %session.0, %error, "interrupted capture recovery failed");
-                    cx.update(|cx| recovery_failed(&error, cx));
+                    cx.update(|cx| {
+                        super::toasts::localized_error(
+                            crate::i18n::recording_check_error(&error, cx),
+                            cx,
+                        )
+                    });
                 }
             }
             cx.update(|cx| {
@@ -689,18 +697,6 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
         }
     })
     .detach();
-}
-
-fn recovery_failed(error: &ServiceError, cx: &mut App) {
-    let (error, _) = crate::i18n::service_error(error, cx);
-    super::toasts::localized_error(
-        crate::i18n::tf_resolved(
-            "Interrupted recording recovery failed: {error}",
-            &[("error", &error)],
-            cx,
-        ),
-        cx,
-    );
 }
 
 fn set_enabled(enabled: Option<bool>, cx: &mut App) {

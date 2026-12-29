@@ -9263,6 +9263,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "A lemez megtelt. Szabadítson fel helyet, majd próbálja újra."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "A lemez megtelt. Szabadítson fel helyet."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Az Anarlog nem tudja használni az adatmappáját. Ellenőrizze a mappa engedélyeit, majd próbálja újra."
 
@@ -9421,6 +9425,10 @@ msgstr "Integráció frissítve."
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "A megszakadt felvétel helyreállítása nem sikerült: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Az Anarlog nem tudta befejezni a megszakadt felvételek keresését. A következő megnyitáskor újra ellenőrzi."
 
 msgid "Library refresh failed: {error}. Previous notes retained."
 msgstr "A könyvtár frissítése nem sikerült ({error}). A korábbi jegyzetek megmaradtak."

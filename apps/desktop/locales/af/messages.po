@@ -9788,6 +9788,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Jou skyf is vol. Maak plek oop en probeer dan weer."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Jou skyf is vol. Maak plek oop."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog kan nie sy datavouer gebruik nie. Gaan die vouer se toestemmings na en probeer dan weer."
 
@@ -9946,6 +9950,10 @@ msgstr "Integrasie verfris."
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Kon nie die onderbroke opname herwin nie: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog kon nie klaar kyk of daar onderbroke opnames is nie. Dit sal weer kyk wanneer jy dit volgende keer oopmaak."
 
 msgid "Library refresh failed: {error}. Previous notes retained."
 msgstr "Kon nie biblioteek verfris nie ({error}). Vorige notas behou."

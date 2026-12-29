@@ -2904,6 +2904,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Dysk jest pełny. Zwolnij trochę miejsca i spróbuj ponownie."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Dysk jest pełny. Zwolnij trochę miejsca."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog nie może korzystać ze swojego folderu danych. Sprawdź uprawnienia folderu i spróbuj ponownie."
 
@@ -5091,6 +5095,10 @@ msgstr "W międzyczasie w sekcji Modele AI zapisano klucz OpenRouter, więc nicz
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Nie udało się odzyskać przerwanego nagrania: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog nie zdołał dokończyć sprawdzania, czy są przerwane nagrania. Sprawdzi ponownie przy następnym otwarciu."
 
 #: src/product/cloud/auth.rs
 msgid "Invalid account claims"

@@ -7503,6 +7503,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Disk je plný. Uvolněte místo a zkuste to znovu."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Disk je plný. Uvolněte místo."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog nemůže používat svou složku s daty. Zkontrolujte oprávnění složky a zkuste to znovu."
 
@@ -8587,6 +8591,10 @@ msgstr "V Jazykových modelech se mezitím uložil klíč OpenRouter, takže se 
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Obnovení přerušené nahrávky se nezdařilo: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlogu se nepodařilo dokončit kontrolu přerušených nahrávek. Zkontroluje je znovu při příštím otevření."
 
 #: src/meeting/foundation.rs
 msgid "Invalid Foundation Model output."

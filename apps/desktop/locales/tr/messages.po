@@ -9274,6 +9274,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Diskiniz dolu. Biraz yer açıp tekrar deneyin."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Diskiniz dolu. Biraz yer açın."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog veri klasörünü kullanamıyor. Klasörün izinlerini kontrol edip tekrar deneyin."
 
@@ -9432,6 +9436,10 @@ msgstr "Entegrasyon yenilendi."
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Kesintiye uğrayan kayıt kurtarılamadı: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog, kesintiye uğrayan kayıt olup olmadığını denetlemeyi tamamlayamadı. Bir sonraki açışınızda yeniden denetleyecek."
 
 msgid "Library refresh failed: {error}. Previous notes retained."
 msgstr "Kitaplık yenilenemedi ({error}). Önceki notlar korundu."

@@ -7515,6 +7515,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Diskingiz to'lgan. Biroz joy bo'shatib, qayta urinib ko'ring."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Diskingiz to'lgan. Biroz joy bo'shating."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog o'z ma'lumotlar jildidan foydalana olmayapti. Jild ruxsatlarini tekshirib, qayta urinib ko'ring."
 
@@ -8592,6 +8596,10 @@ msgstr "Shu orada Intellekt OpenRouter kalitini saqladi, shuning uchun hech nars
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Uzilib qolgan yozuvni tiklab bo'lmadi: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog uzilib qolgan yozuvlar bor-yo'qligini oxirigacha tekshira olmadi. Keyingi safar ochganingizda qayta tekshiradi."
 
 msgid "Invalid dictation shortcut: {error}"
 msgstr "Yaroqsiz diktovka tezkor tugmasi: {error}"

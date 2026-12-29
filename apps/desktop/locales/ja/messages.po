@@ -7573,6 +7573,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "ディスクの空き容量がありません。空きを増やしてから、もう一度お試しください。"
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "ディスクの空き容量がありません。空きを増やしてください。"
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlogがデータフォルダを使用できません。フォルダのアクセス権を確認してから、もう一度お試しください。"
 
@@ -8654,6 +8658,10 @@ msgstr "その間に「AI」でOpenRouterキーが保存されたため、何も
 #: src/application/lock.rs
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "中断された録音を復旧できませんでした：{error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "中断された録音がないかの確認を完了できませんでした。次回Anarlogを開いたときに再度確認します。"
 
 #: src/product/cloud/auth.rs
 msgid "Invalid account claims"

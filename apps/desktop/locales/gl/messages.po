@@ -6124,6 +6124,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "O teu disco está cheo. Libera espazo e téntao de novo."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "O teu disco está cheo. Libera espazo."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog non pode usar o seu cartafol de datos. Comproba os permisos do cartafol e téntao de novo."
 
@@ -6282,6 +6286,10 @@ msgstr "Actualizouse a integración."
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Non se puido recuperar a gravación interrompida: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog non puido rematar de comprobar se hai gravacións interrompidas. Volverá comprobalo a próxima vez que o abras."
 
 msgid "Library refresh failed: {error}. Previous notes retained."
 msgstr "Non se puido actualizar a biblioteca ({error}). Consérvanse as notas anteriores."

@@ -885,6 +885,48 @@ pub fn detached_text_error(
     with_reason(error, DETACHED_TEXT, cx)
 }
 
+const RECORDING_CHECK_FAILED: &str = "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it.";
+
+pub fn recording_check_error(
+    error: &desktop_runtime::ServiceError,
+    cx: &App,
+) -> (String, &'static str) {
+    let shown = t_resolved(RECORDING_CHECK_FAILED, cx);
+    let text = match error {
+        desktop_runtime::ServiceError::Failed(message) if is_storage_full(message) => {
+            let reason = t("Your disk is full. Free up some space.", cx);
+            format!("{reason} {}", shown.text)
+        }
+        _ => shown.text.to_owned(),
+    };
+    (text, shown.locale)
+}
+
+pub fn recording_retry_error(
+    error: &desktop_runtime::ServiceError,
+    cx: &App,
+) -> (String, &'static str) {
+    use desktop_runtime::ServiceError;
+    let (reason, _) = match error {
+        ServiceError::Failed(message)
+            if catalog().lookup_resolved(SOURCE_LOCALE, message).is_some()
+                || match_template(message)
+                    .is_some_and(|(_, slots)| slots.iter().all(|(name, _)| *name != "error")) =>
+        {
+            service_error(error, cx)
+        }
+        ServiceError::Failed(message) if !is_storage_full(message) => {
+            tf_resolved("Something went wrong. Try again.", &[], cx)
+        }
+        _ => action_error(error, cx),
+    };
+    tf_resolved(
+        "Interrupted recording recovery failed: {error}",
+        &[("error", &reason)],
+        cx,
+    )
+}
+
 pub(crate) fn with_reason(
     error: &desktop_runtime::ServiceError,
     advice: &'static str,

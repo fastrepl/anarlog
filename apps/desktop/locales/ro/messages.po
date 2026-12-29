@@ -9263,6 +9263,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Discul este plin. Eliberați spațiu, apoi încercați din nou."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Discul este plin. Eliberați spațiu."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog nu își poate folosi dosarul cu date. Verificați permisiunile dosarului, apoi încercați din nou."
 
@@ -9421,6 +9425,10 @@ msgstr "Integrare reîmprospătată."
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Recuperarea înregistrării întrerupte a eșuat: {error}"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog nu a putut finaliza verificarea înregistrărilor întrerupte. Va verifica din nou la următoarea deschidere."
 
 msgid "Library refresh failed: {error}. Previous notes retained."
 msgstr "Reîmprospătarea bibliotecii a eșuat ({error}). Notele anterioare au fost păstrate."
