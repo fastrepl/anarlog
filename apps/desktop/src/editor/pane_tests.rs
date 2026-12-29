@@ -5923,6 +5923,39 @@ fn a_comment_stays_on_its_block_through_a_move_undo_and_redo(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn a_comment_that_cannot_follow_its_text_is_hidden_instead_of_marking_other_text(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Alpha beta"), paragraph("Bravo")]);
+    let editor = fixture.editor.clone();
+    let comment_on = |from, to, cx: &mut VisualTestContext| {
+        editor.update(cx, |editor, cx| {
+            let anchor = super::comment_anchors::ResolvedCommentAnchor {
+                comment_id: "comment".into(),
+                from,
+                to,
+            };
+            editor.set_comment_anchors(vec![anchor], cx);
+            let model = editor.model.as_mut().unwrap();
+            model.select(super::model::Selection::caret(1));
+        });
+        frame(cx);
+    };
+
+    comment_on(7, 11, cx);
+    type_x(&editor, cx);
+    assert_eq!(texts(&editor, cx), ["xAlpha beta", "Bravo"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["Alpha beta", "Bravo"]);
+    assert!(editor.read_with(cx, |editor, _| editor.comment_anchors().is_empty()));
+
+    comment_on(7, 15, cx);
+    cx.simulate_keystrokes("alt-down");
+    assert_eq!(texts(&editor, cx), ["Bravo", "Alpha beta"]);
+    assert!(editor.read_with(cx, |editor, _| editor.comment_anchors().is_empty()));
+}
+
+#[gpui::test]
 fn moving_a_visible_block_by_keyboard_keeps_the_scroll_position(cx: &mut TestAppContext) {
     let blocks = (0..80).map(|n| paragraph(&format!("Block {n}"))).collect();
     let (fixture, cx) = fixture(cx, blocks);

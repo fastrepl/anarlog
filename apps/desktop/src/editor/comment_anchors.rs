@@ -527,22 +527,24 @@ pub fn remap_anchors_through_mapping(
 
 pub fn follow_blocks(
     model: &mut EditorModel,
-    anchors: &mut [ResolvedCommentAnchor],
+    anchors: &mut Vec<ResolvedCommentAnchor>,
     action: impl FnOnce(&mut EditorModel) -> EditResult<()>,
 ) -> EditResult<()> {
     let before = model.document.clone();
     let result = action(model);
     let follow = |position| {
-        let resolved = before.resolve(position).ok()?;
-        Some(model.document.position_at_id(resolved.node.id)? + 1 + resolved.offset)
+        let old = before.resolve(position).ok()?;
+        let position = model.document.position_at_id(old.node.id)? + 1 + old.offset;
+        let new = model.document.resolve(position).ok()?;
+        (new.node.id == old.node.id).then_some(position)
     };
-    for anchor in anchors.iter_mut() {
-        if let (Some(from), Some(to)) = (follow(anchor.from), follow(anchor.to))
-            && from < to
-        {
+    anchors.retain_mut(|anchor| match (follow(anchor.from), follow(anchor.to)) {
+        (Some(from), Some(to)) if from < to => {
             (anchor.from, anchor.to) = (from, to);
+            true
         }
-    }
+        _ => false,
+    });
     anchors.sort_by_key(|anchor| (anchor.from, anchor.to));
     result
 }
