@@ -3589,6 +3589,14 @@ msgstr "Failas {file} yra per didelis, kad jį būtų galima atidaryti kaip užr
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Failas {file} yra per didelis, kad jį būtų galima atidaryti kaip užrašą, todėl niekas nebuvo importuota. Padalykite jį į mažesnius failus ir importuokite dar kartą."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Faile {file} yra per daug sąrašų arba citatų įdėjimo lygių, kad jį būtų galima atidaryti kaip užrašą, todėl jis nebuvo importuotas. Sumažinkite įdėjimo lygių skaičių ir importuokite dar kartą."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Faile {file} yra per daug sąrašų arba citatų įdėjimo lygių, kad jį būtų galima atidaryti kaip užrašą, todėl niekas nebuvo importuota. Sumažinkite įdėjimo lygių skaičių ir importuokite dar kartą."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Atitinkančio kontakto nerasta: {providers}."
@@ -9219,6 +9227,10 @@ msgstr "Nepavyko perkelti užrašo: {error}"
 msgid "Could not open event: {error}"
 msgstr "Nepavyko atidaryti įvykio: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Nepavyko įdėti įvykio užrašo į aplanką: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Nepavyko atidaryti paskirties vietos. Dabartinis skirtukas nepakeistas."
 
@@ -9286,6 +9298,10 @@ msgstr "Diskas pilnas. Atlaisvinkite vietos ir bandykite dar kartą."
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "„Anarlog“ negali naudoti savo duomenų aplanko. Patikrinkite aplanko leidimus ir bandykite dar kartą."
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "„Anarlog“ negali perskaityti šio įvykio. Vietoj to sukurkite naują užrašą."
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Ši „Anarlog“ versija negali jos perskaityti. Gali padėti „Anarlog“ atnaujinimas."
@@ -9297,6 +9313,10 @@ msgstr "Šis užrašas šiame įrenginyje neturi aplanko."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Tai, ką įvedėte, dar neišsaugota. Nukopijuokite tai prieš uždarydami „Anarlog“."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Niekas nepakeista, nes įdėtų lygių būtų per daug. Naudokite mažiau lygių ir bandykite dar kartą."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -9349,6 +9369,26 @@ msgstr "Užrašas dar įkeliamas."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Nepavyko įkelti naujausios užrašo informacijos. Atidarykite šį užrašą iš naujo ir bandykite dar kartą."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Šis tekstas yra per didelis, kad jį būtų galima atidaryti."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Jis vis dar išsaugotas, bet čia jo negalima parodyti ar redaguoti. Jei importavote jį iš failo, neištrinkite to failo."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Nepavyko atidaryti šio teksto."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Bandymas atidaryti nepakeitė to, kas išsaugota, bet teksto čia negalima parodyti ar redaguoti. Jei importavote jį iš failo, neištrinkite to failo."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Dalies šio užrašo informacijos parodyti negalima."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -10885,6 +10925,14 @@ msgstr "Kad galėtumėte tęsti, įklijuokite autorizavimo kodą."
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Prisegti skirtukai viršija 64 KiB ribą."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Nepavyko įkelti jūsų prisegtų skirtukų. Išsaugoto sąrašo nepavyksta perskaityti, todėl jis paliktas nepakeistas."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Nepavyko įkelti jūsų prisegtų skirtukų. Paleiskite „Anarlog“ iš naujo ir bandykite dar kartą."
 
 #: src/application.rs
 #: src/workspace/pins.rs

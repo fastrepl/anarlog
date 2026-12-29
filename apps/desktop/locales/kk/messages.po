@@ -3581,6 +3581,14 @@ msgstr "{file} файлы жазба ретінде ашуға тым үлкен
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "{file} файлы жазба ретінде ашуға тым үлкен, сондықтан ештеңе импортталмады. Оны кішірек файлдарға бөліп, қайта импорттаңыз."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "{file} файлында жазба ретінде ашуға тым терең кірістірілген тізімдер немесе дәйексөздер бар, сондықтан ол импортталмады. Кірістіру деңгейлерін азайтып, қайта импорттаңыз."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "{file} файлында жазба ретінде ашуға тым терең кірістірілген тізімдер немесе дәйексөздер бар, сондықтан ештеңе импортталмады. Кірістіру деңгейлерін азайтып, қайта импорттаңыз."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers} ішінде сәйкес контакт табылмады."
@@ -9773,6 +9781,10 @@ msgstr "Дискіңіз толы. Біраз орын босатып, қайт�
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog өзінің деректер қалтасын пайдалана алмайды. Қалтаның рұқсаттарын тексеріп, қайталап көріңіз."
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog бұл оқиғаны оқи алмайды. Оның орнына жаңа жазба жасаңыз."
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Anarlog қолданбасының бұл нұсқасы оны оқи алмайды. Anarlog қолданбасын жаңарту көмектесуі мүмкін."
@@ -9784,6 +9796,10 @@ msgstr "Бұл жазбаның осы құрылғыда қалтасы жоқ.
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Сіз терген мәтін әлі сақталған жоқ. Anarlog қолданбасын жаппас бұрын оны көшіріп алыңыз."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ештеңе өзгертілмеді, себебі кірістіру деңгейлері тым көп болар еді. Деңгейлерді азайтып, қайталап көріңіз."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -9836,6 +9852,26 @@ msgstr "Жазба әлі жүктеліп жатыр."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Жазбаның соңғы мәліметтерін жүктеу мүмкін болмады. Қайталап көру үшін осы жазбаны қайта ашыңыз."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Бұл мәтін ашуға тым үлкен."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Ол әлі де сақталған, бірақ оны мұнда көрсету немесе өңдеу мүмкін емес. Оны файлдан импорттаған болсаңыз, ол файлды жоймаңыз."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Бұл мәтінді ашу мүмкін болмады."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Ашу әрекеті сақталған мазмұнды өзгерткен жоқ, бірақ мәтінді мұнда көрсету немесе өңдеу мүмкін емес. Оны файлдан импорттаған болсаңыз, ол файлды жоймаңыз."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Бұл жазбаның кейбір мәліметтерін көрсету мүмкін емес."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -10054,6 +10090,10 @@ msgstr "{title} алмасу буферіне көшірілді"
 
 msgid "Could not open event: {error}"
 msgstr "Оқиғаны ашу мүмкін болмады: {error}"
+
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Оқиға жазбасын қалтаға салу мүмкін болмады: {error}"
 
 msgid "Could not update default template: {error}"
 msgstr "Әдепкі үлгіні жаңарту мүмкін болмады: {error}"
@@ -11337,6 +11377,14 @@ msgstr "Нақты уақыттағы журнал жазбасы тым үлк�
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Бекітілген қойындылар 64 КиБ шегінен асады."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Бекітілген қойындыларыңызды жүктеу мүмкін болмады. Сақталған тізімді оқу мүмкін емес, сондықтан ол өзгеріссіз қалдырылды."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Бекітілген қойындыларыңызды жүктеу мүмкін болмады. Қайталап көру үшін Anarlog қолданбасын қайта іске қосыңыз."
 
 #: src/application.rs
 #: src/workspace/pins.rs

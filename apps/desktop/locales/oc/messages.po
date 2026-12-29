@@ -3581,6 +3581,14 @@ msgstr "Lo fichièr {file} es tròp grand per lo dobrir coma nòta, alara es pas
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Lo fichièr {file} es tròp grand per lo dobrir coma nòta, alara res es pas estat importat. Devesissètz-lo en fichièrs mai pichons, puèi tornatz importar."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Lo fichièr {file} a de listas o de citacions imbricadas tròp prigondament per lo dobrir coma nòta, alara es pas estat importat. Reduissètz los nivèls d'imbricacion, puèi tornatz importar."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Lo fichièr {file} a de listas o de citacions imbricadas tròp prigondament per lo dobrir coma nòta, alara res es pas estat importat. Reduissètz los nivèls d'imbricacion, puèi tornatz importar."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Cap de contacte correspondent pas trobat dins {providers}."
@@ -7447,6 +7455,10 @@ msgstr "Impossible de desplaçar la nòta : {error}"
 msgid "Could not open event: {error}"
 msgstr "Impossible de dobrir l'eveniment : {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Impossible de classar la nòta de l'eveniment : {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Impossible de dobrir la destinacion. L'onglet actual a pas cambiat."
 
@@ -7614,6 +7626,10 @@ msgstr "Vòstre disc es plen. Liberatz d'espaci, puèi tornatz ensajar."
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog pòt pas utilizar son dossièr de donadas. Verificatz los dreches del dossièr, puèi tornatz ensajar."
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog pòt pas legir aqueste eveniment. Creatz puslèu una nòta novèla."
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Aquesta version d'Anarlog la pòt pas legir. Metre Anarlog a jorn pòt ajudar."
@@ -7625,6 +7641,10 @@ msgstr "Aquesta nòta a pas de dossièr sus aqueste aparelh."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Çò qu'avètz picat es pas encara salvat. Copiatz-o abans de tampar Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Res es pas estat cambiat perque i auriá tròp de nivèls imbricats. Utilizatz mens de nivèls, puèi tornatz ensajar."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -7677,6 +7697,26 @@ msgstr "La nòta es encara en cors de cargament."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Impossible de cargar los darrièrs detalhs de la nòta. Tornatz dobrir aquesta nòta per tornar ensajar."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Aqueste tèxt es tròp grand per lo dobrir."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Es encara salvat, mas se pòt pas afichar ni modificar aicí. Se l'avètz importat d'un fichièr, gardatz aquel fichièr."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Impossible de dobrir aqueste tèxt."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "L'ensag de lo dobrir a pas cambiat çò qu'es salvat, mas lo tèxt se pòt pas afichar ni modificar aicí. Se l'avètz importat d'un fichièr, gardatz aquel fichièr."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Se pòdon pas afichar qualques detalhs d'aquesta nòta."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -9518,6 +9558,14 @@ msgstr "Los onglets penjats son encara en cors de salvament ; tornatz ensajar d
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Los onglets penjats depassan lo limit de 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Impossible de cargar vòstres onglets penjats. La lista salvada se pòt pas legir, doncas es estada daissada sens cambiament."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Impossible de cargar vòstres onglets penjats. Reaviatz Anarlog per tornar ensajar."
 
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs

@@ -3487,6 +3487,14 @@ msgstr "Файл {file} слишком большой, чтобы открыть
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Файл {file} слишком большой, чтобы открыть его как заметку, поэтому ничего не импортировано. Разделите его на файлы поменьше и повторите импорт."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "В файле {file} списки или цитаты вложены слишком глубоко, чтобы открыть его как заметку, поэтому он не импортирован. Уменьшите число уровней вложенности и повторите импорт."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "В файле {file} списки или цитаты вложены слишком глубоко, чтобы открыть его как заметку, поэтому ничего не импортировано. Уменьшите число уровней вложенности и повторите импорт."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "В {providers} не найден подходящий контакт."
@@ -6835,6 +6843,10 @@ msgstr "Не удалось переместить заметку: {error}"
 msgid "Could not open event: {error}"
 msgstr "Не удалось открыть событие: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Не удалось переместить заметку события в папку: {error}"
+
 #: src/workspace/shell.rs
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Не удалось открыть выбранный раздел. Текущая вкладка не изменилась."
@@ -6911,6 +6923,10 @@ msgstr "На диске нет места. Освободите место и п
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog не может использовать свою папку с данными. Проверьте разрешения папки и повторите попытку."
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog не может прочитать это событие. Создайте вместо этого новую заметку."
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Эта версия Anarlog не может её прочитать. Может помочь обновление Anarlog."
@@ -6922,6 +6938,10 @@ msgstr "У этой заметки нет папки на этом устрой�
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Введённый текст ещё не сохранён. Скопируйте его, прежде чем закрыть Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ничего не изменено, потому что вложенность была бы слишком глубокой. Уменьшите число уровней и повторите попытку."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -6974,6 +6994,26 @@ msgstr "Заметка ещё загружается."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Не удалось загрузить последние сведения о заметке. Откройте эту заметку заново."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Этот текст слишком большой, чтобы его открыть."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Он по-прежнему сохранён, но показать или редактировать его здесь нельзя. Если вы импортировали его из файла, не удаляйте этот файл."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Не удалось открыть этот текст."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Попытка открыть его не изменила сохранённое, но показать или редактировать текст здесь нельзя. Если вы импортировали его из файла, не удаляйте этот файл."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Некоторые сведения об этой заметке показать нельзя."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -9951,6 +9991,14 @@ msgstr "Чтобы продолжить, вставьте код авториз�
 #: src/workspace/pins.rs:51
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Закреплённые вкладки превышают лимит 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Не удалось загрузить закреплённые вкладки. Сохранённый список невозможно прочитать, поэтому он оставлен без изменений."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Не удалось загрузить закреплённые вкладки. Чтобы повторить попытку, перезапустите Anarlog."
 
 #: src/workspace/pins.rs:25
 msgid "Pinned tabs exceed the read limit; stored data retained."

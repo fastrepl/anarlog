@@ -3589,6 +3589,14 @@ msgstr "{file} fayli qayd sifatida ochish uchun juda katta, shuning uchun u impo
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "{file} fayli qayd sifatida ochish uchun juda katta, shuning uchun hech narsa import qilinmadi. Uni kichikroq fayllarga bo'ling, keyin qayta import qiling."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "{file} faylida qayd sifatida ochish uchun juda chuqur ichma-ich joylashgan ro'yxatlar yoki iqtiboslar bor, shuning uchun u import qilinmadi. Ichma-ich darajalar sonini kamaytiring, keyin qayta import qiling."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "{file} faylida qayd sifatida ochish uchun juda chuqur ichma-ich joylashgan ro'yxatlar yoki iqtiboslar bor, shuning uchun hech narsa import qilinmadi. Ichma-ich darajalar sonini kamaytiring, keyin qayta import qiling."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers}'da mos kontakt topilmadi."
@@ -7359,6 +7367,10 @@ msgstr "Qaydni ko'chirib bo'lmadi: {error}"
 msgid "Could not open event: {error}"
 msgstr "Tadbirni ochib bo'lmadi: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Tadbir qaydini jildga joylab bo'lmadi: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Kerakli joyni ochib bo'lmadi. Joriy varaq o'zgarmadi."
 
@@ -7506,6 +7518,10 @@ msgstr "Diskingiz to'lgan. Biroz joy bo'shatib, qayta urinib ko'ring."
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog o'z ma'lumotlar jildidan foydalana olmayapti. Jild ruxsatlarini tekshirib, qayta urinib ko'ring."
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog bu tadbirni o'qiy olmaydi. Buning o'rniga yangi qayd yarating."
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Anarlogning bu versiyasi uni o'qiy olmaydi. Anarlogni yangilash yordam berishi mumkin."
@@ -7517,6 +7533,10 @@ msgstr "Bu qaydning shu qurilmada jildi yo'q."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Yozganingiz hali saqlanmagan. Anarlogni yopishdan oldin undan nusxa oling."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Hech narsa o'zgartirilmadi, chunki ichma-ich darajalar juda ko'p bo'lib ketardi. Darajalarni kamaytiring, keyin qayta urinib ko'ring."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -7569,6 +7589,26 @@ msgstr "Qayd hali yuklanmoqda."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Qaydning so'nggi ma'lumotlarini yuklab bo'lmadi. Qayta urinish uchun shu qaydni yana oching."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Bu matn ochish uchun juda katta."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "U hali ham saqlangan, lekin uni bu yerda ko'rsatib yoki tahrirlab bo'lmaydi. Agar uni fayldan import qilgan bo'lsangiz, o'sha faylni o'chirmang."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Bu matnni ochib bo'lmadi."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Ochishga urinish saqlangan narsani o'zgartirmadi, lekin matnni bu yerda ko'rsatib yoki tahrirlab bo'lmaydi. Agar uni fayldan import qilgan bo'lsangiz, o'sha faylni o'chirmang."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Bu qaydning ayrim ma'lumotlarini ko'rsatib bo'lmaydi."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -11339,6 +11379,14 @@ msgstr "Jonli jurnal yozuvi juda katta."
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Qadalgan varaqlar 64 KiB chegarasidan oshdi."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Qadalgan varaqlaringizni yuklab bo'lmadi. Saqlangan ro'yxatni o'qib bo'lmaydi, shuning uchun u o'zgartirilmadi."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Qadalgan varaqlaringizni yuklab bo'lmadi. Qayta urinish uchun Anarlogni qayta ishga tushiring."
 
 #: src/application.rs
 #: src/workspace/pins.rs

@@ -384,7 +384,7 @@ const ITEM_QUERY: &str = concat!(
     ORDER BY start, id LIMIT 1001"
 );
 
-const ITEM_CHANGES: &str = "SELECT EXISTS(SELECT 1 FROM events) AS events,
+pub(crate) const ITEM_CHANGES: &str = "SELECT EXISTS(SELECT 1 FROM events) AS events,
     EXISTS(SELECT 1 FROM calendars) AS calendars, EXISTS(SELECT 1 FROM sessions) AS sessions,
     EXISTS(SELECT 1 FROM app_settings) AS app_settings";
 
@@ -1125,12 +1125,18 @@ pub(super) fn commit_scheduled_brief_for_event(
     })
 }
 
+pub(crate) const UNREADABLE_EVENT: &str = "The event could not be read: ";
+
+fn unreadable_event(error: impl std::fmt::Display) -> ServiceError {
+    failure(format!("{UNREADABLE_EVENT}{error}"))
+}
+
 pub fn open_event(
     runtime: &RuntimeHandle,
     event_id: Arc<str>,
     viewer: Option<Arc<str>>,
 ) -> Result<Reply<SessionId>> {
-    open_event_in(runtime, event_id, viewer, None)
+    open_event_in(runtime, event_id, viewer, None, false)
 }
 
 pub fn open_event_in(
@@ -1138,6 +1144,7 @@ pub fn open_event_in(
     event_id: Arc<str>,
     viewer: Option<Arc<str>>,
     folder: Option<Arc<str>>,
+    create: bool,
 ) -> Result<Reply<SessionId>> {
     runtime.submit(move |services| async move {
         let executor = &services.executor;
@@ -1147,10 +1154,15 @@ pub fn open_event_in(
                 vec![json!(event_id)],
             )
             .await
-            .map_err(failure)?;
+            .map_err(|error| match error {
+                anlg_db_execute::Error::Sqlx(sqlx::Error::ColumnDecode { .. }) => {
+                    unreadable_event(error)
+                }
+                error => failure(error),
+            })?;
         let event = rows.first().ok_or(ServiceError::Conflict)?;
-        let participants: Value = serde_json::from_str(event["participants_json"].as_str().unwrap_or("[]")).map_err(failure)?;
-        let participants = participants.as_array().ok_or_else(|| failure("Invalid event participants"))?;
+        let participants: Value = serde_json::from_str(event["participants_json"].as_str().unwrap_or("[]")).map_err(unreadable_event)?;
+        let participants = participants.as_array().ok_or_else(|| unreadable_event("Invalid event participants"))?;
         let id = uuid::Uuid::new_v4().to_string();
         let tracking = event["tracking_id_event"].as_str().unwrap_or("");
         let provider = event["provider"].as_str().unwrap_or("");
@@ -1161,6 +1173,12 @@ pub fn open_event_in(
             Some(folder) => Some(folder),
             None => series_folder(executor, event).await?,
         };
+        if let Some(folder) = folder.as_deref().filter(|_| create) {
+            super::folders::ensure(executor, &folder.into()).await?;
+            super::folders::filesystem(&services.vault)
+                .create_folder(folder)
+                .map_err(failure)?;
+        }
         transaction(
             executor,
             vec![
@@ -1215,15 +1233,20 @@ async fn file_event_note(
     create: bool,
 ) -> Result<SessionId> {
     let filed = session.is_some();
+    let folder = if create && !filed {
+        let path = anlg_fs_sync_core::normalize_folder_path(&folder).map_err(failure)?;
+        let trimmed = anlg_fs_sync_core::normalize_folder_path(folder.trim()).map_err(failure)?;
+        if trimmed.is_empty() {
+            return Err(failure("A folder name is required"));
+        }
+        path.into()
+    } else {
+        folder
+    };
     let id = match session {
         Some(id) => id,
         None => {
-            if create {
-                super::folders::create(runtime, folder.clone())?
-                    .receive()
-                    .await?;
-            }
-            open_event_in(runtime, event, viewer, Some(folder.clone()))?
+            open_event_in(runtime, event, viewer, Some(folder.clone()), create)?
                 .receive()
                 .await?
         }
@@ -1869,7 +1892,12 @@ impl CalendarView {
             let _ = this.update(cx, |this, cx| {
                 this.filing = false;
                 if let Err(error) = result {
-                    this.message = format!("Could not file the event note: {error}");
+                    let (error, _) = crate::i18n::action_error(&error, cx);
+                    this.message = crate::i18n::tf(
+                        "Could not file the event note: {error}",
+                        &[("error", &error)],
+                        cx,
+                    );
                 }
                 cx.notify();
             });
@@ -3424,6 +3452,59 @@ pub(in crate::workspace) mod tests {
     }
 
     #[gpui::test]
+    fn an_unreadable_event_is_not_reported_as_worth_retrying(cx: &mut gpui::TestAppContext) {
+        let (_directory, runtime) = library(cx);
+        let sql = |sql: &str| {
+            futures::executor::block_on(runtime.read_rows(sql.into(), vec![]).unwrap().receive())
+                .unwrap()
+        };
+        sql("INSERT INTO folders(id,path) VALUES ('folder','Clients')");
+        let sync = cx.new(|_| CalendarSync::new());
+        let view = cx.new(|cx| CalendarView::new(runtime.clone(), sync, cx));
+        let item = item("event", "2026-01-02T10:00:00Z", false, false);
+        let retry = "Something went wrong. Try again.";
+        let unreadable = "Anarlog can't read this event. Create a new note instead.";
+        for (damage, advice) in [
+            ("title=CAST(x'ff' AS TEXT)", unreadable),
+            ("participants_json='{'", unreadable),
+            ("participants_json='{}'", unreadable),
+            ("title='Planning'", retry),
+        ] {
+            sql(
+                "INSERT OR REPLACE INTO events(id,title,started_at,ended_at) VALUES
+                 ('event','Planning','2026-01-02T10:00:00Z','2026-01-02T11:00:00Z')",
+            );
+            sql(&format!("UPDATE events SET {damage}"));
+            if advice == retry {
+                sql("CREATE TRIGGER refuse BEFORE INSERT ON sessions
+                     BEGIN SELECT RAISE(ABORT,'no such column'); END");
+            }
+            for (file, action) in [
+                (false, "Could not open event: "),
+                (true, "Could not file the event note: "),
+            ] {
+                view.update(cx, |view, cx| {
+                    view.message.clear();
+                    if file {
+                        view.file_item(&item, "Clients".into(), false, cx);
+                    } else {
+                        view.open_item(&item, cx);
+                    }
+                });
+                crate::test_support::wait_until(cx.executor(), "the refusal", || {
+                    view.read_with(cx, |view, _| !view.message.is_empty())
+                });
+                assert_eq!(
+                    view.read_with(cx, |view, _| view.message.clone()),
+                    format!("{action}{advice}"),
+                    "{damage}"
+                );
+            }
+        }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn an_oversized_calendar_update_keeps_the_earlier_rows(cx: &mut gpui::TestAppContext) {
         use crate::{
             test_support::wait_until,
@@ -4082,11 +4163,17 @@ pub(in crate::workspace) mod tests {
             &*note(created("Clients/Acme").await).await,
             "personal:Clients/Acme:"
         );
-        let filed = open_event_in(&runtime, "planning".into(), None, Some("Clients".into()))
-            .unwrap()
-            .receive()
-            .await
-            .unwrap();
+        let filed = open_event_in(
+            &runtime,
+            "planning".into(),
+            None,
+            Some("Clients".into()),
+            false,
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
         assert_eq!(&*note(filed.0.to_string()).await, "personal:Clients:");
         let fresh = file_event_note(
             &runtime,
@@ -4135,6 +4222,109 @@ pub(in crate::workspace) mod tests {
         assert_eq!(&*note(loose).await, "device:Clients:1");
         assert!(sql("SELECT 1 FROM note_home_moves").await.is_empty());
         runtime.shutdown().await.unwrap();
+    }
+
+    #[gpui::test]
+    fn filing_an_unreadable_event_into_a_new_folder_leaves_no_folder(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        let (directory, runtime) = library(cx);
+        let on_disk = directory.path().join("vault/sessions/Clients");
+        let sql =
+            |sql: &str| block_on(runtime.read_rows(sql.into(), vec![]).unwrap().receive()).unwrap();
+        sql("INSERT INTO events(id,title,started_at,ended_at) VALUES
+             ('event',CAST(CAST('Planning ' AS BLOB) || x'ff' AS TEXT),'2026-01-02T10:00:00Z','2026-01-02T11:00:00Z')");
+        let file = || {
+            block_on(file_event_note(
+                &runtime,
+                None,
+                "event".into(),
+                None,
+                "Clients/New".into(),
+                true,
+            ))
+        };
+        assert!(file().is_err());
+        assert!(sql("SELECT path FROM folders UNION ALL SELECT id FROM sessions").is_empty());
+        assert!(!on_disk.exists());
+        assert_eq!(
+            sql("SELECT hex(title) AS title FROM events")[0]["title"],
+            "506C616E6E696E6720FF"
+        );
+
+        sql("UPDATE events SET title='Planning'");
+        sql(
+            "CREATE TRIGGER refuse BEFORE INSERT ON folders BEGIN SELECT RAISE(ABORT,'refused'); END",
+        );
+        assert!(file().is_err());
+        assert!(!on_disk.exists());
+
+        sql("DROP TRIGGER refuse");
+        file().unwrap();
+        assert_eq!(
+            sql("SELECT folder_path FROM sessions")[0]["folder_path"],
+            "Clients/New"
+        );
+        assert_eq!(sql("SELECT path FROM folders").len(), 2);
+        assert!(on_disk.join("New").is_dir());
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn filing_an_event_refuses_a_blank_new_folder_and_keeps_other_names_exact(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        let (directory, runtime) = library(cx);
+        let sql =
+            |sql: &str| block_on(runtime.read_rows(sql.into(), vec![]).unwrap().receive()).unwrap();
+        sql("INSERT INTO events(id,title,started_at,ended_at) VALUES
+             ('legacy','Planning','2026-01-02T10:00:00Z','2026-01-02T11:00:00Z'),
+             ('child','Review','2026-01-03T10:00:00Z','2026-01-03T11:00:00Z')");
+        let file = |event: &'static str, folder: &'static str| {
+            block_on(file_event_note(
+                &runtime,
+                None,
+                event.into(),
+                None,
+                folder.into(),
+                true,
+            ))
+        };
+        for blank in [
+            "",
+            "  ",
+            "\u{3000}",
+            "  /",
+            " / ",
+            " \\ ",
+            " /Clients",
+            " \\Clients",
+            "\u{3000}/Clients",
+            " ../Clients",
+            "Clients/.. ",
+        ] {
+            assert!(file("legacy", blank).is_err(), "{blank:?}");
+            assert!(sql("SELECT path FROM folders UNION ALL SELECT id FROM sessions").is_empty());
+            assert!(!directory.path().join("vault/sessions").exists());
+        }
+
+        file("legacy", "Legacy ").unwrap();
+        file("child", "Clients/ ").unwrap();
+        assert_eq!(
+            sql(
+                "SELECT group_concat(folder_path, '|' ORDER BY folder_path) AS paths FROM sessions"
+            )[0]["paths"],
+            "Clients/ |Legacy "
+        );
+        assert_eq!(
+            sql("SELECT group_concat(path, '|' ORDER BY path) AS paths FROM folders")[0]["paths"],
+            "Clients|Clients/ |Legacy "
+        );
+        block_on(runtime.shutdown()).unwrap();
     }
 
     #[tokio::test]

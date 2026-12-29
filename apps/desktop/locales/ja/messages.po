@@ -3619,6 +3619,14 @@ msgstr "{file}は大きすぎてノートとして開けないため、インポ
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "{file}は大きすぎてノートとして開けないため、何もインポートされませんでした。小さいファイルに分割してから、もう一度インポートしてください。"
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "{file}はリストや引用の入れ子が深すぎてノートとして開けないため、インポートされませんでした。入れ子の階層を減らしてから、もう一度インポートしてください。"
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "{file}はリストや引用の入れ子が深すぎてノートとして開けないため、何もインポートされませんでした。入れ子の階層を減らしてから、もう一度インポートしてください。"
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers}に一致する連絡先が見つかりませんでした。"
@@ -7393,6 +7401,10 @@ msgstr "ノートを移動できませんでした：{error}"
 msgid "Could not open event: {error}"
 msgstr "予定を開けませんでした：{error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "予定のノートをフォルダに追加できませんでした：{error}"
+
 #: src/workspace/shell.rs
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "移動先を開けませんでした。現在のタブは変更されていません。"
@@ -7564,6 +7576,10 @@ msgstr "ディスクの空き容量がありません。空きを増やしてか
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlogがデータフォルダを使用できません。フォルダのアクセス権を確認してから、もう一度お試しください。"
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlogではこの予定を読み取れません。代わりに新規ノートを作成してください。"
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "このバージョンのAnarlogでは読み取れません。Anarlogをアップデートすると解決することがあります。"
@@ -7575,6 +7591,10 @@ msgstr "このノートのフォルダは、このデバイスにはありませ
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "入力した内容はまだ保存されていません。Anarlogを閉じる前にコピーしてください。"
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "入れ子が深くなりすぎるため、変更されませんでした。階層を減らしてから、もう一度お試しください。"
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -7627,6 +7647,26 @@ msgstr "ノートはまだ読み込み中です。"
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "ノートの最新の詳細を読み込めませんでした。このノートを開き直して、もう一度お試しください。"
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "このテキストは大きすぎて開けません。"
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "保存された内容はそのまま残っていますが、ここでは表示も編集もできません。ファイルからインポートした場合は、そのファイルを残しておいてください。"
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "このテキストを開けませんでした。"
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "開く操作で保存内容は変わっていませんが、ここでは表示も編集もできません。ファイルからインポートした場合は、そのファイルを残しておいてください。"
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "このノートの一部の詳細を表示できません。"
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -9433,6 +9473,14 @@ msgstr "ピン留めしたタブを保存中です。保存が完了してから
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "ピン留めしたタブが64 KiBの上限を超えています。"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "ピン留めしたタブを読み込めませんでした。保存されたリストを読み取れないため、変更せずそのまま残しています。"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "ピン留めしたタブを読み込めませんでした。もう一度試すには、Anarlogを再起動してください。"
 
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."

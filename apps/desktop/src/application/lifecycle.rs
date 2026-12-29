@@ -734,7 +734,7 @@ impl ApplicationView {
         })
         .detach();
         let runtime = self.runtime.clone();
-        let events = runtime.watch_query(timeline::MENU_BAR_QUERY.into(), vec![]);
+        let events = runtime.watch_changes(crate::workspace::calendar::ITEM_CHANGES.into(), vec![]);
         let preferences = settings::watch(&runtime);
         self.lifecycle.schedule_task = Some(cx.spawn(async move |this, cx| {
             let watches = async {
@@ -772,15 +772,21 @@ impl ApplicationView {
                         ..
                     } = settings::Timeline::new(&snapshot);
                     let read = runtime.read(CancellationToken::new(), move |services| async move {
-                        services
+                        let mut rows = services
                             .executor
-                            .execute(timeline::MENU_BAR_QUERY.into(), vec![])
+                            .execute_for_display(timeline::MENU_BAR_QUERY.into(), vec![], "title")
                             .await
-                            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                        timeline::read_links_and_people(
+                            services.db.pool(),
+                            &mut rows,
+                            upcoming_meetings_only,
+                        )
+                        .await?;
+                        Ok(rows)
                     });
                     match async { read?.receive().await }.await {
-                        Ok(mut rows) => {
-                            rows.retain(|row| timeline::in_upcoming(row, upcoming_meetings_only));
+                        Ok(rows) => {
                             let schedule =
                                 build_schedule(&rows, Utc::now(), timezone, use_24_hour_time);
                             if this
@@ -7942,6 +7948,226 @@ mod tests {
         cx.read(|cx| fixture.app_entity.read(cx).drained)
     }
 
+    #[gpui::test]
+    fn a_failed_pin_save_after_a_delete_stops_the_first_quit_only_if_pins_changed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace::{navigation::Route, pins};
+
+        for pinned in [false, true] {
+            let fixture = open_app_with_detached_note(cx);
+            wait_until(cx, |cx| {
+                cx.read(|cx| fixture.app_entity.read(cx).pins_revision.is_some())
+            });
+            let workspace = cx.read(|cx| fixture.app_entity.read(cx).workspace.clone());
+            let deleted = Route::Session(fixture.session_id.clone());
+            let pins = if pinned {
+                vec![deleted, Route::Calendar]
+            } else {
+                vec![Route::Calendar]
+            };
+            workspace.update(cx, |workspace, cx| workspace.restore_pinned(&pins, cx));
+            cx.update(|cx| {
+                fixture
+                    .app_entity
+                    .update(cx, |app, cx| app.save_pins(pins.into(), cx))
+            });
+            wait_until(cx, |cx| {
+                cx.read(|cx| !fixture.app_entity.read(cx).pins_saving)
+            });
+            run_sql(
+                &fixture.runtime,
+                "CREATE TRIGGER refuse_pins BEFORE UPDATE ON app_settings
+                 WHEN NEW.id = 'gpui_pinned_tabs'
+                 BEGIN SELECT RAISE(ABORT, 'database is locked'); END"
+                    .into(),
+            );
+            workspace.update(cx, |workspace, cx| {
+                workspace.handle_note(
+                    &crate::workspace::OpenNote::Delete(Arc::from([fixture.session_id.clone()])),
+                    cx,
+                )
+            });
+            wait_until(cx, |cx| {
+                let deleted = !run_sql(
+                    &fixture.runtime,
+                    "SELECT id FROM sessions WHERE deleted_at IS NOT NULL".into(),
+                )
+                .is_empty();
+                deleted && !cx.read(|cx| fixture.app_entity.read(cx).pins_saving)
+            });
+            run_sql(&fixture.runtime, "DROP TRIGGER refuse_pins".into());
+            assert_eq!(quit_outcome(&fixture, cx), !pinned, "pinned {pinned}");
+            if pinned {
+                wait_until(cx, |cx| {
+                    cx.read(|cx| !fixture.app_entity.read(cx).pins_saving)
+                });
+                let stored = run_sql(
+                    &fixture.runtime,
+                    "SELECT value_json FROM app_settings WHERE id = 'gpui_pinned_tabs'".into(),
+                );
+                assert_eq!(
+                    stored[0]["value_json"],
+                    pins::encode(&[Route::Calendar]).unwrap()
+                );
+                assert!(quit_outcome(&fixture, cx));
+            }
+            close(fixture, cx);
+        }
+    }
+
+    #[gpui::test]
+    fn quit_waits_for_a_delete_even_when_the_queue_refuses_the_pin_save(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for full in [false, true] {
+            let fixture = open_app_with_detached_note(cx);
+            wait_until(cx, |cx| {
+                cx.read(|cx| fixture.app_entity.read(cx).pins_revision.is_some())
+            });
+            let (started, running) = futures::channel::oneshot::channel::<()>();
+            let (release, held) = futures::channel::oneshot::channel::<()>();
+            let hold = fixture
+                .runtime
+                .submit(move |_| async move {
+                    let _ = started.send(());
+                    let _ = held.await;
+                    Ok(())
+                })
+                .unwrap();
+            futures::executor::block_on(running).unwrap();
+            let queued = if full {
+                desktop_runtime::QUEUE_CAPACITY - 1
+            } else {
+                0
+            };
+            let queued = (0..queued)
+                .map(|_| fixture.runtime.submit(|_| async { Ok(()) }).unwrap())
+                .collect::<Vec<_>>();
+            cx.update(|cx| {
+                fixture.app_entity.update(cx, |app, cx| {
+                    app.workspace.update(cx, |workspace, cx| {
+                        workspace.handle_note(
+                            &crate::workspace::OpenNote::Delete(Arc::from([fixture
+                                .session_id
+                                .clone()])),
+                            cx,
+                        )
+                    })
+                })
+            });
+            cx.read(|cx| {
+                let app = fixture.app_entity.read(cx);
+                assert_eq!((app.pins_saving, app.pins_pending.is_some()), (!full, full));
+            });
+            assert!(!quit_outcome(&fixture, cx), "queue full {full}");
+            release.send(()).unwrap();
+            futures::executor::block_on(hold.receive()).unwrap();
+            for queued in queued {
+                futures::executor::block_on(queued.receive()).unwrap();
+            }
+            wait_until(cx, |cx| {
+                cx.read(|cx| !fixture.app_entity.read(cx).pins_saving)
+            });
+            let deleted = run_sql(
+                &fixture.runtime,
+                "SELECT id FROM sessions WHERE deleted_at IS NOT NULL".into(),
+            );
+            assert_eq!(deleted.len(), 1, "queue full {full}");
+            let quit = quit_outcome(&fixture, cx);
+            wait_until(cx, |cx| {
+                cx.read(|cx| !fixture.app_entity.read(cx).pins_saving)
+            });
+            assert!(quit || quit_outcome(&fixture, cx), "queue full {full}");
+            close(fixture, cx);
+        }
+    }
+
+    #[gpui::test]
+    fn pins_changed_during_an_unchanged_save_are_stored_when_it_fails(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace::{navigation::Route, pins};
+
+        let fixture = open_app_with_detached_note(cx);
+        wait_until(cx, |cx| {
+            cx.read(|cx| fixture.app_entity.read(cx).pins_revision.is_some())
+        });
+        let save = |pins: &[Route], cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                fixture
+                    .app_entity
+                    .update(cx, |app, cx| app.save_pins(pins.into(), cx))
+            });
+        };
+        let saved = |cx: &mut gpui::TestAppContext| {
+            wait_until(cx, |cx| {
+                cx.read(|cx| !fixture.app_entity.read(cx).pins_saving)
+            });
+        };
+        save(&[Route::Calendar, Route::Contacts], cx);
+        saved(cx);
+        run_sql(
+            &fixture.runtime,
+            "CREATE TRIGGER refuse_unchanged_pins BEFORE UPDATE ON app_settings
+             WHEN NEW.id = 'gpui_pinned_tabs' AND NEW.value_json = OLD.value_json
+             BEGIN SELECT RAISE(ABORT, 'database is locked'); END"
+                .into(),
+        );
+        let release = hold_queue(&fixture.runtime);
+        save(&[Route::Calendar, Route::Contacts], cx);
+        save(&[Route::Contacts], cx);
+        release();
+        saved(cx);
+        let stored = run_sql(
+            &fixture.runtime,
+            "SELECT value_json FROM app_settings WHERE id = 'gpui_pinned_tabs'".into(),
+        );
+        assert_eq!(
+            stored[0]["value_json"],
+            pins::encode(&[Route::Contacts]).unwrap()
+        );
+        assert!(quit_outcome(&fixture, cx));
+        close(fixture, cx);
+    }
+
+    #[gpui::test]
+    fn a_failed_pin_save_never_replaces_a_newer_saved_one(cx: &mut gpui::TestAppContext) {
+        use crate::workspace::{navigation::Route, pins};
+
+        let fixture = open_app_with_detached_note(cx);
+        wait_until(cx, |cx| {
+            cx.read(|cx| fixture.app_entity.read(cx).pins_revision.is_some())
+        });
+        let save = |pins: &[Route], cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                fixture
+                    .app_entity
+                    .update(cx, |app, cx| app.save_pins(pins.into(), cx))
+            });
+            wait_until(cx, |cx| {
+                cx.read(|cx| !fixture.app_entity.read(cx).pins_saving)
+            });
+        };
+        save(&[Route::Calendar, Route::Contacts], cx);
+        run_sql(
+            &fixture.runtime,
+            "CREATE TRIGGER refuse_pins BEFORE UPDATE ON app_settings
+             WHEN NEW.id = 'gpui_pinned_tabs'
+             BEGIN SELECT RAISE(ABORT, 'disk is full'); END"
+                .into(),
+        );
+        save(&[Route::Contacts], cx);
+        run_sql(&fixture.runtime, "DROP TRIGGER refuse_pins".into());
+        save(&[], cx);
+        let stored = run_sql(
+            &fixture.runtime,
+            "SELECT value_json FROM app_settings WHERE id = 'gpui_pinned_tabs'".into(),
+        );
+        assert_eq!(stored[0]["value_json"], pins::encode(&[]).unwrap());
+        close(fixture, cx);
+    }
+
     const QUIT_PAUSED_BY_PREEDIT: &str =
         "Quit paused: Finish composition and loading before flushing the editor";
 
@@ -11236,6 +11462,144 @@ mod tests {
             vec![],
         );
         shows(&["Errand", "Invite"], cx);
+
+        close(fixture, cx);
+    }
+
+    #[gpui::test]
+    fn an_unreadable_event_title_does_not_freeze_the_menu_bar(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        let execute = |sql: &str| {
+            let reply = fixture.runtime.read_rows(sql.into(), vec![]).unwrap();
+            futures::executor::block_on(reply.receive()).unwrap()
+        };
+        let shows = |expected: &[&str], cx: &mut gpui::TestAppContext| {
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_secs(1));
+                let model = cx.read(|cx| fixture.app_entity.read(cx).tray_model(cx));
+                let countdown = model
+                    .title
+                    .as_deref()
+                    .and_then(|title| title.split(" • ").next());
+                let agenda = model.items.iter().filter_map(|item| match item {
+                    crate::platform::tray::TrayItem::Item { id, label, .. } => id
+                        .starts_with("anlg_tray_agenda_")
+                        .then(|| label.split(" · ").next().unwrap()),
+                    _ => None,
+                });
+                agenda.eq(expected.iter().copied()) && countdown == expected.first().copied()
+            });
+        };
+        execute(
+            "INSERT INTO events(id,title,meeting_link,started_at,ended_at)
+             SELECT value,value,'https://meet.example/'||value,
+                 strftime('%Y-%m-%dT%H:%M:%SZ','now','+'||(key+1)||' hours'),
+                 strftime('%Y-%m-%dT%H:%M:%SZ','now','+'||(key+2)||' hours')
+             FROM json_each('[\"Standup\",\"Planning\",\"Review\"]')",
+        );
+        shows(&["Standup", "Planning", "Review"], cx);
+        execute(
+            "UPDATE events SET title=CAST(CAST(title AS BLOB) || x'20ff' AS TEXT) WHERE id='Planning'",
+        );
+        shows(&["Standup", "Planning \u{fffd}", "Review"], cx);
+        execute("DELETE FROM events WHERE id='Review'");
+        for title in (1..=10).map(|n| format!("회의 {n}")) {
+            execute(&format!(
+                "UPDATE events SET title='{title}' WHERE id='Standup'"
+            ));
+            shows(&[&title, "Planning \u{fffd}"], cx);
+        }
+
+        close(fixture, cx);
+    }
+
+    #[gpui::test]
+    fn unreadable_event_people_or_link_do_not_freeze_the_menu_bar(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        let execute = |sql: &str| {
+            let reply = fixture.runtime.read_rows(sql.into(), vec![]).unwrap();
+            futures::executor::block_on(reply.receive()).unwrap()
+        };
+        let shows = |expected: &[&str], cx: &mut gpui::TestAppContext| {
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_secs(1));
+                let model = cx.read(|cx| fixture.app_entity.read(cx).tray_model(cx));
+                let countdown = model
+                    .title
+                    .as_deref()
+                    .and_then(|title| title.split(" • ").next());
+                let agenda = model.items.iter().filter_map(|item| match item {
+                    crate::platform::tray::TrayItem::Item { id, label, .. } => id
+                        .starts_with("anlg_tray_agenda_")
+                        .then(|| label.split(" · ").next().unwrap()),
+                    _ => None,
+                });
+                agenda.eq(expected.iter().copied()) && countdown == expected.first().copied()
+            });
+        };
+        execute(
+            r#"INSERT INTO events(id,title,meeting_link,participants_json,started_at,ended_at)
+               SELECT value,value,iif(key=0,'','https://meet.example/'||value),
+                   '[{"email":"sam@example.test"}]',
+                   strftime('%Y-%m-%dT%H:%M:%SZ','now','+'||(key+1)||' hours'),
+                   strftime('%Y-%m-%dT%H:%M:%SZ','now','+'||(key+2)||' hours')
+               FROM json_each('["Planning","Review","Standup"]')"#,
+        );
+        shows(&["Planning", "Review", "Standup"], cx);
+        execute("UPDATE events SET participants_json=CAST(x'5bff5d' AS TEXT) WHERE id='Planning'");
+        execute(
+            "UPDATE events SET meeting_link=CAST(CAST(meeting_link AS BLOB) || x'ff' AS TEXT) WHERE id='Review'",
+        );
+        for rename in 0..10 {
+            let title = format!("Daily {rename}");
+            execute(&format!(
+                "UPDATE events SET title='{title}' WHERE id='Standup'"
+            ));
+            shows(&["Planning", "Review", &title], cx);
+        }
+        cx.update_window(fixture.main_window, |_, window, cx| {
+            fixture.app_entity.update(cx, |app, cx| {
+                app.lifecycle_action(TrayAction::Agenda("Review".into()), window, cx)
+            })
+        })
+        .unwrap();
+        assert_eq!(cx.opened_url(), None);
+
+        close(fixture, cx);
+    }
+
+    #[gpui::test]
+    fn a_solo_event_joins_the_menu_bar_only_while_its_people_are_unreadable(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fixture = open_app_with_detached_note(cx);
+        let execute = |sql: &str| run_sql(&fixture.runtime, sql.into());
+        let shows = |expected: &[&str], cx: &mut gpui::TestAppContext| {
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_secs(1));
+                cx.read(|cx| {
+                    let schedule = &fixture.app_entity.read(cx).lifecycle.schedule;
+                    schedule
+                        .iter()
+                        .map(|event| &*event.title)
+                        .eq(expected.iter().copied())
+                })
+            });
+        };
+        execute(
+            r#"INSERT INTO events(id,title,participants_json,started_at,ended_at)
+               SELECT key,key,value,strftime('%Y-%m-%dT%H:%M:%SZ','now','+1 hour'),
+                   strftime('%Y-%m-%dT%H:%M:%SZ','now','+2 hours')
+               FROM json_each('{"Focus":[{"email":"me@example.test","is_current_user":true}],
+                   "Team":[{"email":"sam@example.test"}]}')"#,
+        );
+        shows(&["Team"], cx);
+        execute(
+            "UPDATE events SET participants_json=CAST(CAST(participants_json AS BLOB) || x'ff' AS TEXT) WHERE id='Focus'",
+        );
+        shows(&["Focus", "Team"], cx);
+        execute("UPDATE events SET participants_json='[]' WHERE id='Focus'");
+        shows(&["Team"], cx);
 
         close(fixture, cx);
     }

@@ -3545,6 +3545,14 @@ msgstr "{file} файлы язма итеп ачу өчен артык зур, �
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "{file} файлы язма итеп ачу өчен артык зур, шуңа күрә бернәрсә дә импортланмады. Аны кечерәк файлларга бүлегез, аннары кабат импортлагыз."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "{file} файлында язма итеп ачу өчен бер-берсе эченә артык тирән урнаштырылган исемлекләр яки өземтәләр бар, шуңа күрә ул импортланмады. Эчке дәрәҗәләр санын киметегез, аннары кабат импортлагыз."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "{file} файлында язма итеп ачу өчен бер-берсе эченә артык тирән урнаштырылган исемлекләр яки өземтәләр бар, шуңа күрә бернәрсә дә импортланмады. Эчке дәрәҗәләр санын киметегез, аннары кабат импортлагыз."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers} эчендә туры килгән контакт табылмады."
@@ -7529,6 +7537,10 @@ msgstr "Язманы күчереп булмады: {error}"
 msgid "Could not open event: {error}"
 msgstr "Вакыйганы ачып булмады: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Вакыйга язмасын папкага салып булмады: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Кирәкле урынны ачып булмады. Хәзерге таб үзгәрмәде."
 
@@ -7592,6 +7604,10 @@ msgstr "Дискыгыз тулган. Бераз урын бушатыгыз д
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog үзенең мәгълүмат папкасын куллана алмый. Папканың рөхсәтләрен тикшерегез дә кабатлап карагыз."
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog бу вакыйганы укый алмый. Аның урынына яңа язма булдырыгыз."
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Anarlog кушымтасының бу версиясе аны укый алмый. Anarlog кушымтасын яңарту ярдәм итәргә мөмкин."
@@ -7603,6 +7619,10 @@ msgstr "Бу язманың шушы җайланмада папкасы юк."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Сез язган текст әлегә сакланмаган. Anarlog кушымтасын япканчы аны күчереп алыгыз."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Бернәрсә дә үзгәртелмәде, чөнки эчке дәрәҗәләр артык күп булыр иде. Дәрәҗәләр санын киметегез, аннары кабатлап карагыз."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -7655,6 +7675,26 @@ msgstr "Язма әле йөкләнә."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Язманың соңгы мәгълүматларын йөкләп булмады. Кабатлап карау өчен бу язманы яңадан ачыгыз."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Бу текст ачу өчен артык зур."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Ул әле дә сакланган, ләкин аны монда күрсәтеп яки үзгәртеп булмый. Әгәр аны файлдан импортлаган булсагыз, ул файлны бетермәгез."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Бу текстны ачып булмады."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Ачарга тырышу сакланганны үзгәртмәде, ләкин текстны монда күрсәтеп яки үзгәртеп булмый. Әгәр аны файлдан импортлаган булсагыз, ул файлны бетермәгез."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Бу язманың кайбер мәгълүматларын күрсәтеп булмый."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -11400,6 +11440,14 @@ msgstr "Дөрес булмаган сылтама"
 #: src/workspace/pins.rs src/application.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Беркетелгән таблар 64 КиБ чигеннән арта."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Беркетелгән табларыгызны йөкләп булмады. Сакланган исемлекне укып булмый, шуңа күрә ул үзгәртелмәде."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Беркетелгән табларыгызны йөкләп булмады. Кабатлап карау өчен Anarlog кушымтасын яңадан җибәрегез."
 
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/workspace/pins.rs src/application.rs

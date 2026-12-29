@@ -3589,6 +3589,14 @@ msgstr "El fitxer {file} és massa gran per obrir-lo com a nota, així que no s'
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "El fitxer {file} és massa gran per obrir-lo com a nota, així que no s'ha importat res. Divideix-lo en fitxers més petits i torna a fer la importació."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "El fitxer {file} té llistes o cites imbricades amb massa profunditat per obrir-lo com a nota, així que no s'ha importat. Redueix els nivells d'imbricació i torna a fer la importació."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "El fitxer {file} té llistes o cites imbricades amb massa profunditat per obrir-lo com a nota, així que no s'ha importat res. Redueix els nivells d'imbricació i torna a fer la importació."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "No s'ha trobat cap contacte coincident a {providers}."
@@ -8465,6 +8473,10 @@ msgstr "No s'ha pogut moure la nota: {error}"
 msgid "Could not open event: {error}"
 msgstr "No s'ha pogut obrir l'esdeveniment: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "No s'ha pogut posar la nota de l'esdeveniment a la carpeta: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "No s'ha pogut obrir la destinació. La pestanya actual no ha canviat."
 
@@ -8633,6 +8645,10 @@ msgstr "El disc és ple. Allibera espai i torna-ho a provar."
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "L'Anarlog no pot fer servir la seva carpeta de dades. Comprova els permisos de la carpeta i torna-ho a provar."
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "L'Anarlog no pot llegir aquest esdeveniment. En lloc d'això, crea una nota nova."
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Aquesta versió de l'Anarlog no la pot llegir. Actualitzar l'Anarlog hi pot ajudar."
@@ -8644,6 +8660,10 @@ msgstr "Aquesta nota no té cap carpeta en aquest dispositiu."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "El que has escrit encara no s'ha desat. Copia-ho abans de tancar l'Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "No s'ha canviat res perquè hi hauria massa nivells imbricats. Fes servir menys nivells i torna-ho a provar."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -8696,6 +8716,26 @@ msgstr "La nota encara s'està carregant."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "No s'han pogut carregar els detalls més recents de la nota. Torna a obrir aquesta nota per provar-ho de nou."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Aquest text és massa gran per obrir-lo."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Continua desat, però aquí no es pot mostrar ni editar. Si l'has importat d'un fitxer, conserva aquest fitxer."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "No s'ha pogut obrir aquest text."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "L'intent d'obrir-lo no ha canviat el que hi ha desat, però aquí el text no es pot mostrar ni editar. Si l'has importat d'un fitxer, conserva aquest fitxer."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "No es poden mostrar alguns detalls d'aquesta nota."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -10182,6 +10222,14 @@ msgstr "Les pestanyes fixades encara s'estan desant; torna a provar de sortir qu
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Les pestanyes fixades superen el límit de 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "No s'han pogut carregar les pestanyes fixades. La llista desada no es pot llegir, de manera que s'ha deixat sense canvis."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "No s'han pogut carregar les pestanyes fixades. Reinicia l'Anarlog per tornar-ho a provar."
 
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs

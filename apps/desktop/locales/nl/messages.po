@@ -3609,6 +3609,14 @@ msgstr "Het bestand {file} is te groot om als notitie te openen, dus het is niet
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Het bestand {file} is te groot om als notitie te openen, dus er is niets geïmporteerd. Splits het op in kleinere bestanden en importeer opnieuw."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Het bestand {file} bevat lijsten of citaten die te diep genest zijn om het als notitie te openen, dus het is niet geïmporteerd. Gebruik minder geneste niveaus en importeer opnieuw."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Het bestand {file} bevat lijsten of citaten die te diep genest zijn om het als notitie te openen, dus er is niets geïmporteerd. Gebruik minder geneste niveaus en importeer opnieuw."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Geen overeenkomend contact gevonden in {providers}."
@@ -9186,6 +9194,10 @@ msgstr "Kan de notitie niet verplaatsen: {error}"
 msgid "Could not open event: {error}"
 msgstr "Kan afspraak niet openen: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Kan de afspraaknotitie niet in een map plaatsen: {error}"
+
 #: src/workspace/shell.rs
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Kan de bestemming niet openen. Het huidige tabblad is ongewijzigd."
@@ -9264,6 +9276,10 @@ msgstr "Je schijf is vol. Maak ruimte vrij en probeer het dan opnieuw."
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog kan zijn gegevensmap niet gebruiken. Controleer de machtigingen van de map en probeer het dan opnieuw."
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog kan deze afspraak niet lezen. Maak in plaats daarvan een nieuwe notitie."
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Deze versie van Anarlog kan die niet lezen. Anarlog bijwerken kan helpen."
@@ -9275,6 +9291,10 @@ msgstr "Deze notitie heeft geen map op dit apparaat."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Wat je hebt getypt, is nog niet opgeslagen. Kopieer het voordat je Anarlog sluit."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Er is niets gewijzigd, omdat er te veel niveaus zouden zijn. Gebruik minder niveaus en probeer het opnieuw."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -9327,6 +9347,26 @@ msgstr "De notitie wordt nog geladen."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Kan de nieuwste details van de notitie niet laden. Open deze notitie opnieuw om het nog eens te proberen."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Deze tekst is te groot om te openen."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "De tekst is nog steeds opgeslagen, maar kan hier niet worden weergegeven of bewerkt. Als je de tekst uit een bestand hebt geïmporteerd, bewaar dat bestand dan."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Deze tekst kon niet worden geopend."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "De poging om de tekst te openen heeft niets veranderd aan wat er is opgeslagen, maar de tekst kan hier niet worden weergegeven of bewerkt. Als je de tekst uit een bestand hebt geïmporteerd, bewaar dat bestand dan."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Sommige details van deze notitie kunnen niet worden weergegeven."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -10634,6 +10674,14 @@ msgstr "Ongeldige of niet-ondersteunde deeplink"
 #: src/application.rs
 msgid "Invalid deep link"
 msgstr "Ongeldige deeplink"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Kan je vastgezette tabbladen niet laden. De opgeslagen lijst kan niet worden gelezen en is daarom niet gewijzigd."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Kan je vastgezette tabbladen niet laden. Start Anarlog opnieuw om het nog eens te proberen."
 
 #: src/application.rs
 #: src/workspace/pins.rs

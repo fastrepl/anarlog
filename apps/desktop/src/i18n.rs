@@ -506,6 +506,7 @@ pub const PATH_VARIABLE_UPDATE_FAILED: &str = "Could not update the user PATH: {
 pub const USER_ENVIRONMENT_OPEN_FAILED: &str = "Could not open the user environment: {error}";
 
 pub const IMPORT_STOPPED_BY_LARGE_NOTE: &str = "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again.";
+pub const IMPORT_STOPPED_BY_NESTED_NOTE: &str = "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again.";
 pub const WEBHOOK_LIMIT_REACHED: &str = "at most {max} webhook endpoints can be configured";
 pub const WEBHOOK_NOT_FOUND: &str = "webhook '{id}' not found";
 pub const INTEGRATION_SIGN_IN_TIMED_OUT: &str = "{name} sign-in timed out. Try again.";
@@ -576,6 +577,7 @@ const MESSAGE_TEMPLATES: &[&str] = &[
     PATH_VARIABLE_UPDATE_FAILED,
     USER_ENVIRONMENT_OPEN_FAILED,
     IMPORT_STOPPED_BY_LARGE_NOTE,
+    IMPORT_STOPPED_BY_NESTED_NOTE,
     WEBHOOK_LIMIT_REACHED,
     WEBHOOK_NOT_FOUND,
     INTEGRATION_SIGN_IN_TIMED_OUT,
@@ -643,6 +645,14 @@ pub fn message_resolved_for(locale: &str, message: &str) -> (String, &'static st
         catalog().lookup_resolved(resolve_display_locale(locale), message)
     {
         return (text.to_owned(), resolved);
+    }
+    for template in [IMPORT_STOPPED_BY_LARGE_NOTE, IMPORT_STOPPED_BY_NESTED_NOTE] {
+        if let Some(file) = template
+            .strip_prefix("{file}")
+            .and_then(|advice| message.strip_suffix(advice))
+        {
+            return tf_resolved_for(locale, template, &[("file", file)]);
+        }
     }
     if let Some(reason) = message.strip_prefix("Unsupported: ") {
         return service_error_for(
@@ -786,6 +796,7 @@ const ACTION_REASONS: &[&str] = &[
     "Choose an existing folder",
     "Document is read-only",
     "Finish composition before restoring.",
+    "Something was changed or deleted in the meantime. Check it, then try again.",
     "The note changed while restoring. Try again.",
     "The note is still loading.",
     "This note has no folder on this device.",
@@ -837,6 +848,11 @@ pub fn action_error_or(
         ServiceError::Failed(message) if is_storage_denied(message) => {
             "Anarlog can't use its data folder. Check the folder's permissions, then try again."
         }
+        ServiceError::Failed(message)
+            if message.starts_with(crate::workspace::calendar::UNREADABLE_EVENT) =>
+        {
+            "Anarlog can't read this event. Create a new note instead."
+        }
         ServiceError::Failed(message) => ACTION_REASONS
             .iter()
             .copied()
@@ -859,6 +875,9 @@ pub fn unsaved_text_error(
     with_reason(error, UNSAVED_TEXT, cx)
 }
 
+pub(crate) const NESTED_TOO_DEEPLY: &str =
+    "Nothing changed because that would be nested too deeply. Use fewer levels, then try again.";
+
 const DETACHED_TEXT: &str =
     "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog.";
 
@@ -869,7 +888,7 @@ pub fn detached_text_error(
     with_reason(error, DETACHED_TEXT, cx)
 }
 
-fn with_reason(
+pub(crate) fn with_reason(
     error: &desktop_runtime::ServiceError,
     advice: &'static str,
     cx: &App,
@@ -1713,6 +1732,23 @@ mod tests {
             message_resolved_for("ko", &unsupported.to_string()),
             service_error_for("ko", &unsupported)
         );
+    }
+
+    #[test]
+    fn a_refused_import_is_translated_when_its_file_name_starts_like_another_error() {
+        for file in [
+            "Unsupported: notes.md",
+            "You signed in with a different ChatGPT account than the one you picked, so nothing changed. Choose Use another account to add it. notes.md",
+            "ChatGPT plan use wasn't allowed for Anarlog, so nothing was connected. Connect again and allow Anarlog to use your ChatGPT plan, or add an API key instead. notes.md",
+        ] {
+            for template in [IMPORT_STOPPED_BY_LARGE_NOTE, IMPORT_STOPPED_BY_NESTED_NOTE] {
+                let args = [("file", file)];
+                assert_eq!(
+                    message_resolved_for("ko", &source_message(template, &args)),
+                    (t_for("ko", template).replace("{file}", file), "ko")
+                );
+            }
+        }
     }
 
     #[test]

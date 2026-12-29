@@ -40,7 +40,6 @@ fn chrome_button(id: &'static str, icon: &'static str, colors: Theme) -> gpui::S
     div()
         .id(id)
         .group(id)
-        .relative()
         .size(px(CHROME_BUTTON_SIZE))
         .rounded(radius::FULL)
         .flex()
@@ -284,33 +283,11 @@ impl WorkspaceView {
         });
         let toggle = (!route.custom_sidebar() && (expanded || !route.note()))
             .then(|| self.sidebar_toggle(window, cx));
-        let upcoming = !expanded && self.library.read(cx).has_upcoming_meeting();
         div()
             .flex()
             .items_center()
             .gap_1()
-            .children(toggle.map(|control| {
-                control.when(upcoming, |control| {
-                    control.child(
-                        div()
-                            .absolute()
-                            .top(px(2.))
-                            .right(px(2.))
-                            .size(px(10.))
-                            .rounded(radius::FULL)
-                            .bg(colors.background)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .size(px(6.))
-                                    .rounded(radius::FULL)
-                                    .bg(gpui::rgb(0xfb2c36)),
-                            ),
-                    )
-                })
-            }))
+            .children(toggle)
             .children(back_home)
     }
 

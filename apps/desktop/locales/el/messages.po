@@ -3589,6 +3589,14 @@ msgstr "Το αρχείο {file} είναι πολύ μεγάλο για να α
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Το αρχείο {file} είναι πολύ μεγάλο για να ανοίξει ως σημείωση, οπότε δεν εισήχθη τίποτα. Χωρίστε το σε μικρότερα αρχεία και κάντε ξανά εισαγωγή."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Το αρχείο {file} έχει λίστες ή παραθέσεις με υπερβολικά βαθιά ένθεση για να ανοίξει ως σημείωση, οπότε δεν εισήχθη. Μειώστε τα επίπεδα ένθεσης και κάντε ξανά εισαγωγή."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Το αρχείο {file} έχει λίστες ή παραθέσεις με υπερβολικά βαθιά ένθεση για να ανοίξει ως σημείωση, οπότε δεν εισήχθη τίποτα. Μειώστε τα επίπεδα ένθεσης και κάντε ξανά εισαγωγή."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Δεν βρέθηκε αντίστοιχη επαφή στο {providers}."
@@ -6427,6 +6435,10 @@ msgstr "Δεν ήταν δυνατή η μετακίνηση της σημείω
 msgid "Could not open event: {error}"
 msgstr "Δεν ήταν δυνατό το άνοιγμα του συμβάντος: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Δεν ήταν δυνατή η μετακίνηση της σημείωσης του συμβάντος στον φάκελο: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Δεν ήταν δυνατό το άνοιγμα του προορισμού. Η τρέχουσα καρτέλα δεν άλλαξε."
 
@@ -6494,6 +6506,10 @@ msgstr "Ο δίσκος σας είναι γεμάτος. Ελευθερώστε
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Το Anarlog δεν μπορεί να χρησιμοποιήσει τον φάκελο δεδομένων του. Ελέγξτε τα δικαιώματα του φακέλου και δοκιμάστε ξανά."
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Το Anarlog δεν μπορεί να διαβάσει αυτό το συμβάν. Δημιουργήστε αντί γι' αυτό μια νέα σημείωση."
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Αυτή η έκδοση του Anarlog δεν μπορεί να τη διαβάσει. Η ενημέρωση του Anarlog μπορεί να βοηθήσει."
@@ -6505,6 +6521,10 @@ msgstr "Αυτή η σημείωση δεν έχει φάκελο σε αυτή 
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ό,τι πληκτρολογήσατε δεν έχει αποθηκευτεί ακόμα. Αντιγράψτε το προτού κλείσετε το Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Δεν άλλαξε τίποτα, επειδή τα ένθετα επίπεδα θα ήταν πάρα πολλά. Χρησιμοποιήστε λιγότερα επίπεδα και δοκιμάστε ξανά."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -6557,6 +6577,26 @@ msgstr "Η σημείωση φορτώνεται ακόμη."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Δεν ήταν δυνατή η φόρτωση των πιο πρόσφατων στοιχείων της σημείωσης. Ανοίξτε ξανά αυτή τη σημείωση για να δοκιμάσετε πάλι."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Αυτό το κείμενο είναι πολύ μεγάλο για να ανοίξει."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Παραμένει αποθηκευμένο, αλλά δεν είναι δυνατή η εμφάνιση ή η επεξεργασία του εδώ. Αν το εισαγάγατε από αρχείο, κρατήστε αυτό το αρχείο."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Δεν ήταν δυνατό το άνοιγμα αυτού του κειμένου."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Η προσπάθεια ανοίγματος δεν άλλαξε όσα είναι αποθηκευμένα, αλλά δεν είναι δυνατή η εμφάνιση ή η επεξεργασία του κειμένου εδώ. Αν το εισαγάγατε από αρχείο, κρατήστε αυτό το αρχείο."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Ορισμένα στοιχεία αυτής της σημείωσης δεν μπορούν να εμφανιστούν."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -10682,6 +10722,14 @@ msgstr "Επικολλήστε τον κωδικό εξουσιοδότησης 
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Οι καρφιτσωμένες καρτέλες υπερβαίνουν το όριο των 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Δεν ήταν δυνατή η φόρτωση των καρφιτσωμένων καρτελών σας. Η αποθηκευμένη λίστα δεν μπορεί να διαβαστεί, γι' αυτό έμεινε αμετάβλητη."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Δεν ήταν δυνατή η φόρτωση των καρφιτσωμένων καρτελών σας. Επανεκκινήστε το Anarlog για να δοκιμάσετε ξανά."
 
 #: src/application.rs
 #: src/workspace/pins.rs

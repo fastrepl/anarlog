@@ -3589,6 +3589,14 @@ msgstr "Re vras eo ar restr {file} evit bezañ digoret evel un notenn, setu n'eo
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Re vras eo ar restr {file} evit bezañ digoret evel un notenn, setu n'eus bet enporzhiet netra. Rannit anezhi e restroù bihanoc'h, ha goude-se enporzhiit adarre."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Re a liveoù rolloù pe arroudoù an eil e-barzh egile a zo er restr {file} evit bezañ digoret evel un notenn, setu n'eo ket bet enporzhiet. Lakait nebeutoc'h a liveoù, ha goude-se enporzhiit adarre."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Re a liveoù rolloù pe arroudoù an eil e-barzh egile a zo er restr {file} evit bezañ digoret evel un notenn, setu n'eus bet enporzhiet netra. Lakait nebeutoc'h a liveoù, ha goude-se enporzhiit adarre."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "N'eus bet kavet darempred ebet a glot e {providers}."
@@ -9151,6 +9159,10 @@ msgid "Could not open event: {error}"
 msgstr "N'eus ket bet gallet digeriñ an darvoud: {error}"
 
 #: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "N'eus ket bet gallet renkañ notenn an darvoud: {error}"
+
+#: src/workspace/calendar.rs
 #: src/workspace/open_note/meeting_info.rs
 msgid "Default template"
 msgstr "Patrom dre ziouer"
@@ -9474,6 +9486,10 @@ msgstr "Leun eo ho pladenn. Dieubit un tamm plas ha goude-se esaeit adarre."
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "N'hall ket Anarlog implijout e deuliad roadennoù. Gwiriit aotreoù an teuliad ha goude-se esaeit adarre."
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "N'hall ket Anarlog lenn an darvoud-mañ. Krouit un notenn nevez kentoc'h."
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "N'hall ket ar stumm-mañ eus Anarlog lenn anezhañ. Hizivaat Anarlog a c'hallfe sikour."
@@ -9485,6 +9501,10 @@ msgstr "N'eus teuliad ebet evit an notenn-mañ war an trevnad-mañ."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "N'eo ket gwaredet c'hoazh ar pezh hoc'h eus skrivet. Eilit anezhañ a-raok serriñ Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "N'eus bet cheñchet netra, rak re a liveoù enklozet a vefe bet. Implijit nebeutoc'h a liveoù, ha goude-se esaeit adarre."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -9537,6 +9557,26 @@ msgstr "Emañ an notenn o kargañ c'hoazh."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "N'eus ket bet gallet kargañ munudoù diwezhañ an notenn. Addigorit an notenn-mañ evit esaeañ adarre."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Re vras eo an destenn-mañ evit bezañ digoret."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Gwaredet eo c'hoazh, met n'haller ket he diskouez nag he c'hemmañ amañ. M'hoc'h eus enporzhiet anezhi eus ur restr, mirit ar restr-se."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "N'eus ket bet gallet digeriñ an destenn-mañ."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Klask digeriñ anezhi n'en deus ket cheñchet ar pezh a zo gwaredet, met n'haller ket he diskouez nag he c'hemmañ amañ. M'hoc'h eus enporzhiet anezhi eus ur restr, mirit ar restr-se."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "N'haller ket diskouez lod eus munudoù an notenn-mañ."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -11231,6 +11271,14 @@ msgstr "Ere arload (deep link) didalvoudek pe n'eo ket skoret"
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Mont a ra an ivinelloù spilhennet dreist ar vevenn 64 Kio."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "N'eus ket bet gallet kargañ hoc'h ivinelloù spilhennet. Ne c'haller ket lenn ar roll miret, setu n'eo ket bet cheñchet."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "N'eus ket bet gallet kargañ hoc'h ivinelloù spilhennet. Adlañsit Anarlog evit esaeañ adarre."
 
 #: src/application.rs
 #: src/workspace/pins.rs
