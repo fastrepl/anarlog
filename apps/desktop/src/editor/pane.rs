@@ -7502,7 +7502,7 @@ impl Render for EditorPane {
                         .id("retry-editor-save")
                         .relative()
                         .a11y_button("Unsaved · Retry save")
-                        .a11y_press(cx, |this, _, cx| this.press_retry_save(cx))
+                        .a11y_run_when_uncovered(cx, |this, _, cx| this.press_retry_save(cx))
                         .text_sm()
                         .px_2()
                         .cursor_pointer()
