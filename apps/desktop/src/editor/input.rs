@@ -6,6 +6,7 @@ use gpui::{
 
 use super::{
     EditorPane, clipboard,
+    document::EditResult,
     model::{EditorModel, Selection},
 };
 use crate::{contracts::EditorEvent, ui::caret::Caret};
@@ -693,6 +694,15 @@ impl EditorPane {
         text: &str,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.insert_text(range, cx, |model, range| model.type_text(range, text))
+    }
+
+    fn insert_text(
+        &mut self,
+        range: Option<Range<usize>>,
+        cx: &mut Context<Self>,
+        insert: impl FnOnce(&mut EditorModel, Range<usize>) -> EditResult<()>,
+    ) -> bool {
         if self.link_input.is_some() {
             return false;
         }
@@ -707,7 +717,7 @@ impl EditorPane {
         let range = range
             .or_else(|| model.marked_range())
             .unwrap_or_else(|| model.selection.range());
-        let result = model.type_text_at(range, text, cx.background_executor().now());
+        let result = insert(model, range);
         let accepted = result.is_ok();
         if accepted {
             model.commit_composition();
@@ -793,7 +803,10 @@ impl EntityInputHandler for EditorPane {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.replace_text(range, text, cx) {
+        let now = cx.background_executor().now();
+        if self.insert_text(range, cx, |model, range| {
+            model.type_text_at(range, text, now)
+        }) {
             cx.emit(EditorEvent::Typed);
         }
     }

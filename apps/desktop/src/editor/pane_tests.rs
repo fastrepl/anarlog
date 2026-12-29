@@ -206,6 +206,25 @@ fn undo_takes_back_a_run_of_typing_and_stops_at_a_pause(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn undoing_typed_text_leaves_a_dictated_character_beside_it(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![]);
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    frame(cx);
+    let focus = editor.read_with(cx, |editor, _| editor.focus.clone());
+    cx.simulate_input("ab");
+    assert!(cx.update(|window, cx| {
+        crate::ui::input::TypeDictation::send(Some("네".into()), &focus, window, cx)
+    }));
+    cx.simulate_input("cd");
+    assert_eq!(texts(&editor, cx), ["ab네cd"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["ab네"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["ab"]);
+}
+
+#[gpui::test]
 fn a_dragged_timeline_note_drops_into_the_note_as_a_session_mention(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(cx, vec![paragraph("Agenda")]);
     let editor = fixture.editor.clone();
