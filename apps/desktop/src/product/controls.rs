@@ -1,15 +1,15 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, KeyDownEvent,
-    MouseDownEvent, Pixels, SharedString, Stateful, Window, canvas, deferred, div, point,
-    prelude::*, px, svg,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    KeyDownEvent, MouseDownEvent, Pixels, SharedString, Stateful, Window, canvas, deferred, div,
+    point, prelude::*, px, svg,
 };
 
 use crate::ui::a11y::Accessible;
-use crate::ui::components::{BUTTON_HEIGHT, Button, ButtonVariant};
+use crate::ui::components::{BUTTON_HEIGHT, Button, ButtonVariant, floating};
 use crate::ui::input::TextInput;
-use crate::ui::theme::{Theme, radius};
+use crate::ui::theme::{Theme, inset, radius};
 use crate::ui::wrapped_text::wrapped_text;
 
 pub const CONTROL_WIDTH: f32 = 192.;
@@ -449,31 +449,17 @@ pub fn icon(path: &'static str, size: f32, color: gpui::Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-pub fn select_trigger(
-    id: impl Into<ElementId>,
-    label: Option<SharedString>,
-    placeholder: &'static str,
-    enabled: bool,
-    colors: &Theme,
-) -> Stateful<Div> {
+const SELECT_HEIGHT: Pixels = px(32.);
+
+fn select_value(label: Option<SharedString>, placeholder: &'static str, colors: &Theme) -> Div {
     let empty = label.is_none();
     div()
-        .id(id)
-        .role(gpui::Role::ComboBox)
-        .aria_value(label.clone().unwrap_or_else(|| placeholder.into()))
-        .a11y_disabled(!enabled)
-        .w_full()
-        .h(px(32.))
         .pl_3()
         .pr(px(10.))
         .flex()
         .items_center()
         .justify_between()
         .gap(px(6.))
-        .rounded(radius::FULL)
-        .border_1()
-        .border_color(colors.input)
-        .bg(colors.card)
         .text_sm()
         .child(
             div()
@@ -483,6 +469,27 @@ pub fn select_trigger(
                 .child(label.unwrap_or_else(|| placeholder.into())),
         )
         .child(icon("ArrowDown01Icon.svg", 16., colors.muted_foreground))
+}
+
+pub fn select_trigger(
+    id: impl Into<ElementId>,
+    label: Option<SharedString>,
+    placeholder: &'static str,
+    enabled: bool,
+    colors: &Theme,
+) -> Stateful<Div> {
+    let value = label.clone().unwrap_or_else(|| placeholder.into());
+    select_value(label, placeholder, colors)
+        .id(id)
+        .role(gpui::Role::ComboBox)
+        .aria_value(value)
+        .a11y_disabled(!enabled)
+        .w_full()
+        .h(SELECT_HEIGHT)
+        .rounded(radius::FULL)
+        .border_1()
+        .border_color(colors.input)
+        .bg(colors.card)
         .when(!enabled, |view| view.opacity(0.5))
         .when(enabled, |view| {
             let focus = colors.accent;
@@ -493,9 +500,80 @@ pub fn select_trigger(
 }
 
 struct DropdownState {
-    trigger: Pixels,
+    trigger: Bounds<Pixels>,
     focus: FocusHandle,
     restore: Option<Option<FocusHandle>>,
+}
+
+impl DropdownState {
+    fn new<T>(_: &mut Window, cx: &mut Context<T>) -> Self {
+        Self {
+            trigger: Bounds::default(),
+            focus: cx.focus_handle(),
+            restore: None,
+        }
+    }
+}
+
+const WINDOW_MARGIN: Pixels = px(8.);
+const CONNECTED_HEIGHT: Pixels = px(326.);
+
+#[derive(Clone, Copy)]
+pub struct Connection {
+    pub above: bool,
+    width: Pixels,
+    room: Pixels,
+}
+
+pub fn connection(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Connection {
+    let trigger = window
+        .use_keyed_state(id, cx, DropdownState::new)
+        .read(cx)
+        .trigger;
+    let margin = WINDOW_MARGIN + window.client_inset().unwrap_or_default();
+    let below = window.viewport_size().height - margin - trigger.top();
+    let over = trigger.bottom() - margin;
+    let above = below < CONNECTED_HEIGHT.min(over);
+    Connection {
+        above,
+        width: trigger.size.width,
+        room: if above { over } else { below },
+    }
+}
+
+pub fn connected_panel(
+    connection: Connection,
+    label: Option<SharedString>,
+    placeholder: &'static str,
+    colors: &Theme,
+    close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    menu_panel(colors)
+        .mt_0()
+        .w(connection.width)
+        .max_h(connection.room)
+        .rounded(SELECT_HEIGHT / 2.)
+        .when(connection.above, |view| view.flex_col_reverse())
+        .child(
+            select_value(label, placeholder, colors)
+                .flex_shrink_0()
+                .h(SELECT_HEIGHT - floating::BORDER * 2.)
+                .mx(-inset::MENU)
+                .when_else(
+                    connection.above,
+                    |view| view.mb(-inset::MENU),
+                    |view| view.mt(-inset::MENU),
+                )
+                .cursor_pointer()
+                .on_any_mouse_down(close),
+        )
+}
+
+#[derive(Clone, Copy)]
+pub enum Placement {
+    BelowStart,
+    BelowEnd,
+    Over { above: bool },
 }
 
 pub fn dropdown<T: 'static>(
@@ -518,11 +596,24 @@ pub fn dropdown_focusing<T: 'static>(
     window: &mut Window,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let state = window.use_keyed_state(id, cx, |_, cx| DropdownState {
-        trigger: px(0.),
-        focus: cx.focus_handle(),
-        restore: None,
-    });
+    let placement = if align_end {
+        Placement::BelowEnd
+    } else {
+        Placement::BelowStart
+    };
+    placed_dropdown(id, menu, placement, initial, close, window, cx)
+}
+
+pub fn placed_dropdown<T: 'static>(
+    id: impl Into<ElementId>,
+    menu: Option<impl IntoElement>,
+    placement: Placement,
+    initial: Option<FocusHandle>,
+    close: impl Fn(&mut T) + 'static,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let state = window.use_keyed_state(id, cx, DropdownState::new);
     let open = menu.is_some();
     let previous = window.focused(cx);
     let (focus, trigger, opening, closing) = state.update(cx, |state, _| {
@@ -551,8 +642,8 @@ pub fn dropdown_focusing<T: 'static>(
     let measure = canvas(
         move |bounds, _, cx| {
             state.update(cx, |state, cx| {
-                if state.trigger != bounds.size.width {
-                    state.trigger = bounds.size.width;
+                if state.trigger != bounds {
+                    state.trigger = bounds;
                     if open {
                         cx.notify();
                     }
@@ -578,24 +669,27 @@ pub fn dropdown_focusing<T: 'static>(
         });
         div()
             .absolute()
-            .top_full()
-            .when(!align_end, |view| view.left_0())
-            .when(align_end, |view| view.right_0())
+            .map(|view| match placement {
+                Placement::BelowStart => view.top_full().left_0(),
+                Placement::BelowEnd => view.top_full().right_0(),
+                Placement::Over { above: false } => view.top_0().left_0(),
+                Placement::Over { above: true } => view.bottom_0().left_0(),
+            })
             .child(backdrop)
             .child(
                 deferred(
                     gpui::anchored()
-                        .anchor(if align_end {
-                            gpui::Anchor::TopRight
-                        } else {
-                            gpui::Anchor::TopLeft
+                        .anchor(match placement {
+                            Placement::BelowEnd => gpui::Anchor::TopRight,
+                            Placement::Over { above: true } => gpui::Anchor::BottomLeft,
+                            _ => gpui::Anchor::TopLeft,
                         })
-                        .snap_to_window_with_margin(px(8.))
+                        .snap_to_window_with_margin(WINDOW_MARGIN)
                         .child(
                             div()
                                 .id("dropdown")
                                 .track_focus(&focus)
-                                .min_w(trigger)
+                                .min_w(trigger.size.width)
                                 .on_key_down(on_key)
                                 .child(menu),
                         ),
