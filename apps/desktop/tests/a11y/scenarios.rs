@@ -12020,6 +12020,67 @@ fn settings_switches_keep_focus_when_the_language_loads_late() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn general_help_and_quit_buttons_keep_focus_when_the_language_changes() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.open(Route::Settings("app".into()));
+    let show = |locale: &str| {
+        app.app.update(|cx| {
+            cx.set_global(i18n::LocaleState::new(locale));
+            cx.refresh_windows();
+        });
+        app.settle();
+    };
+    for (row, label) in [
+        ("Documentation", "Open"),
+        ("Report a Bug", "Open"),
+        ("Suggest a Feature", "Open"),
+        ("Quit Anarlog", "Quit"),
+    ] {
+        let button = |locale: &str| {
+            app.tree()
+                .find(Role::Group, i18n::t_static(locale, row))
+                .find(Role::Button, i18n::t_static(locale, label))
+                .id
+        };
+        show("en");
+        app.focus(button("en"));
+        assert_eq!(app.tree().focus, button("en"), "{row}");
+        show("ko");
+        assert_eq!(app.tree().focus, button("ko"), "{row}");
+    }
+}
+
+#[test]
+fn the_tray_switch_keeps_focus_when_an_update_row_comes_or_goes() {
+    use desktop_gpui::contracts::ReadyUpdate;
+
+    let app = Harness::start();
+    app.open(Route::Settings("app".into()));
+    let name = if cfg!(target_os = "macos") {
+        "Show in menu bar"
+    } else {
+        "Show in system tray"
+    };
+    let switch = || app.tree().find(Role::Switch, name).id;
+    app.focus(switch());
+    for version in [Some("9.9.9"), None] {
+        app.app
+            .update(|cx| cx.set_global(ReadyUpdate(version.map(Into::into))));
+        app.settle();
+        assert_eq!(
+            app.tree()
+                .try_find(Role::Button, "Restart to Apply Update")
+                .is_some(),
+            version.is_some()
+        );
+        assert_eq!(app.tree().focus, switch(), "{version:?}");
+    }
+}
+
 #[test]
 fn localized_root_sets_accesskit_language_and_rtl_direction() {
     use desktop_gpui::{i18n, ui::a11y::Accessible};

@@ -815,7 +815,7 @@ impl PreferencesView {
             .join(", ");
 
         let camera_title = crate::i18n::t_resolved("Anarlog Camera", cx);
-        let mut rows: Vec<(AnyElement, Option<controls::Handler>)> = vec![(
+        let mut rows: Vec<(AnyElement, Option<controls::RowToggle>)> = vec![(
             controls::setting_row(
                 camera_title.text,
                 None,
@@ -833,9 +833,10 @@ impl PreferencesView {
             .id("setting:camera-watermark-enabled")
             .a11y_language(camera_title.locale)
             .into_any_element(),
-            Some(Box::new(cx.listener(move |this, _, _, cx| {
-                this.set_camera_enabled(!enabled, cx)
-            }))),
+            Some((
+                "camera-watermark-enabled",
+                Box::new(cx.listener(move |this, _, _, cx| this.set_camera_enabled(!enabled, cx))),
+            )),
         )];
 
         if enabled && state.extension != ExtensionSetup::Active {
@@ -974,9 +975,13 @@ impl PreferencesView {
                 .a11y_language(auto_switch_title.locale)
                 .into_any_element(),
                 enabled.then(|| {
-                    Box::new(cx.listener(move |this, _, _, cx| {
+                    let toggle = cx.listener(move |this, _, _, cx| {
                         this.set_camera_auto_switch(!auto_switch, cx)
-                    })) as controls::Handler
+                    });
+                    (
+                        "camera-watermark-auto-switch",
+                        Box::new(toggle) as controls::Handler,
+                    )
                 }),
             ));
         }
@@ -1144,7 +1149,7 @@ impl PreferencesView {
         enabled: bool,
         colors: &Theme,
         cx: &mut Context<Self>,
-    ) -> (AnyElement, Option<controls::Handler>) {
+    ) -> (AnyElement, Option<controls::RowToggle>) {
         self.grouped_gated_switch_row(key, title, detail, true, enabled, colors, cx)
     }
 
@@ -1158,11 +1163,12 @@ impl PreferencesView {
         enabled: bool,
         colors: &Theme,
         cx: &mut Context<Self>,
-    ) -> (AnyElement, Option<controls::Handler>) {
+    ) -> (AnyElement, Option<controls::RowToggle>) {
         let checked = self.flag(key);
         let toggle = (allowed && enabled && self.writable(key)).then(|| {
-            Box::new(cx.listener(move |this, _, _, cx| this.set(key, Value::Bool(!checked), cx)))
-                as controls::Handler
+            let toggle =
+                cx.listener(move |this, _, _, cx| this.set(key, Value::Bool(!checked), cx));
+            (key, Box::new(toggle) as controls::Handler)
         });
         (
             self.gated_switch_row(key, title, detail, allowed, enabled, colors, cx),
@@ -1176,11 +1182,11 @@ impl PreferencesView {
         title: crate::i18n::LocalizedText,
         colors: &Theme,
         cx: &mut Context<Self>,
-    ) -> (AnyElement, Option<controls::Handler>) {
+    ) -> (AnyElement, Option<controls::RowToggle>) {
         let on = !self.flag(key);
         let toggle = self.writable(key).then(|| {
-            Box::new(cx.listener(move |this, _, _, cx| this.set(key, Value::Bool(on), cx)))
-                as controls::Handler
+            let toggle = cx.listener(move |this, _, _, cx| this.set(key, Value::Bool(on), cx));
+            (key, Box::new(toggle) as controls::Handler)
         });
         (self.inverted_switch_row(key, title, colors, cx), toggle)
     }
