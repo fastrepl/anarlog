@@ -4859,13 +4859,6 @@ impl Drop for NoteView {
 
 impl Render for NoteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.title_actions[self.shown_title_actions().len()..]
-            .iter()
-            .any(|action| action.is_focused(window))
-        {
-            self.title
-                .update(cx, |title, cx| title.focus_at_end(window, cx));
-        }
         let summary = self.current.as_ref().map(|session| &session.summary);
         if let Some(gate) = super::note_lock::gate(summary, window, cx) {
             self.unmatched_names = None;
@@ -4886,6 +4879,13 @@ impl Render for NoteView {
         self.details.lock_row =
             summary.and_then(|summary| super::note_lock::menu_row(&summary.id, cx));
         self.sync_unmatched_names(window, cx);
+        if self.title_actions[self.shown_title_actions().len()..]
+            .iter()
+            .any(|action| action.is_focused(window))
+        {
+            self.title
+                .update(cx, |title, cx| title.focus_at_end(window, cx));
+        }
         let colors = theme(window);
         let full_width = self.full_width;
         let loading = self.load_phase.is_opening();
