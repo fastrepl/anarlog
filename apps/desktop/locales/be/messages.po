@@ -9339,6 +9339,10 @@ msgstr "У гэтай нататкі няма папкі на гэтай пры�
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Уведзены вамі тэкст яшчэ не захаваны. Скапіруйце яго, перш чым закрыць Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Уведзены вамі тэкст яшчэ не захаваны. Скапіруйце яго і ўстаўце ў іншае месца, перш чым закрыць Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Нешта пайшло не так. Закрыйце і зноў адкрыйце гэтыя звесткі, а потым паспрабуйце яшчэ раз."
@@ -9444,6 +9448,10 @@ msgstr "Ігнараваць {app}?"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Памер відарысаў не можа перавышаць 8 МБ."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Памер файлаў не можа перавышаць 32 МБ."
 
 msgid "Integration refreshed."
 msgstr "Інтэграцыя абноўлена."

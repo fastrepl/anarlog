@@ -7576,6 +7576,10 @@ msgstr "このノートのフォルダは、このデバイスにはありませ
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "入力した内容はまだ保存されていません。Anarlogを閉じる前にコピーしてください。"
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "入力した内容はまだ保存されていません。Anarlogを閉じる前にコピーして、別の場所に貼り付けてください。"
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "問題が発生しました。この詳細を閉じて開き直してから、もう一度お試しください。"
@@ -8544,6 +8548,10 @@ msgstr "画像の幅は数値で指定してください"
 #: src/chat/composer.rs
 msgid "Images must be 8 MB or smaller."
 msgstr "画像は8MB以下にしてください。"
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "ファイルは32MB以下にしてください。"
 
 #: src/product/local/data.rs
 #: src/product/local/imports.rs

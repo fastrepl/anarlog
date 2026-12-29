@@ -7531,6 +7531,10 @@ msgstr "Tällä muistiinpanolla ei ole kansiota tässä laitteessa."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Kirjoittamaasi tekstiä ei ole vielä tallennettu. Kopioi se ennen kuin suljet Anarlogin."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Kirjoittamaasi tekstiä ei ole vielä tallennettu. Kopioi se ja liitä se muualle ennen kuin suljet Anarlogin."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Jokin meni pieleen. Sulje nämä tiedot, avaa ne uudelleen ja yritä sitten uudelleen."
@@ -8518,6 +8522,10 @@ msgstr "Kuvan leveyden on oltava luku"
 #: src/chat/composer.rs
 msgid "Images must be 8 MB or smaller."
 msgstr "Kuvat saavat olla enintään 8 Mt."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Tiedostot saavat olla enintään 32 Mt."
 
 #: src/product/local/data.rs
 #: src/product/local/imports.rs

@@ -9260,6 +9260,10 @@ msgstr "Ova bilješka nema folder na ovom uređaju."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ono što ste upisali još nije sačuvano. Kopirajte to prije nego što zatvorite Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Ono što ste upisali još nije sačuvano. Kopirajte to i zalijepite na drugo mjesto prije nego što zatvorite Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Nešto nije u redu. Zatvorite i ponovo otvorite ove detalje, pa pokušajte ponovo."
@@ -9365,6 +9369,10 @@ msgstr "Ignorirati {app}?"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Slike mogu imati najviše 8 MB."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Datoteke mogu imati najviše 32 MB."
 
 msgid "Integration refreshed."
 msgstr "Integracija je osvježena."

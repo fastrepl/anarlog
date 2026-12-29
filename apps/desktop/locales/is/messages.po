@@ -7586,6 +7586,10 @@ msgstr "Þessi glósa er ekki með möppu í þessu tæki."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Það sem þú skrifaðir er ekki vistað enn. Afritaðu það áður en þú lokar Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Það sem þú skrifaðir er ekki vistað enn. Afritaðu það og límdu það inn annars staðar áður en þú lokar Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Eitthvað fór úrskeiðis. Lokaðu þessum upplýsingum, opnaðu þær aftur og reyndu svo á ný."
@@ -8592,6 +8596,10 @@ msgstr "Breidd myndar verður að vera tala"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Myndir mega vera í mesta lagi 8 MB."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Skrár mega vera í mesta lagi 32 MB."
 
 #: src/product/local/data.rs
 #: src/product/local/imports.rs

@@ -7506,6 +7506,10 @@ msgstr "Tato poznámka nemá na tomto zařízení složku."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "To, co jste napsali, ještě není uloženo. Než Anarlog zavřete, zkopírujte si to."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "To, co jste napsali, ještě není uloženo. Než Anarlog zavřete, zkopírujte si to a vložte jinam."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Něco se pokazilo. Zavřete tyto podrobnosti, znovu je otevřete a zkuste to znovu."
@@ -8471,6 +8475,10 @@ msgstr "Šířka obrázku musí být číslo"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Obrázky mohou mít nejvýše 8 MB."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Soubory mohou mít nejvýše 32 MB."
 
 #: src/product/local/data.rs
 #: src/product/local/imports.rs
