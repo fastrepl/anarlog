@@ -57,6 +57,7 @@ pub fn carry_manual_names(
         if aligned.contains(&true) {
             placed_until = spoken().fold(placed_until, |until, word| until.max(word.end));
         }
+        let named = owners.clone();
         for (word, owner) in previous.iter().zip(&mut owners) {
             if !(after_the_others && aligned[word.channel as usize] && word.usable)
                 && let Some(owner) = owner.take()
@@ -65,7 +66,7 @@ pub fn carry_manual_names(
             }
         }
         if aligned.contains(&true) && (after_the_others || !fits_later(&previous, &next, &heard)) {
-            turns.extend(old_turns(&previous, &owners, names.len()));
+            turns.extend(old_turns(&previous, &named, &owners, names.len()));
             old.extend(old_words(previous, &owners, names.len()));
         }
         names.extend(assignments.into_iter().map(|assignment| Name {
@@ -613,13 +614,20 @@ fn in_channel_order<'a>(words: &'a [Speech<'_>]) -> Vec<(usize, &'a Speech<'a>)>
     order
 }
 
-fn old_turns(words: &[Speech<'_>], owners: &[Option<usize>], first_name: usize) -> Vec<Turn> {
+fn old_turns(
+    words: &[Speech<'_>],
+    named: &[Option<usize>],
+    owners: &[Option<usize>],
+    first_name: usize,
+) -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
+    let mut last = None;
     for (index, word) in in_channel_order(words) {
         let owner = owners[index].map(|owner| owner + first_name);
         match turns.last_mut() {
             Some(turn)
                 if turn.channel == word.channel
+                    && last == named[index]
                     && turn.owner == owner
                     && turn.speaker == word.speaker
                     && word.start - turn.end <= MAX_PAUSE_MS =>
@@ -634,6 +642,7 @@ fn old_turns(words: &[Speech<'_>], owners: &[Option<usize>], first_name: usize) 
                 owner,
             }),
         }
+        last = named[index];
     }
     turns
 }
@@ -1736,5 +1745,30 @@ mod tests {
         let (shown, unmatched, _) = carry(&[first(), second], &transcript("n", &resumed));
         assert_eq!(shown, "- -");
         assert_eq!(unmatched, ["ana"]);
+    }
+
+    #[test]
+    fn a_name_that_is_not_carried_still_counts_against_another_name() {
+        let old = named(
+            transcript(
+                "o",
+                &[
+                    ("alpha", 0, 850, MIC, None),
+                    ("hi", 810, 990, REMOTE, Some(1)),
+                    ("beta", 1_000, 2_000, REMOTE, Some(1)),
+                    ("extra", 2_100, 3_000, REMOTE, Some(1)),
+                ],
+            ),
+            &[voice("me", MIC, None), turn("ben", &["o1"])],
+        );
+        let next = [
+            ("alpha", 0, 1_000, MIXED, None),
+            ("beta", 1_000, 2_000, MIC, None),
+            ("extra", 2_100, 3_000, MIC, None),
+        ];
+        let (shown, mut unmatched, _) = carry(&[old], &transcript("n", &next));
+        unmatched.sort();
+        assert_eq!(shown, "- - -");
+        assert_eq!(unmatched, ["ben", "me"]);
     }
 }
