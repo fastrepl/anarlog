@@ -3573,6 +3573,14 @@ msgstr "Nije pronađena nijedna ikona"
 msgid "No imports yet."
 msgstr "Još nema uvoza."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Datoteka {file} prevelika je da bi se otvorila kao bilješka, pa nije uvezena. Podijelite je na manje datoteke i ponovite uvoz."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Datoteka {file} prevelika je da bi se otvorila kao bilješka, pa ništa nije uvezeno. Podijelite je na manje datoteke i ponovite uvoz."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Odgovarajući kontakt nije pronađen: {providers}."

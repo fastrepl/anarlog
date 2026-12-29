@@ -3581,6 +3581,14 @@ msgstr "Δεν βρέθηκαν εικονίδια"
 msgid "No imports yet."
 msgstr "Δεν έχουν γίνει ακόμη εισαγωγές."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Το αρχείο {file} είναι πολύ μεγάλο για να ανοίξει ως σημείωση, οπότε δεν εισήχθη. Χωρίστε το σε μικρότερα αρχεία και κάντε ξανά εισαγωγή."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Το αρχείο {file} είναι πολύ μεγάλο για να ανοίξει ως σημείωση, οπότε δεν εισήχθη τίποτα. Χωρίστε το σε μικρότερα αρχεία και κάντε ξανά εισαγωγή."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Δεν βρέθηκε αντίστοιχη επαφή στο {providers}."

@@ -3351,6 +3351,14 @@ msgstr "Ez da ikonorik aurkitu"
 msgid "No imports yet."
 msgstr "Ez dago inportaziorik oraindik."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "{file} fitxategia handiegia da ohar gisa irekitzeko; beraz, ez da inportatu. Zatitu fitxategi txikiagoetan, eta inportatu berriro."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "{file} fitxategia handiegia da ohar gisa irekitzeko; beraz, ez da ezer inportatu. Zatitu fitxategi txikiagoetan, eta inportatu berriro."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Ez da bat datorren kontakturik aurkitu hemen: {providers}."

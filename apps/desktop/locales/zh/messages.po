@@ -3400,6 +3400,14 @@ msgstr "未找到图标"
 msgid "No imports yet."
 msgstr "尚无导入记录。"
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "{file} 太大，无法作为笔记打开，因此未导入。请将其拆分为较小的文件，然后重新导入。"
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "{file} 太大，无法作为笔记打开，因此未导入任何内容。请将其拆分为较小的文件，然后重新导入。"
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "在 {providers} 中找不到匹配的联系人。"

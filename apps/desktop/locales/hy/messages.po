@@ -3573,6 +3573,14 @@ msgstr "Պատկերակներ չեն գտնվել"
 msgid "No imports yet."
 msgstr "Ներմուծումներ դեռ չկան։"
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "{file} ֆայլը չափազանց մեծ է որպես նշում բացելու համար, ուստի այն չի ներմուծվել։ Բաժանեք այն ավելի փոքր ֆայլերի և նորից ներմուծեք։"
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "{file} ֆայլը չափազանց մեծ է որպես նշում բացելու համար, ուստի ոչինչ չի ներմուծվել։ Բաժանեք այն ավելի փոքր ֆայլերի և նորից ներմուծեք։"
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Համապատասխան կոնտակտ չի գտնվել այստեղ՝ {providers}։"

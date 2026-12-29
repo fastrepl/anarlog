@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::{
     clipboard,
-    document::{Document, Text, utf8},
+    document::{Document, MAX_BYTES, Text, too_large, utf8},
     menu::{MentionCandidate, MentionResults, MentionTarget},
     model::{EditorModel, Mapping, Selection},
     persistence::{SaveEvent, SaveJournal},
@@ -2827,4 +2827,36 @@ fn replace_from_opening_paragraph_into_table_keeps_text_before_table() {
         json!([{"type": "paragraph", "content": []}])
     );
     assert_eq!(row[1]["content"][0]["content"][0]["text"], "B");
+}
+
+#[test]
+fn a_body_is_too_large_exactly_when_the_editor_cannot_open_it() {
+    let text = |bytes: usize| {
+        let body = |text: &str| {
+            json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":text}]}]})
+                .to_string()
+        };
+        let filler = bytes - body("").len();
+        let body = body(&format!(
+            "{}{}",
+            "가".repeat(filler / 3),
+            "a".repeat(filler % 3)
+        ));
+        assert_eq!(body.len(), bytes);
+        body
+    };
+    let rules = |nodes: usize| {
+        json!({"type":"doc","content":vec![json!({"type":"horizontalRule"}); nodes - 1]})
+            .to_string()
+    };
+    for (body, refused) in [
+        (text(MAX_BYTES - 1), false),
+        (text(MAX_BYTES), false),
+        (text(MAX_BYTES + 1), true),
+        (rules(250_000), false),
+        (rules(250_001), true),
+    ] {
+        assert_eq!(too_large(&body), refused);
+        assert_eq!(Document::parse(body.into()).is_err(), refused);
+    }
 }

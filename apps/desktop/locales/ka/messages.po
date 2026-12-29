@@ -3573,6 +3573,14 @@ msgstr "ხატულები ვერ მოიძებნა"
 msgid "No imports yet."
 msgstr "იმპორტი ჯერ არ ყოფილა."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "ფაილი {file} ძალიან დიდია ჩანიშვნად გასახსნელად, ამიტომ მისი იმპორტი არ მოხდა. დაყავით ის უფრო პატარა ფაილებად და იმპორტი გაიმეორეთ."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "ფაილი {file} ძალიან დიდია ჩანიშვნად გასახსნელად, ამიტომ არაფრის იმპორტი არ მოხდა. დაყავით ის უფრო პატარა ფაილებად და იმპორტი გაიმეორეთ."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "შესაბამისი კონტაქტი ვერ მოიძებნა: {providers}."

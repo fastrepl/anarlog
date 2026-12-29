@@ -3611,6 +3611,14 @@ msgstr "アイコンが見つかりません"
 msgid "No imports yet."
 msgstr "まだインポートはありません。"
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "{file}は大きすぎてノートとして開けないため、インポートされませんでした。小さいファイルに分割してから、もう一度インポートしてください。"
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "{file}は大きすぎてノートとして開けないため、何もインポートされませんでした。小さいファイルに分割してから、もう一度インポートしてください。"
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers}に一致する連絡先が見つかりませんでした。"

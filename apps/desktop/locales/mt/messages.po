@@ -3573,6 +3573,14 @@ msgstr "Ma nstabux ikoni"
 msgid "No imports yet."
 msgstr "Għad m'hemmx importazzjonijiet."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Il-fajl {file} huwa kbir wisq biex jinfetaħ bħala nota, u għalhekk ma ġiex importat. Aqsmu f'fajls iżgħar, imbagħad erġa' importa."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Il-fajl {file} huwa kbir wisq biex jinfetaħ bħala nota, u għalhekk ma ġie importat xejn. Aqsmu f'fajls iżgħar, imbagħad erġa' importa."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Ma nstab l-ebda kuntatt li jaqbel f'{providers}."

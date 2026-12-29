@@ -3573,6 +3573,14 @@ msgstr "Значкі не знойдзены"
 msgid "No imports yet."
 msgstr "Імпарту яшчэ не было."
 
+#: src/product/local/imports_view.rs
+msgid "{file} is too large to open as a note, so it wasn't imported. Split it into smaller files, then import again."
+msgstr "Файл {file} завялікі, каб адкрыць яго як нататку, таму ён не імпартаваны. Падзяліце яго на меншыя файлы і паўтарыце імпарт."
+
+#: src/i18n.rs
+msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
+msgstr "Файл {file} завялікі, каб адкрыць яго як нататку, таму нічога не імпартавана. Падзяліце яго на меншыя файлы і паўтарыце імпарт."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "У {providers} не знойдзена адпаведнага кантакту."

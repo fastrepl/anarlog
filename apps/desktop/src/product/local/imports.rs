@@ -285,13 +285,14 @@ pub fn detect(installed: &[InstalledApp]) -> Vec<&'static Provider> {
     providers
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImportResult {
     pub discovered: i64,
     pub imported: i64,
     pub matched: i64,
     pub conflicts: i64,
     pub errors: i64,
+    pub too_large: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -340,6 +341,7 @@ pub async fn history(runtime: &RuntimeHandle) -> Result<Vec<ImportRun>> {
                 matched: row["matched_count"].as_i64().unwrap_or(0),
                 conflicts: row["conflict_count"].as_i64().unwrap_or(0),
                 errors: row["error_count"].as_i64().unwrap_or(0),
+                too_large: Vec::new(),
             },
         })
         .collect())
@@ -444,6 +446,7 @@ pub async fn run(
             &sha,
             &source_kind,
             mode,
+            &mut totals.too_large,
         )
         .await
         {
@@ -486,6 +489,7 @@ async fn import_file(
     sha: &str,
     source_kind: &str,
     mode: Mode,
+    too_large: &mut Vec<String>,
 ) -> Result<ImportResult> {
     let path = std::path::Path::new(&file.path);
     let extension = path
@@ -498,6 +502,10 @@ async fn import_file(
         .and_then(|value| value.to_str())
         .unwrap_or("Imported meeting");
     let mut meetings = data::parse(&extension, title, &file.content)?;
+    if data::markdown_too_large(&extension, &meetings) {
+        too_large.push(data::file_name(path));
+        return Err(failure("The converted note is too large to open"));
+    }
     let external = external_ids(&extension, &file.content, meetings.len());
     let mut targets = Vec::new();
     for (index, meeting) in meetings.iter_mut().enumerate() {
@@ -565,6 +573,7 @@ async fn import_file(
         matched,
         conflicts,
         errors: 0,
+        too_large: Vec::new(),
     })
 }
 
@@ -775,6 +784,74 @@ mod tests {
             assert_eq!((edited.imported, edited.conflicts), (0, 1));
             assert_eq!(known_ids(&runtime, "fathom").await.unwrap(), ["m1"]);
             assert_eq!(history(&runtime).await.unwrap().len(), 3);
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn a_markdown_note_too_large_to_open_is_refused_and_smaller_files_still_import() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let write = |name: &str, content: &str| {
+            let path = directory.path().join(name);
+            std::fs::write(&path, content).unwrap();
+            path
+        };
+        let content = "***\n".repeat(250_000);
+        let half = content.len() / 2;
+        let small = write("small.md", "Kept");
+        let large = write("large.md", &content);
+        let parts = [
+            write("part-1.md", &content[..half]),
+            write("part-2.md", &content[half..]),
+        ];
+        futures::executor::block_on(async {
+            ready.receive().await.unwrap();
+            let stored = async || {
+                runtime
+                    .read_rows(
+                        "SELECT (SELECT count(*) FROM sessions) AS notes, (SELECT count(*) FROM session_documents) AS documents".into(),
+                        vec![],
+                    )
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()[0]
+                    .clone()
+            };
+            let import = async |paths: &[PathBuf]| {
+                run(
+                    &runtime,
+                    "granola",
+                    read_files(paths.to_vec()).unwrap(),
+                    Mode::Export,
+                )
+                .await
+                .unwrap()
+            };
+
+            let error = data::import_files(
+                &runtime,
+                vec![small.clone(), large.clone()],
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap_err();
+            assert!(error.to_string().contains("large.md"), "{error}");
+            assert_eq!(stored().await, json!({"notes": 0, "documents": 0}));
+
+            let mixed = import(&[large.clone(), small]).await;
+            assert_eq!((mixed.imported, mixed.errors), (1, 1));
+            assert_eq!(mixed.too_large, ["large.md"]);
+            assert_eq!(stored().await, json!({"notes": 1, "documents": 1}));
+            assert_eq!(std::fs::read_to_string(&large).unwrap(), content);
+
+            let retried = import(&parts).await;
+            assert_eq!((retried.imported, retried.errors), (2, 0));
+            assert_eq!(stored().await, json!({"notes": 3, "documents": 3}));
             runtime.shutdown().await.unwrap();
         });
     }
