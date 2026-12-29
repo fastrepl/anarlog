@@ -1107,6 +1107,10 @@ impl WorkspaceView {
             .update(cx, |templates, cx| templates.flush(cx))
     }
 
+    pub(crate) fn pending_quit_error(&self, error: ServiceError, cx: &App) -> ServiceError {
+        self.templates.read(cx).quit_error(error, cx)
+    }
+
     pub fn can_close(&mut self, cx: &mut Context<Self>) -> bool {
         self.may_leave(Leave::Close, cx)
     }
@@ -1839,6 +1843,7 @@ impl WorkspaceView {
         created: Option<oneshot::Sender<SessionId>>,
         cx: &mut Context<Self>,
     ) {
+        self.note.update(cx, |note, _| note.set_stored(&id));
         crate::telemetry::track(
             "note_created",
             &[("has_event_id", serde_json::json!(false))],

@@ -887,6 +887,23 @@ fn with_reason(
     }
 }
 
+pub fn quit_save_error(
+    error: desktop_runtime::ServiceError,
+    unsaved_text: bool,
+    cx: &App,
+) -> desktop_runtime::ServiceError {
+    use desktop_runtime::ServiceError;
+    if matches!(error, ServiceError::Conflict) {
+        return error;
+    }
+    let (message, _) = if unsaved_text {
+        unsaved_text_error(&error, cx)
+    } else {
+        action_error(&error, cx)
+    };
+    ServiceError::Failed(message.into())
+}
+
 pub fn message_resolved(message: &str, cx: &App) -> (String, &'static str) {
     message_resolved_for(current_locale(cx), message)
 }

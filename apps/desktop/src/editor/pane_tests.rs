@@ -5553,6 +5553,33 @@ fn a_conflict_that_cannot_be_loaded_stays_the_warning_when_updates_stop(cx: &mut
 }
 
 #[gpui::test]
+fn a_conflicting_version_that_cannot_be_read_hides_the_storage_error(cx: &mut TestAppContext) {
+    let (fixture, editor, cx) = followed_note(cx);
+    editor.read_with(cx, |editor, _| editor.watch_cancel.cancel());
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| {
+            matches!(
+                editor.lifecycle,
+                DocumentLifecycle::Loaded(SyncState::Clean)
+            )
+        })
+    });
+    interrupt_reads(&fixture);
+    editor.update(cx, |editor, cx| {
+        editor.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+            generation: 1,
+            remote: ConflictRemote::LoadFailed,
+        });
+        editor.retry_save(cx);
+    });
+    settle(cx, |cx| !notice(&editor, cx).is_empty());
+    assert_eq!(
+        notice(&editor, cx),
+        "Draft retained. Cannot load the conflicting revision."
+    );
+}
+
+#[gpui::test]
 fn a_note_too_large_to_follow_says_its_updates_stopped(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(cx, vec![paragraph("First")]);
     let editor = fixture.editor.clone();

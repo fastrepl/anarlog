@@ -899,6 +899,20 @@ impl TemplatesView {
         })
     }
 
+    pub(super) fn quit_error(
+        &self,
+        error: desktop_runtime::ServiceError,
+        cx: &gpui::App,
+    ) -> desktop_runtime::ServiceError {
+        let unsaved_text = self.form.as_ref().is_some_and(|form| {
+            let stored = self.template(&form.id);
+            [&form.saving, &form.pending]
+                .iter()
+                .any(|changes| changes.adds_text(stored))
+        });
+        crate::i18n::quit_save_error(error, unsaved_text, cx)
+    }
+
     pub(super) fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
         self.selected = Some(selection);
         self.created = None;
