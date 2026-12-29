@@ -6150,6 +6150,86 @@ fn slash_commands_stay_inside_the_smallest_window() {
     }
 }
 
+fn open_lines(app: &Harness, count: usize) {
+    app.open(Route::Session(SessionId("s-sync".into())));
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["secondary-a", "backspace"]);
+    for _ in 0..count {
+        app.keys(&["o", "k", "enter"]);
+    }
+}
+
+fn note_text(app: &Harness) -> String {
+    app.tree().root().items(Role::MultilineTextInput)[0]
+        .value()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn slash_commands_never_touch_text_the_caret_moved_past() {
+    let app = Harness::start();
+    open_lines(&app, 4);
+    app.keys(&["secondary-home", "end", "space", "/"]);
+    let (_, area) = visible_slash_command(&app);
+    let below = gpui::point(
+        gpui::px(area.x1 as f32 + 40.),
+        gpui::px(area.y0 as f32 + 80.),
+    );
+    app.click(below);
+    assert!(app.tree().try_find(Role::ListBox, "Commands").is_none());
+    app.keys(&["enter"]);
+    assert_eq!(
+        note_text(&app).replace('\n', " ").trim_end(),
+        "ok / ok ok ok"
+    );
+}
+
+#[test]
+fn slash_commands_sit_by_the_line_and_keep_the_pointer_to_themselves() {
+    let app = Harness::start();
+    open_lines(&app, 14);
+    app.keys(&["/"]);
+    let (_, full) = visible_slash_command(&app);
+    app.keys(&["h", "2"]);
+    let (command, short) = visible_slash_command(&app);
+    assert_eq!(command, "Heading 2");
+    assert_eq!(short.y1, full.y1, "a shorter list stays beside its line");
+    app.keys(&["backspace", "backspace"]);
+
+    let edge = gpui::point(
+        gpui::px(full.x0 as f32 + 40.),
+        gpui::px(full.y0 as f32 + 2.),
+    );
+    app.click(edge);
+    app.keys(&["down"]);
+    assert_eq!(visible_slash_command(&app).0, "Heading 1");
+    let middle = center(full);
+    app.wheel(middle, 1000.);
+    app.wheel(middle, 1000.);
+    assert_eq!(visible_slash_command(&app).1.y1, full.y1);
+}
+
+#[test]
+fn slash_commands_match_translated_names_and_wait_for_the_composition() {
+    let app = Harness::start();
+    app.app.update(|cx| {
+        desktop_gpui::i18n::set_locale("ko", cx);
+    });
+    open_lines(&app, 1);
+    app.keys(&["/"]);
+    app.compose(Some("제"));
+    assert_eq!(visible_slash_command(&app).0, "제목 1");
+    app.key_press("down");
+    app.key_press("enter");
+    assert_eq!(visible_slash_command(&app).0, "제목 1");
+    assert_eq!(note_text(&app).lines().last(), Some("/제"));
+    app.compose(None);
+    app.keys(&["down", "enter"]);
+    assert!(!note_text(&app).contains('/'));
+    assert_eq!(app.tree().root().items(Role::Heading).len(), 1);
+}
+
 #[test]
 fn chat_mentions_translate_missing_names_and_leave_real_ones_alone() {
     use desktop_gpui::{chat::state::ChatEvent, i18n};

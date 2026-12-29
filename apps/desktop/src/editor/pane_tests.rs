@@ -16,7 +16,7 @@ use super::{
     drop::SessionDrag,
     find::FindOptions,
     menu::EditorRequest,
-    pane::{ConflictRemote, DocumentLifecycle, SyncState},
+    pane::{ConflictRemote, DocumentLifecycle, EditorReadOnlyReason, SyncState},
 };
 use crate::contracts::{EditorInit, LaneContext};
 use crate::test_support::wait_until;
@@ -5643,7 +5643,7 @@ fn note_menu_labels_are_not_cut_off_above_or_below() {
     };
     let commands = cut_off(&|editor, cx| {
         editor.replace_text(None, "/heading", cx);
-        assert_eq!(editor.slash.as_ref().unwrap().items().len(), 3);
+        assert_eq!(editor.slash.as_ref().unwrap().items("en").len(), 3);
     });
     let mentions = cut_off(&|editor, cx| {
         editor.use_external_mention_provider(true);
@@ -5670,4 +5670,19 @@ fn note_menu_labels_are_not_cut_off_above_or_below() {
     wait_until(executor, "the runtime close", || {
         matches!(*state.borrow(), RuntimeState::Closed(_))
     });
+}
+
+#[gpui::test]
+fn a_locked_note_offers_no_slash_commands(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Plan /list")]);
+    let editor = fixture.editor.clone();
+    let mut open = |locked| {
+        editor.update(cx, |editor, cx| {
+            editor.set_read_only_reason(EditorReadOnlyReason::WritersPaused, locked, cx)
+        });
+        caret_to_start(&editor, cx);
+        cx.simulate_keystrokes("end");
+        editor.read_with(cx, |editor, _| editor.slash.is_some())
+    };
+    assert_eq!((open(false), open(true)), (true, false));
 }

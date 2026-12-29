@@ -8,7 +8,7 @@ use super::{
     EditorPane, clipboard,
     model::{EditorModel, Selection},
 };
-use crate::{contracts::EditorEvent, ui::caret::Caret};
+use crate::{contracts::EditorEvent, i18n, ui::caret::Caret};
 
 impl EditorPane {
     pub(super) fn key(
@@ -185,12 +185,13 @@ impl EditorPane {
                 _ => {}
             }
         }
-        if let Some(menu) = &mut self.slash
-            && !menu.items().is_empty()
+        if !self.model.as_ref().is_some_and(EditorModel::composing)
+            && let Some(menu) = &mut self.slash
+            && !menu.items(i18n::current_locale(cx)).is_empty()
         {
             match raw_key {
                 "up" | "down" => {
-                    menu.step(raw_key == "down");
+                    menu.step(raw_key == "down", i18n::current_locale(cx));
                     cx.notify();
                     cx.stop_propagation();
                     return;
