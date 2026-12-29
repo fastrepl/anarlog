@@ -6427,6 +6427,18 @@ msgstr "bu notu kilitlemek"
 msgid "unlock this note"
 msgstr "bu notun kilidini açmak"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlog'u açmak"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "bu notu açmak"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "bu notun klasörünü göstermek"
+
 #: src/application/meeting_schedule.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
 msgstr "Toplantı sohbetini yakalamak için masaüstü erişilebilirlik veri yolu gerekiyor"
@@ -6476,6 +6488,10 @@ msgstr "Yerel veritabanınız denetleniyor. Bu işlem beklenenden uzun sürüyor
 #: src/application/startup.rs
 msgid "Anarlog needs an update"
 msgstr "Anarlog'un güncellenmesi gerekiyor"
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Bu not artık güncellenmiyor. Kaydedilmemiş metni kopyalayın, ardından Anarlog'u yeniden başlatın."
 
 #: src/application/startup.rs
 #: src/main.rs
@@ -7272,6 +7288,10 @@ msgstr "Otomatik özet biçimi"
 #: src/workspace/templates_view.rs
 msgid "Choose template icon"
 msgstr "Şablon simgesini seç"
+
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Klasör simgesini seç"
 
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
@@ -9200,6 +9220,98 @@ msgstr "Varsayılan şablon güncellenemedi: {error}"
 
 msgid "Could not update templates: {error}"
 msgstr "Şablonlar güncellenemedi: {error}"
+
+#: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Not değiştirildiği veya silindiği için başlık kaydedilmedi. “{restore}”, yazdıklarınızın yerine kayıtlı başlığı koyar."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Kayıtlı başlık yüklenemedi. “{restore}”, yazdıklarınızın yerine kayıtlı başlığı koyar."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Başlık kaydedilmedi: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Bir sorun oluştu. Tekrar deneyin."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Bir sorun oluştu. Tekrar denemek için Anarlog'u yeniden başlatın."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Bir sorun oluştu. Kaydedilmemiş metni kopyalayın, ardından Anarlog'u yeniden başlatın."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Bu arada bir şey değiştirildi veya silindi. Kontrol edip tekrar deneyin."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Diskiniz dolu. Biraz yer açıp tekrar deneyin."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog veri klasörünü kullanamıyor. Klasörün izinlerini kontrol edip tekrar deneyin."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Anarlog'un bu sürümü onu okuyamıyor. Anarlog'u güncellemek işe yarayabilir."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Bu notun bu cihazda klasörü yok."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Yazdıklarınız henüz kaydedilmedi. Anarlog'u kapatmadan önce kopyalayın."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Bir sorun oluştu. Bu ayrıntıları kapatıp yeniden açın, ardından tekrar deneyin."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Şablon notunuzda, ancak özetiniz onu kullanmayabilir. Özette yeniden seçebilirsiniz."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Notlarınız açılamadı: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Anarlog'un başka bir kopyası notlarınızı kullanıyor. Onu kapatın, ardından Anarlog'u yeniden açın."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Özet kaldırılamadı: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Diğer sürüm gösterilemedi: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Çakışma çözülemedi: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Belge salt okunur"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Geri yüklemeden önce süren metin girişini tamamlayın."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Geri yükleme sırasında not değişti. Tekrar deneyin."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Not hâlâ yükleniyor."
 
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."

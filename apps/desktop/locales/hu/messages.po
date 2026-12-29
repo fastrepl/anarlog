@@ -7542,6 +7542,18 @@ msgstr "zárolni ezt a jegyzetet"
 msgid "unlock this note"
 msgstr "feloldani ennek a jegyzetnek a zárolását"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "megnyitni az Anarlogot"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "megnyitni ezt a jegyzetet"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "megjeleníteni ennek a jegyzetnek a mappáját"
+
 #: src/application/startup.rs
 msgid "Your data was updated by a newer version of Anarlog, such as Anarlog Nightly, and this version cannot open it yet. Your existing data was left unchanged. Install the latest version of Anarlog, or keep using the newer app until this version catches up."
 msgstr "Az adatait az Anarlog egy újabb verziója, például az Anarlog Nightly frissítette, és ez a verzió még nem tudja megnyitni őket. A meglévő adatai változatlanok maradtak. Telepítse az Anarlog legújabb verzióját, vagy használja továbbra is az újabb alkalmazást, amíg ez a verzió be nem éri."
@@ -7561,6 +7573,10 @@ msgstr "Helyi adatbázis ellenőrzése. Ez a vártnál tovább tart."
 #: src/application/startup.rs
 msgid "Anarlog needs an update"
 msgstr "Az Anarlog frissítésre szorul"
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Ez a jegyzet már nem frissül. Másolja ki a nem mentett szöveget, majd indítsa újra az Anarlogot."
 
 #: src/application/startup.rs
 #: src/main.rs
@@ -8251,6 +8267,10 @@ msgstr "Automatikus összefoglaló formátuma"
 #: src/workspace/templates_view.rs
 msgid "Choose template icon"
 msgstr "Sablonikon kiválasztása"
+
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Mappa ikonjának kiválasztása"
 
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
@@ -9189,6 +9209,98 @@ msgstr "Nem sikerült frissíteni az alapértelmezett sablont: {error}"
 
 msgid "Could not update templates: {error}"
 msgstr "Nem sikerült frissíteni a sablonokat: {error}"
+
+#: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "A jegyzet megváltozott vagy törölték, ezért a cím nem lett mentve. A „{restore}” a beírt szöveget a mentett címre cseréli."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Nem sikerült betölteni a mentett címet. A „{restore}” a beírt szöveget a mentett címre cseréli."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "A cím nem lett mentve: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Hiba történt. Próbálja újra."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Hiba történt. Az újrapróbálkozáshoz indítsa újra az Anarlogot."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Hiba történt. Másolja ki a nem mentett szöveget, majd indítsa újra az Anarlogot."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Közben valami megváltozott vagy törlődött. Nézze meg, majd próbálja újra."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "A lemez megtelt. Szabadítson fel helyet, majd próbálja újra."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Az Anarlog nem tudja használni az adatmappáját. Ellenőrizze a mappa engedélyeit, majd próbálja újra."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Az Anarlognak ez a verziója nem tudja beolvasni. Az Anarlog frissítése segíthet."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Ennek a jegyzetnek nincs mappája ezen az eszközön."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "A beírt szöveg még nincs mentve. Másolja ki, mielőtt bezárja az Anarlogot."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Hiba történt. Zárja be, majd nyissa meg újra ezeket a részleteket, és próbálja újra."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "A sablon benne van a jegyzetben, de az összefoglaló lehet, hogy nem használja. Az összefoglalónál újra kiválaszthatja."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Nem sikerült megnyitni a jegyzeteit: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Az Anarlog egy másik példánya használja a jegyzeteit. Zárja be, majd nyissa meg újra az Anarlogot."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Nem sikerült eltávolítani az összefoglalót: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Nem sikerült megjeleníteni a másik verziót: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Nem sikerült feloldani az ütközést: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "A dokumentum csak olvasható"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Visszaállítás előtt fejezze be a szövegbevitelt."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "A jegyzet megváltozott a visszaállítás közben. Próbálja újra."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "A jegyzet még betöltődik."
 
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
