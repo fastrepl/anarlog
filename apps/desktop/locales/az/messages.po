@@ -1179,6 +1179,15 @@ msgstr "Fotonu dəyişin"
 msgid "Change speaker"
 msgstr "Danışanı dəyişin"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Danışan: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Danışan {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Sinxronlaşdırmanı davam etdirənə qədər dəyişikliklər bu cihazda qalır."

@@ -1151,6 +1151,15 @@ msgstr "Byt foto"
 msgid "Change speaker"
 msgstr "Byt talare"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Talare: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Talare {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Ändringar stannar på den här enheten tills du återupptar synkroniseringen."

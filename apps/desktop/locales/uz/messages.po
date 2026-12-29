@@ -1187,6 +1187,15 @@ msgstr "Rasmni o'zgartirish"
 msgid "Change speaker"
 msgstr "So'zlovchini o'zgartirish"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "So'zlovchi: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "So'zlovchi {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Sinxronlashni davom ettirmaguningizcha o'zgarishlar shu qurilmada qoladi."

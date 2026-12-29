@@ -999,6 +999,15 @@ msgstr "Imaginem mutare"
 msgid "Change speaker"
 msgstr "Locutorem mutare"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Locutor: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Locutor {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Mutationes in hoc instrumento manent donec synchronizationem iterum incipias."

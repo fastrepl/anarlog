@@ -999,6 +999,15 @@ msgstr "Aldatu argazkia"
 msgid "Change speaker"
 msgstr "Aldatu hizlaria"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Hizlaria: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "{number}. hizlaria"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Aldaketak gailu honetan geratuko dira sinkronizazioari berrekin arte."

@@ -1187,6 +1187,15 @@ msgstr "Cheñch ar poltred"
 msgid "Change speaker"
 msgstr "Cheñch komzer"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Komzer: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Komzer {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Chom a ra ar c'hemmoù war an trevnad-mañ betek ma adkrogit gant ar goubredañ."

@@ -1143,6 +1143,15 @@ msgstr "Skift foto"
 msgid "Change speaker"
 msgstr "Skift taler"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Taler: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Taler {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Ændringer bliver på denne enhed, indtil du genoptager synkroniseringen."

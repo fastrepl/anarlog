@@ -1179,6 +1179,15 @@ msgstr "Broyt mynd"
 msgid "Change speaker"
 msgstr "Broyt talara"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Talari: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Talari {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Broytingar verða verandi á hesi eindini, til tú heldur fram við samstilling."

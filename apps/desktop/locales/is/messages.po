@@ -1187,6 +1187,15 @@ msgstr "Skipta um mynd"
 msgid "Change speaker"
 msgstr "Skipta um mælanda"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Mælandi: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Mælandi {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Breytingar verða aðeins á þessu tæki þar til þú heldur samstillingu áfram."

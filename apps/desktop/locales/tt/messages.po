@@ -1143,6 +1143,15 @@ msgstr "Фотоны алыштыру"
 msgid "Change speaker"
 msgstr "Сөйләүчене үзгәртү"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Сөйләүче: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Сөйләүче {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Синхронлаштыруны дәвам иткәнче үзгәрешләр шушы җайланмада кала."

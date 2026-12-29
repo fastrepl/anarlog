@@ -1758,6 +1758,15 @@ msgstr "Змінити фото"
 msgid "Change speaker"
 msgstr "Змінити мовця"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Мовець: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Мовець {number}"
+
 #: src/workspace/edit_review.rs
 msgid "Changes from chat"
 msgstr "Зміни з чату"
