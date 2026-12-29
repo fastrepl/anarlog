@@ -1575,6 +1575,7 @@ impl NoteView {
         {
             return;
         }
+        self.removing_summary = None;
         let placeholder = crate::i18n::t("Search templates...", cx);
         let search = cx.new(|cx| TextInput::new(placeholder, cx).inline());
         let subscription = cx.subscribe(&search, |this, _, event, cx| match event {
@@ -1610,7 +1611,11 @@ impl NoteView {
 
     fn choose_template(&mut self, template: Option<Arc<str>>, cx: &mut Context<Self>) {
         self.picker = None;
-        if let Some(NoteTabTarget(document)) = self.active_summary_document() {
+        if let Some(NoteTabTarget(document)) = self.active_summary_document()
+            && !document
+                .as_ref()
+                .is_some_and(|document| self.summary_unstored(&document.0, cx))
+        {
             self.generate_summary(document, Some(template.map(|id| id.to_string())), cx);
         }
         cx.notify();
