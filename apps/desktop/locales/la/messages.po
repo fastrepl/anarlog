@@ -11097,6 +11097,14 @@ msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Schedae fixae limitem 64 KiB excedunt."
 
 #: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Schedae tuae fixae onerari non potuerunt. Index servatus legi non potest; itaque immutatus relictus est."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Schedae tuae fixae onerari non potuerunt. Anarlog iterum incipe ut denuo coneris."
+
+#: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
 msgstr "Schedae fixae limitem legendi excedunt; data servata retenta sunt."
 

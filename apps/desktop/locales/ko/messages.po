@@ -9516,6 +9516,14 @@ msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "고정된 탭이 64 KiB 한도를 초과해요."
 
 #: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "고정된 탭을 불러오지 못했어요. 저장된 목록을 읽을 수 없어서 그대로 두었어요."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "고정된 탭을 불러오지 못했어요. 다시 시도하려면 Anarlog를 다시 시작하세요."
+
+#: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
 msgstr "고정된 탭이 읽기 한도를 초과해요. 저장된 데이터는 유지돼요."
 

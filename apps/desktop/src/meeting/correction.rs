@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 
-use desktop_runtime::{CancellationToken, Result, RuntimeHandle};
+use desktop_runtime::{CancellationToken, MAX_DOCUMENT_BYTES, Result, RuntimeHandle};
 use serde_json::{Value, json};
 
 use super::{context::markdown, model::failure, store, tools::Review};
+use crate::editor::{document::Document, title::ensure_first_line_title};
 
 pub struct Request {
     pub explicit_session: bool,
@@ -309,6 +310,145 @@ fn replace_text(value: &str, old: &str, new: &str) -> (String, usize) {
     }
 }
 
+fn replace_occurrences(node: &mut Value, old: &str, new: &str, chosen: &[usize], seen: &mut usize) {
+    if node["type"] == "table" {
+        return;
+    }
+    if let Some(Value::String(text)) = node.get_mut("text") {
+        let mut next = String::with_capacity(text.len());
+        let mut cursor = 0;
+        for (at, _) in text.match_indices(old) {
+            if chosen.binary_search(seen).is_ok() {
+                next.push_str(&text[cursor..at]);
+                next.push_str(new);
+                cursor = at + old.len();
+            }
+            *seen += 1;
+        }
+        next.push_str(&text[cursor..]);
+        *text = next;
+    }
+    for child in node
+        .get_mut("content")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        replace_occurrences(child, old, new, chosen, seen);
+    }
+}
+
+fn edit_in_place(
+    body: &str,
+    current: &str,
+    replaced: &str,
+    old: &str,
+    new: &str,
+) -> Option<String> {
+    let shared: usize = old
+        .chars()
+        .zip(new.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum();
+    let document: Value = serde_json::from_str(body).ok()?;
+    let markup = |text: &str| {
+        text.chars()
+            .filter(|c| "*_`[]()".contains(*c))
+            .collect::<String>()
+    };
+    if markup(old) != markup(new)
+        && anlg_tiptap::md_to_tiptap_json(current).as_ref() == Ok(&document)
+    {
+        return None;
+    }
+    let widen: [fn(char) -> bool; 3] = [|_| true, word_char, |c| !c.is_whitespace()];
+    widen.into_iter().find_map(|widen| {
+        let start = old[..shared].trim_end_matches(widen).len();
+        let tail: usize = old[start..]
+            .chars()
+            .rev()
+            .zip(new[start..].chars().rev())
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a.len_utf8())
+            .sum();
+        let kept = old[old.len() - tail..].trim_start_matches(widen).len();
+        let from = &old[start..old.len() - kept];
+        let to = &new[start..new.len() - kept];
+        let plain = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": to}]}]});
+        let split = from.chars().next()?.len_utf8();
+        if anlg_tiptap::md_to_tiptap_json(to) != Ok(plain) {
+            return None;
+        }
+        let matches = current
+            .match_indices(old)
+            .map(|(at, _)| at + start)
+            .collect::<Vec<_>>();
+        let chosen = current
+            .match_indices(from)
+            .enumerate()
+            .filter(|(_, (at, _))| matches.binary_search(at).is_ok())
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let edit = |to: &str, expected: &str| {
+            let mut next = document.clone();
+            replace_occurrences(&mut next, from, to, &chosen, &mut 0);
+            (anlg_tiptap::tiptap_json_to_md(&next).as_deref() == Ok(expected)).then_some(next)
+        };
+        let marked = format!("{}\u{fdd0}{}", &from[..split], &from[split..]);
+        let marked_old = format!("{}{marked}{}", &old[..start], &old[old.len() - kept..]);
+        edit(&marked, &current.replace(old, &marked_old))?;
+        edit(to, replaced)
+            .map(|next| next.to_string())
+            .filter(|next| next.len() <= MAX_DOCUMENT_BYTES)
+    })
+}
+
+fn is_title_block(node: &Value) -> bool {
+    matches!(node["type"].as_str(), Some("paragraph" | "heading"))
+}
+
+fn is_blank_block(node: &Value) -> bool {
+    is_title_block(node)
+        && node.as_object().is_some_and(|fields| {
+            fields.iter().all(|(name, value)| match name.as_str() {
+                "type" => true,
+                "content" => value.as_array().is_some_and(Vec::is_empty),
+                "attrs" => value.as_object().is_some_and(|attrs| {
+                    attrs.iter().all(|(name, value)| {
+                        node["type"] == "heading" && name == "level" && value.is_u64()
+                    })
+                }),
+                _ => false,
+            })
+        })
+}
+
+fn repair_title_block(body: String) -> String {
+    let opens = |body: &str| Document::parse(body.into()).is_ok();
+    if opens(&body) {
+        return body;
+    }
+    let Ok(mut document) = serde_json::from_str::<Value>(&body) else {
+        return body;
+    };
+    if let Some(children) = document
+        .pointer_mut("/content/0")
+        .filter(|block| is_title_block(block))
+        .and_then(|block| block.get_mut("content"))
+        .and_then(Value::as_array_mut)
+    {
+        children.retain(|child| !is_blank_block(child));
+    }
+    let repaired = document.to_string();
+    if opens(&repaired) { repaired } else { body }
+}
+
+fn opens(body: &str, title: &str) -> bool {
+    let titled = ensure_first_line_title(body, title);
+    Document::parse(titled.as_deref().unwrap_or(body).into()).is_ok()
+}
+
 fn keywords(terms: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut seen = HashSet::new();
     terms
@@ -465,6 +605,10 @@ pub async fn apply(
         edit_summary = false;
     }
 
+    let title_change = edit_summary
+        .then(|| replace_exact(&title, &old, &new))
+        .filter(|(next, count)| *count > 0 && *next != title);
+    let next_title = title_change.as_ref().map_or(&title, |(next, _)| next);
     let mut summary_changes = Vec::new();
     let mut summary_updates = Vec::new();
     let mut sections = Vec::new();
@@ -482,9 +626,14 @@ pub async fn apply(
             if count == 0 {
                 continue;
             }
-            let next = anlg_tiptap::md_to_tiptap_json(&replaced)
-                .map_err(failure)?
-                .to_string();
+            let next = match edit_in_place(&text(row, "body"), &current, &replaced, &old, &new)
+                .filter(|next| opens(next, next_title))
+            {
+                Some(next) => repair_title_block(next),
+                None => anlg_tiptap::md_to_tiptap_json(&replaced)
+                    .map_err(failure)?
+                    .to_string(),
+            };
             summary_updates.push((
                 text(row, "id"),
                 text(row, "body"),
@@ -538,10 +687,6 @@ pub async fn apply(
             ));
         }
     }
-    let title_change = edit_summary
-        .then(|| replace_exact(&title, &old, &new))
-        .filter(|(next, count)| *count > 0 && *next != title);
-
     if summary_changes.is_empty() && transcript_changes.is_empty() && title_change.is_none() {
         return Ok(json!({
             "status": "not_found",
@@ -1218,6 +1363,227 @@ mod tests {
         .await
         .unwrap();
         (text(&row[0], "session_id"), text(&row[0], "body"))
+    }
+
+    async fn correct(runtime: &RuntimeHandle, old: &str, new: &str) -> Value {
+        let execute = crate::meeting::tools::executor(runtime.clone(), Default::default(), None);
+        let mut result = execute(
+            MeetingTool::ApplySessionCorrection {
+                session_id: None,
+                target: Some("summary".into()),
+                enhanced_note_id: None,
+                old_text: old.into(),
+                new_text: new.into(),
+                dictionary_terms: vec![],
+            },
+            ToolContext {
+                session: Some("open".into()),
+                ..Default::default()
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["status"], "applied", "{result}");
+        result["summaryChanges"][0]["replacements"].take()
+    }
+
+    #[tokio::test]
+    async fn correcting_a_summary_changes_only_the_matching_text() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("in-place.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(&runtime, "INSERT INTO sessions (id) VALUES ('open')").await;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, body) VALUES ('summary', 'open', 'summary', '{"type":"doc","content":[
+            {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Plan"}]},
+            {"type":"paragraph","content":[{"type":"text","text":"Budget:","marks":[{"type":"bold"}]},{"type":"text","text":" 10k, was 10k"}]},
+            {"type":"image","attrs":{"src":"https://example.invalid/a.png","alt":"a","attachmentId":"image"}},
+            {"type":"paragraph","content":[{"type":"text","text":"Read this!"},{"type":"text","text":"site","marks":[{"type":"link","attrs":{"href":"https://example.invalid/a_b"}}]},{"type":"text","text":" <c> "},{"type":"text","text":"now","marks":[{"type":"highlight"}]}]},
+            {"type":"table","content":[{"type":"tableRow","content":[{"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"10k"}]}]}]}]},
+            {"type":"fileAttachment","attrs":{"name":"agenda.pdf","attachmentId":"file"}},
+            {"type":"taskList","content":[{"type":"taskItem","attrs":{"taskId":"task","status":"in_progress"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Budget: 10k"}]}]}]}
+        ]}')"#).await;
+        let mut expected: Value = serde_json::from_str(&summary(&runtime).await.1).unwrap();
+        for (old, new, count, path, text) in [
+            (
+                "**Budget:** 10k",
+                "**Budget:** 12k",
+                1,
+                "/content/1/content/1/text",
+                " 12k, was 10k",
+            ),
+            (
+                "Budget: 10k",
+                "Budget: 12k",
+                1,
+                "/content/6/content/0/content/0/content/0/text",
+                "Budget: 12k",
+            ),
+        ] {
+            assert_eq!(correct(&runtime, old, new).await, count);
+            *expected.pointer_mut(path).unwrap() = json!(text);
+            let stored: Value = serde_json::from_str(&summary(&runtime).await.1).unwrap();
+            assert_eq!(stored, expected);
+        }
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn correcting_a_summary_that_cannot_be_opened_still_repairs_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("repair.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('open', 'Plan 10k')",
+        )
+        .await;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, body) VALUES ('summary', 'open', 'summary', '{"type":"doc","content":[{"type":"text","text":"Budget is 10k"},{"type":"paragraph","content":[{"type":"text","text":"Last line"}]}]}')"#).await;
+        assert!(!opens(&summary(&runtime).await.1, "Plan 10k"));
+        assert_eq!(correct(&runtime, "10k", "12k").await, 1);
+        let stored = summary(&runtime).await.1;
+        assert!(opens(&stored, "Plan 12k"), "{stored}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&stored).unwrap(),
+            json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Budget is 12kLast line"}]}]})
+        );
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn correcting_a_summary_with_a_damaged_title_line_lets_it_open_under_any_title() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("title-line.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('open', 'Plan 10k')",
+        )
+        .await;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, body) VALUES ('summary', 'open', 'summary', '{"type":"doc","content":[
+            {"type":"paragraph","content":[{"type":"text","text":"Plan 10k"},{"type":"paragraph"}]},
+            {"type":"fileAttachment","attrs":{"name":"agenda.pdf","attachmentId":"file"}}
+        ]}')"#).await;
+        assert_eq!(correct(&runtime, "10k", "12k").await, 1);
+        let stored = summary(&runtime).await.1;
+        assert_eq!(
+            serde_json::from_str::<Value>(&stored).unwrap(),
+            json!({"type": "doc", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "Plan 12k"}]},
+                {"type": "fileAttachment", "attrs": {"name": "agenda.pdf", "attachmentId": "file"}},
+            ]})
+        );
+        for title in ["Plan 10k", "Plan 12k", "Renamed", ""] {
+            assert!(opens(&stored, title), "{title}");
+        }
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn repairing_a_title_line_keeps_everything_but_blank_blocks() {
+        let body = |kind: &str, child: Value| {
+            json!({"type": "doc", "content": [{"type": kind, "content": [child]}]}).to_string()
+        };
+        for blank in [
+            json!({"type": "paragraph", "attrs": {}, "content": []}),
+            json!({"type": "heading", "attrs": {"level": 2}}),
+        ] {
+            assert_eq!(
+                serde_json::from_str::<Value>(&repair_title_block(body("heading", blank))).unwrap(),
+                json!({"type": "doc", "content": [{"type": "heading", "content": []}]})
+            );
+        }
+        for (kind, kept) in [
+            (
+                "paragraph",
+                json!({"type": "paragraph", "content": [{"type": "text", "text": "Plan"}]}),
+            ),
+            ("paragraph", json!({"type": "paragraph", "content": "Plan"})),
+            ("paragraph", json!({"type": "paragraph", "text": "Plan"})),
+            (
+                "paragraph",
+                json!({"type": "paragraph", "attrs": {"id": "block"}}),
+            ),
+            (
+                "paragraph",
+                json!({"type": "heading", "attrs": {"level": 1, "id": "block"}}),
+            ),
+            (
+                "paragraph",
+                json!({"type": "image", "attrs": {"attachmentId": "image"}}),
+            ),
+            ("bulletList", json!({"type": "paragraph"})),
+        ] {
+            let body = body(kind, kept);
+            assert_eq!(repair_title_block(body.clone()), body);
+        }
+    }
+
+    #[test]
+    fn replacements_that_add_formatting_still_go_through_markdown() {
+        let body = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Budget is 10k"}]}]}"#;
+        let edit = |new: &str| {
+            edit_in_place(
+                body,
+                "Budget is 10k\n",
+                &format!("Budget is {new}\n"),
+                "10k",
+                new,
+            )
+        };
+        assert!(edit("12k").is_some());
+        assert!(edit("**12k**").is_none());
+    }
+
+    #[tokio::test]
+    async fn completed_formatting_is_applied_only_when_nothing_else_is_lost() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("formatting.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(&runtime, "INSERT INTO sessions (id) VALUES ('open')").await;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, body) VALUES ('summary', 'open', 'summary', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"*10k"}]}]}')"#).await;
+        assert_eq!(correct(&runtime, "*10k", "*12k*").await, 1);
+        assert_eq!(
+            serde_json::from_str::<Value>(&summary(&runtime).await.1).unwrap(),
+            json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "12k", "marks": [{"type": "italic"}]}]}]})
+        );
+        sql(&runtime, r#"UPDATE session_documents SET body = '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"*10k"}]},{"type":"fileAttachment","attrs":{"name":"agenda.pdf","attachmentId":"file"}}]}' WHERE id = 'summary'"#).await;
+        assert_eq!(correct(&runtime, "*10k", "*12k*").await, 1);
+        assert_eq!(
+            serde_json::from_str::<Value>(&summary(&runtime).await.1).unwrap(),
+            json!({"type": "doc", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "*12k*"}]},
+                {"type": "fileAttachment", "attrs": {"name": "agenda.pdf", "attachmentId": "file"}},
+            ]})
+        );
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn a_repeated_word_is_never_edited_somewhere_else() {
+        let hidden = r#"{"type":"unknown","content":[{"type":"text","text":"ha"}]},"#;
+        let edit = |hidden: &str| {
+            let body = format!(
+                r#"{{"type":"doc","content":[{hidden}{{"type":"paragraph","content":[{{"type":"text","text":"ha "}},{{"type":"text","text":"ha","marks":[{{"type":"highlight"}}]}},{{"type":"text","text":"."}}]}}]}}"#
+            );
+            edit_in_place(&body, "ha ha.\n", "ha ha ha.\n", "ha.", "ha ha.")
+        };
+        let next: Value = serde_json::from_str(&edit("").unwrap()).unwrap();
+        assert_eq!(next["content"][0]["content"][0]["text"], "ha ");
+        assert_eq!(next["content"][0]["content"][1]["text"], "ha ha");
+        assert!(edit(hidden).is_none());
     }
 
     #[tokio::test]

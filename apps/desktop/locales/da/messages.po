@@ -9864,6 +9864,14 @@ msgstr "Fastgjorte faner er stadig ved at blive gemt. Prøv at slutte igen, når
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Fastgjorte faner overskrider grænsen på 64 KiB."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Dine fastgjorte faner kunne ikke indlæses. Den gemte liste kan ikke læses, så den er ikke ændret."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Dine fastgjorte faner kunne ikke indlæses. Genstart Anarlog for at prøve igen."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
