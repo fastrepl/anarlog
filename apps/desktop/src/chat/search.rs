@@ -133,6 +133,7 @@ pub struct MentionItem {
     pub id: String,
     pub kind: MentionKind,
     pub label: String,
+    pub unnamed: bool,
 }
 
 fn interleave(lists: Vec<Vec<MentionItem>>) -> Vec<MentionItem> {
@@ -271,6 +272,40 @@ async fn stored_titles(
         .collect())
 }
 
+async fn mark_unnamed(
+    runtime: &RuntimeHandle,
+    items: &mut [MentionItem],
+    cancel: CancellationToken,
+) -> Result<()> {
+    let placeholder = |item: &MentionItem| match item.kind {
+        MentionKind::Session => item.label == "Untitled",
+        MentionKind::Human => item.label == "Unknown",
+        MentionKind::Organization => item.label == "Unknown Organization",
+        MentionKind::Folder => false,
+    };
+    let ids = items
+        .iter()
+        .filter(|item| placeholder(item))
+        .map(|item| item.id.as_str())
+        .collect::<Vec<_>>();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let stored = match stored_titles(runtime, json!(ids).to_string(), cancel).await {
+        Ok(stored) => stored,
+        Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+        Err(error) => {
+            tracing::debug!(%error, "unnamed mentions could not be checked; showing them as indexed");
+            return Ok(());
+        }
+    };
+    for item in items {
+        item.unnamed = placeholder(item)
+            && stored.contains(&(item.kind.key().into(), item.id.clone(), String::new()));
+    }
+    Ok(())
+}
+
 pub fn mentions(
     runtime: &RuntimeHandle,
     search_query: String,
@@ -294,6 +329,7 @@ pub fn mentions(
                     id: path.clone(),
                     kind: MentionKind::Folder,
                     label: path,
+                    unnamed: false,
                 })
                 .collect();
             let hits = match readable_hits(
@@ -308,7 +344,7 @@ pub fn mentions(
                         ..SearchOptions::default()
                     },
                 },
-                cancel,
+                cancel.clone(),
             )
             .await
             {
@@ -340,12 +376,14 @@ pub fn mentions(
                     id: hit.document.id,
                     kind,
                     label: hit.document.title,
+                    unnamed: false,
                 });
             }
             let mut lists = vec![folders];
             lists.extend(groups);
             let mut items = interleave(lists);
             items.truncate(MENTIONS);
+            mark_unnamed(&runtime, &mut items, cancel).await?;
             return Ok(items);
         }
         let mut lists = runtime
@@ -358,7 +396,12 @@ pub fn mentions(
                             .into_iter()
                             .filter_map(|(id, label, kind)| {
                                 let kind = MentionKind::parse(&kind)?;
-                                Some(MentionItem { id, kind, label })
+                                Some(MentionItem {
+                                    id,
+                                    kind,
+                                    label,
+                                    unnamed: false,
+                                })
                             })
                             .collect(),
                     );
@@ -374,6 +417,7 @@ pub fn mentions(
                     id: path.clone(),
                     kind: MentionKind::Folder,
                     label: path,
+                    unnamed: false,
                 })
                 .collect(),
         );
@@ -422,6 +466,7 @@ mod tests {
             id: id.into(),
             kind,
             label: id.into(),
+            unnamed: false,
         };
         let items = interleave(vec![
             vec![
