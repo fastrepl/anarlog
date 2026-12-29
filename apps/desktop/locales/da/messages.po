@@ -3545,6 +3545,14 @@ msgstr "Filen {file} er for stor til at åbne som en note, så den blev ikke imp
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Filen {file} er for stor til at åbne som en note, så intet blev importeret. Del den op i mindre filer, og importer igen."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Filen {file} har lister eller citater, der er indlejret for dybt til, at den kan åbnes som en note, så den blev ikke importeret. Brug færre indlejrede niveauer, og importer igen."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Filen {file} har lister eller citater, der er indlejret for dybt til, at den kan åbnes som en note, så intet blev importeret. Brug færre indlejrede niveauer, og importer igen."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Der blev ikke fundet nogen matchende kontakt i {providers}."
@@ -8250,6 +8258,10 @@ msgstr "Noten kunne ikke flyttes: {error}"
 msgid "Could not open event: {error}"
 msgstr "Begivenheden kunne ikke åbnes: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Begivenhedens note kunne ikke lægges i mappen: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Destinationen kunne ikke åbnes. Den aktuelle fane er uændret."
 
@@ -8400,6 +8412,10 @@ msgstr "Din disk er fuld. Frigør noget plads, og prøv igen."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog kan ikke bruge sin datamappe. Tjek mappens tilladelser, og prøv igen."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog kan ikke læse denne begivenhed. Opret en ny note i stedet."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

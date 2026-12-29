@@ -3589,6 +3589,14 @@ msgstr "Skedari {file} është tepër i madh për t'u hapur si shënim, ndaj nuk
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Skedari {file} është tepër i madh për t'u hapur si shënim, ndaj nuk u importua asgjë. Ndaje në skedarë më të vegjël, pastaj importo përsëri."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Skedari {file} ka tepër nivele listash ose citimesh brenda njëri-tjetrit për t'u hapur si shënim, ndaj nuk u importua. Përdor më pak nivele, pastaj importo përsëri."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Skedari {file} ka tepër nivele listash ose citimesh brenda njëri-tjetrit për t'u hapur si shënim, ndaj nuk u importua asgjë. Përdor më pak nivele, pastaj importo përsëri."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Nuk u gjet asnjë kontakt që përputhet te {providers}."
@@ -7455,6 +7463,10 @@ msgstr "Shënimi nuk u zhvendos dot: {error}"
 msgid "Could not open event: {error}"
 msgstr "Ngjarja nuk u hap dot: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Shënimi i ngjarjes nuk u vendos dot në dosje: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Destinacioni nuk u hap dot. Skeda aktuale nuk ndryshoi."
 
@@ -7621,6 +7633,10 @@ msgstr "Disku yt është plot. Liro pak hapësirë, pastaj provo përsëri."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog nuk mund ta përdorë dosjen e tij të të dhënave. Kontrollo lejet e dosjes, pastaj provo përsëri."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog nuk mund ta lexojë këtë ngjarje. Krijo një shënim të ri në vend të saj."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

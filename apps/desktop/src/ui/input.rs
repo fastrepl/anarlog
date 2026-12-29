@@ -495,6 +495,7 @@ pub struct TextInput {
     fill: bool,
     paragraph_gap: Pixels,
     scroll_y: Pixels,
+    content_height: Pixels,
     viewport_height: Pixels,
     viewport_bounds: Option<Bounds<Pixels>>,
     reveal: bool,
@@ -538,6 +539,7 @@ impl TextInput {
             fill: false,
             paragraph_gap: px(0.),
             scroll_y: px(0.),
+            content_height: px(0.),
             viewport_height: px(0.),
             viewport_bounds: None,
             reveal: false,
@@ -1075,7 +1077,7 @@ impl TextInput {
         let Some(bounds) = self.viewport_bounds else {
             return false;
         };
-        let content = self.multiline_content_height();
+        let content = self.content_height;
         let max_scroll = (content - bounds.size.height).max(px(0.));
         if max_scroll <= px(0.) {
             return false;
@@ -1638,16 +1640,6 @@ impl TextInput {
         }
     }
 
-    fn multiline_content_height(&self) -> Pixels {
-        let (Some((_, first_origin, _)), Some((_, last_origin, last_line))) =
-            (self.rows.first(), self.rows.last())
-        else {
-            return self.line_height;
-        };
-        (last_origin.y + last_line.size(self.line_height).height - first_origin.y)
-            .max(self.line_height)
-    }
-
     fn prepaint_single_line(
         &mut self,
         bounds: Bounds<Pixels>,
@@ -2004,7 +1996,7 @@ impl TextInput {
         if self.rows.is_empty() {
             return;
         }
-        let content = self.multiline_content_height();
+        let content = self.content_height;
         let viewport = self.viewport_height;
         if content <= viewport {
             return;
@@ -2080,6 +2072,9 @@ impl TextInput {
         } else {
             (top - self.paragraph_gap).max(line_height)
         };
+        let scale = window.scale_factor();
+        let content = px((content.as_f32() * scale).ceil() / scale);
+        self.content_height = content;
         self.rows = rows;
         if std::mem::take(&mut self.reveal)
             && self.focus.is_focused(window)
@@ -2123,7 +2118,7 @@ impl TextInput {
         let selected = self.buffer.selection();
         let mut mask = ContentMask { bounds };
         if self.breadcrumb {
-            let below = self.multiline_content_height() - self.scroll_y - bounds.size.height;
+            let below = self.content_height - self.scroll_y - bounds.size.height;
             let room = |at_edge: bool| if at_edge { line_height } else { px(0.) };
             mask.bounds = bounds.extend(gpui::Edges {
                 top: room(self.scroll_y < px(1.)),
@@ -3428,6 +3423,68 @@ mod tests {
                     "visual_row_x mismatch on row {} at byte {byte}",
                     row.row_ix
                 );
+            }
+        }
+    }
+
+    struct Page(Entity<TextInput>, Pixels, gpui::ScrollHandle);
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .id("page")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.2)
+                .line_height(self.1)
+                .child(div().pt(px(100.)).child(self.0.clone()))
+                .child(div().h(px(1000.)))
+        }
+    }
+
+    #[gpui::test]
+    fn scrolling_over_an_input_moves_the_page_unless_the_input_has_more_text(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        for (scale, line_height, text, overflow) in [
+            (3., 35., "One line", 0.),
+            (1.25, 24., "One\nTwo\nThree\nFour", 0.),
+            (1.5 * 1.1, 20., "One line", 0.),
+            (3., 35., "One\nTwo\nThree\nFour\nFive\nSix", 70.),
+        ] {
+            let input = cx.new(|cx| {
+                let mut input = TextInput::new("", cx).inline().multiline().rows(1, Some(4));
+                input.set_text(text.into(), cx);
+                input
+            });
+            let page = gpui::ScrollHandle::new();
+            let (_, cx) =
+                cx.add_window_view(|_, _| Page(input.clone(), px(line_height), page.clone()));
+            cx.simulate_resize(size(px(300.), px(300.)));
+            cx.simulate_scale_factor_change(scale);
+            let mut scroll = |delta: f32| {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                let position = input.read_with(cx, |input, _| input.viewport_bounds.unwrap());
+                cx.simulate_event(ScrollEvent {
+                    position: position.center(),
+                    delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-delta))),
+                    ..Default::default()
+                });
+                (
+                    page.offset().y,
+                    input.read_with(cx, |input, _| input.scroll_y),
+                )
+            };
+            if overflow > 0. {
+                assert_eq!(scroll(1.), (px(0.), px(1.)));
+                assert_eq!(scroll(overflow), (px(0.), px(overflow)));
+            }
+            let mut before = px(0.);
+            for _ in 0..(90. * scale) as usize {
+                let (after, _) = scroll(1. / scale);
+                assert!(after < before, "{text:?} at {scale}x stopped at {before:?}");
+                before = after;
             }
         }
     }

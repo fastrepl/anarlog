@@ -3589,6 +3589,14 @@ msgstr "Re vras eo ar restr {file} evit bezañ digoret evel un notenn, setu n'eo
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Re vras eo ar restr {file} evit bezañ digoret evel un notenn, setu n'eus bet enporzhiet netra. Rannit anezhi e restroù bihanoc'h, ha goude-se enporzhiit adarre."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Re a liveoù rolloù pe arroudoù an eil e-barzh egile a zo er restr {file} evit bezañ digoret evel un notenn, setu n'eo ket bet enporzhiet. Lakait nebeutoc'h a liveoù, ha goude-se enporzhiit adarre."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Re a liveoù rolloù pe arroudoù an eil e-barzh egile a zo er restr {file} evit bezañ digoret evel un notenn, setu n'eus bet enporzhiet netra. Lakait nebeutoc'h a liveoù, ha goude-se enporzhiit adarre."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "N'eus bet kavet darempred ebet a glot e {providers}."
@@ -9151,6 +9159,10 @@ msgid "Could not open event: {error}"
 msgstr "N'eus ket bet gallet digeriñ an darvoud: {error}"
 
 #: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "N'eus ket bet gallet renkañ notenn an darvoud: {error}"
+
+#: src/workspace/calendar.rs
 #: src/workspace/open_note/meeting_info.rs
 msgid "Default template"
 msgstr "Patrom dre ziouer"
@@ -9473,6 +9485,10 @@ msgstr "Leun eo ho pladenn. Dieubit un tamm plas ha goude-se esaeit adarre."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "N'hall ket Anarlog implijout e deuliad roadennoù. Gwiriit aotreoù an teuliad ha goude-se esaeit adarre."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "N'hall ket Anarlog lenn an darvoud-mañ. Krouit un notenn nevez kentoc'h."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

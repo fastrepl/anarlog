@@ -1,6 +1,9 @@
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{
+    Alignment, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd,
+    TextMergeStream,
+};
 
-use super::utils::{escape_typst_literal, escape_typst_string};
+use super::utils::{escape_typst_literal, escape_typst_string, escape_typst_text, open_typst_link};
 
 fn heading_level_to_equals(level: HeadingLevel) -> &'static str {
     match level {
@@ -26,13 +29,14 @@ pub fn markdown_to_typst(md: &str) -> String {
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
-    let parser = Parser::new_ext(md, options);
+    let parser = TextMergeStream::new(Parser::new_ext(md, options));
     let mut result = String::new();
     let mut list_stack: Vec<Option<u64>> = Vec::new();
     let mut table_alignments: Vec<Alignment> = Vec::new();
     let mut table_column: usize = 0;
     let mut in_table_header = false;
     let mut in_code_block = false;
+    let mut link_depth = 0;
     let mut code_block_close = String::from("\", block: true)");
 
     for event in parser {
@@ -48,18 +52,33 @@ pub fn markdown_to_typst(md: &str) -> String {
             Event::End(TagEnd::Paragraph) => {
                 result.push_str("\n\n");
             }
-            Event::Start(Tag::Strong) => result.push('*'),
-            Event::End(TagEnd::Strong) => result.push('*'),
-            Event::Start(Tag::Emphasis) => result.push('_'),
-            Event::End(TagEnd::Emphasis) => result.push('_'),
+            Event::Start(Tag::Strong) => result.push_str("#strong["),
+            Event::End(TagEnd::Strong) => result.push(']'),
+            Event::Start(Tag::Emphasis) => result.push_str("#emph["),
+            Event::End(TagEnd::Emphasis) => result.push(']'),
             Event::Start(Tag::Strikethrough) => result.push_str("#strike["),
             Event::End(TagEnd::Strikethrough) => result.push(']'),
-            Event::Start(Tag::Link { dest_url, .. }) => {
-                result.push_str("#link(\"");
-                result.push_str(&escape_typst_literal(&dest_url));
-                result.push_str("\")[");
+            Event::Start(Tag::Link {
+                link_type,
+                dest_url,
+                ..
+            }) => {
+                if link_depth == 0 {
+                    let scheme = if link_type == LinkType::Email {
+                        "mailto:"
+                    } else {
+                        ""
+                    };
+                    result.push_str(&open_typst_link(&format!("{scheme}{dest_url}")));
+                }
+                link_depth += 1;
             }
-            Event::End(TagEnd::Link) => result.push(']'),
+            Event::End(TagEnd::Link) => {
+                link_depth -= 1;
+                if link_depth == 0 {
+                    result.push(']');
+                }
+            }
             Event::Start(Tag::List(start_num)) => {
                 list_stack.push(start_num);
             }
@@ -173,6 +192,8 @@ pub fn markdown_to_typst(md: &str) -> String {
             Event::Text(text) => {
                 if in_code_block {
                     result.push_str(&escape_typst_literal(&text));
+                } else if link_depth > 0 {
+                    result.push_str(&escape_typst_text(&text));
                 } else {
                     result.push_str(&escape_typst_string(&text));
                 }

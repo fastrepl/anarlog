@@ -3581,6 +3581,14 @@ msgstr "Mae'r ffeil {file} yn rhy fawr i'w hagor fel nodyn, felly ni chafodd ei 
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Mae'r ffeil {file} yn rhy fawr i'w hagor fel nodyn, felly ni chafodd dim ei fewnforio. Rhannwch hi'n ffeiliau llai, yna mewnforiwch eto."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Mae rhestrau neu ddyfyniadau'r ffeil {file} wedi'u nythu'n rhy ddwfn iddi gael ei hagor fel nodyn, felly ni chafodd ei mewnforio. Defnyddiwch lai o lefelau nythu, yna mewnforiwch eto."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Mae rhestrau neu ddyfyniadau'r ffeil {file} wedi'u nythu'n rhy ddwfn iddi gael ei hagor fel nodyn, felly ni chafodd dim ei fewnforio. Defnyddiwch lai o lefelau nythu, yna mewnforiwch eto."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Ni chanfuwyd cyswllt sy'n cyfateb yn {providers}."
@@ -9234,6 +9242,10 @@ msgid "Could not open event: {error}"
 msgstr "Doedd dim modd agor y digwyddiad: {error}"
 
 #: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Doedd dim modd rhoi nodyn y digwyddiad mewn ffolder: {error}"
+
+#: src/workspace/calendar.rs
 #: src/workspace/open_note/meeting_info.rs
 msgid "Default template"
 msgstr "Templed diofyn"
@@ -9578,6 +9590,10 @@ msgstr "Mae eich disg yn llawn. Rhyddhewch le, yna rhowch gynnig arall arni."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "All Anarlog ddim defnyddio ei ffolder data. Gwiriwch ganiatâd y ffolder, yna rhowch gynnig arall arni."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "All Anarlog ddim darllen y digwyddiad hwn. Crëwch nodyn newydd yn lle hynny."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

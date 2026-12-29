@@ -14,6 +14,15 @@ const MAX_BYTES: usize = 64 * 1024;
 #[derive(Clone)]
 pub struct Revision(Option<String>);
 
+impl Revision {
+    pub fn holds(&self, routes: &[Route]) -> bool {
+        match &self.0 {
+            Some(raw) => decode(raw).is_ok_and(|stored| stored == routes),
+            None => routes.is_empty(),
+        }
+    }
+}
+
 pub fn load(
     runtime: &RuntimeHandle,
     shipping: Option<Arc<StoreJson>>,
@@ -65,6 +74,20 @@ pub fn save(
         if !saved { return Err(ServiceError::Conflict); }
         Ok(Revision(Some(raw)))
     })
+}
+
+pub fn save_error(error: &ServiceError, cx: &gpui::App) -> (String, &'static str) {
+    match error {
+        ServiceError::Conflict => crate::i18n::service_error(error, cx),
+        ServiceError::Unsupported(reason) => crate::i18n::message_resolved(reason, cx),
+        ServiceError::Failed(message) => {
+            let cause = message
+                .split_once(" at path ")
+                .map_or(message.as_ref(), |(cause, _)| cause);
+            crate::i18n::action_error(&ServiceError::Failed(cause.into()), cx)
+        }
+        _ => crate::i18n::action_error(error, cx),
+    }
 }
 
 pub fn decode(raw: &str) -> Result<Vec<Route>, serde_json::Error> {

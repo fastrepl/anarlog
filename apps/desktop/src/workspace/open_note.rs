@@ -235,6 +235,8 @@ pub struct NoteView {
     return_focus: Option<FocusHandle>,
     details: Details,
     view: Option<NoteTab>,
+    removing_summary: Option<Arc<str>>,
+    summary_removals: HashSet<Arc<str>>,
     tab_slide: Option<TabSlide>,
     tab_room: Rc<Cell<(Pixels, Pixels)>>,
     summary_editors: HashMap<DocumentId, SummaryEditor>,
@@ -271,7 +273,7 @@ pub struct NoteView {
     menu_bounds: Option<gpui::Bounds<Pixels>>,
     metadata_bounds: Rc<Cell<gpui::Bounds<Pixels>>>,
     export: Option<(Entity<ExportModal>, Subscription)>,
-    tab_menu: Option<(Point<Pixels>, TabMenu)>,
+    tab_menu: Option<(Point<Pixels>, TabMenu, bool)>,
     pending_edits: Entity<super::edit_review::PendingEdits>,
     versions: versions::Versions,
     standalone: bool,
@@ -336,6 +338,7 @@ struct Details {
     has_transcript: bool,
     awaits_retry: bool,
     summaries: Vec<DocumentSnapshot>,
+    unstored: HashSet<Arc<str>>,
     summary_meta: HashMap<Arc<str>, (Arc<str>, Arc<str>)>,
     event_text: String,
     participants: usize,
@@ -629,7 +632,12 @@ fn stored_markdown(body: &str, format: &str) -> String {
     }
     serde_json::from_str::<Value>(trimmed)
         .ok()
-        .and_then(|doc| anlg_tiptap::tiptap_json_to_md(&doc).ok())
+        .map(|document| document_markdown(&document))
+        .unwrap_or_default()
+}
+
+fn document_markdown(document: &Value) -> String {
+    anlg_tiptap::tiptap_json_to_md(document)
         .map(|markdown| markdown.trim().to_owned())
         .unwrap_or_default()
 }
@@ -831,6 +839,7 @@ impl NoteView {
                         && this.view != Some(NoteTab::Transcript)
                     {
                         this.view = None;
+                        this.removing_summary = None;
                         this.close_kept_version(cx);
                         cx.notify();
                     }
@@ -922,6 +931,8 @@ impl NoteView {
             return_focus: None,
             details: Details::default(),
             view: None,
+            removing_summary: None,
+            summary_removals: HashSet::new(),
             tab_slide: None,
             tab_room: Rc::default(),
             summary_editors: HashMap::new(),
@@ -1463,6 +1474,7 @@ impl NoteView {
             self.find.update(cx, |find, cx| find.close(cx));
             self.close_kept_version(cx);
             self.view = None;
+            self.removing_summary = None;
         }
         if ended {
             self.player = None;
@@ -1634,6 +1646,7 @@ impl NoteView {
         self.details_pending = false;
         self.details_failed = false;
         self.view = None;
+        self.removing_summary = None;
         self.tab_slide = None;
         self.stopped = false;
         self.live_hover = LiveHover::default();
@@ -2101,7 +2114,7 @@ impl NoteView {
                             tracing::debug!(%error, "note details could not be loaded");
                             this.details_failed = true;
                         } else if let Some(row) = rows.first() {
-                            this.apply_details(row);
+                            this.apply_details(row, cx);
                             this.attach_share_comments_to_summary(cx);
                         }
                         cx.notify();
@@ -2117,16 +2130,26 @@ impl NoteView {
         }));
     }
 
-    fn apply_details(&mut self, row: &Value) {
+    fn apply_details(&mut self, row: &Value, cx: &gpui::App) {
         let summaries: Vec<Value> = row["summaries"]
             .as_str()
             .and_then(|json| serde_json::from_str(json).ok())
             .unwrap_or_default();
-        self.summary_editors.retain(|id, _| {
+        let stored = |id: &DocumentId| {
             summaries
                 .iter()
                 .any(|row| row["id"].as_str() == Some(id.0.as_ref()))
+        };
+        let mut drafts = std::mem::take(&mut self.details.summaries);
+        drafts.retain(|summary| {
+            !stored(&summary.id)
+                && self
+                    .summary_editors
+                    .get(&summary.id)
+                    .is_some_and(|summary| summary.editor.read(cx).is_dirty())
         });
+        self.summary_editors
+            .retain(|id, _| stored(id) || drafts.iter().any(|draft| draft.id == *id));
         let visible = summary_ids(&summaries, &SessionId("".into()), false);
         let summary_meta = summaries
             .iter()
@@ -2137,6 +2160,12 @@ impl NoteView {
                     (text("title"), text("template_id")),
                 ))
             })
+            .chain(drafts.iter().filter_map(|draft| {
+                self.details
+                    .summary_meta
+                    .get_key_value(&draft.id.0)
+                    .map(|(id, meta)| (id.clone(), meta.clone()))
+            }))
             .collect();
         let event = row["event_json"]
             .as_str()
@@ -2146,6 +2175,7 @@ impl NoteView {
             .as_str()
             .and_then(|memo| serde_json::from_str::<Value>(memo).ok())
             .unwrap_or_default();
+        let unstored: HashSet<_> = drafts.iter().map(|draft| draft.id.0.clone()).collect();
         let folder_path: Arc<str> = row["folder_path"].as_str().unwrap_or_default().into();
         let summaries: Vec<DocumentSnapshot> = summaries
             .into_iter()
@@ -2155,6 +2185,7 @@ impl NoteView {
                     .is_some_and(|id| visible.iter().any(|visible| visible.as_ref() == id))
             })
             .filter_map(|row| serde_json::from_value(row).ok())
+            .chain(drafts)
             .collect();
         self.details = Details {
             metadata: meeting_info::Metadata::from_row(row),
@@ -2185,6 +2216,7 @@ impl NoteView {
                 || row["has_transcript"].as_bool().unwrap_or(false),
             awaits_retry: row["awaits_retry"].as_i64() == Some(1),
             summaries,
+            unstored,
         };
     }
 
@@ -2197,6 +2229,7 @@ impl NoteView {
             .summaries
             .iter()
             .map(|summary| summary.id.0.clone())
+            .filter(|id| !self.summary_removals.contains(id))
             .collect();
         let inactive = self.mode == SessionMode::Inactive;
         let ids = if ids.is_empty() && (self.stopped || self.details.has_transcript && inactive) {
@@ -2888,20 +2921,17 @@ impl NoteView {
                             .map(|job| (job.shows(id), job.running()))
                     })
                     .is_some_and(|(shows, running)| shows && running);
-                let empty = self
-                    .details
-                    .summaries
-                    .iter()
-                    .find(|summary| &summary.id.0 == id)
-                    .is_none_or(|summary| {
-                        stored_markdown(&summary.body, &summary.body_format).is_empty()
-                    });
+                let empty = self.summary_markdown(id, cx).is_empty();
+                let unstored = self.summary_unstored(id, cx);
                 let primary = self.tabs().into_iter().find_map(|tab| match tab {
                     NoteTab::Summary(id) => Some(id),
                     _ => None,
                 });
-                let mut items = vec![("Copy", empty, false), ("Regenerate", generating, false)];
-                if primary.as_ref() != Some(id) {
+                let mut items = vec![
+                    ("Copy", empty, false),
+                    ("Regenerate", generating || unstored, false),
+                ];
+                if unstored || primary.as_ref() != Some(id) {
                     items.push(("Remove", generating, true));
                 }
                 items
@@ -2920,6 +2950,7 @@ impl NoteView {
             return;
         };
         let rows = self.tab_menu_items(&menu, cx);
+        let on_draft = self.is_draft_menu(&menu, cx);
         let items: Vec<_> = rows
             .iter()
             .map(|(msgid, disabled, separated)| {
@@ -2939,12 +2970,29 @@ impl NoteView {
             window,
             cx,
             move |this, index, _, cx| {
-                if let Some((msgid, false, _)) = rows.get(index) {
+                if let Some((msgid, false, _)) = rows.get(index)
+                    && this.is_draft_menu(&chosen, cx) == on_draft
+                {
                     this.choose_native_tab_menu(&session, chosen, msgid, cx);
                 }
             },
         ) {
-            self.tab_menu = Some((position, menu));
+            self.tab_menu = Some((position, menu, on_draft));
+        }
+        self.removing_summary = None;
+        cx.notify();
+    }
+
+    fn is_draft_menu(&self, menu: &TabMenu, cx: &gpui::App) -> bool {
+        matches!(menu, TabMenu::Summary(id) if self.summary_unstored(id, cx))
+    }
+
+    fn choose_open_tab_menu(&mut self, label: &str, cx: &mut Context<Self>) {
+        if let Some((_, menu, on_draft)) = self.tab_menu.take()
+            && self.is_draft_menu(&menu, cx) == on_draft
+            && let Some(session) = self.session_id().cloned()
+        {
+            self.choose_native_tab_menu(&session, menu, label, cx);
         }
         cx.notify();
     }
@@ -2997,11 +3045,9 @@ impl NoteView {
                 );
             }
             (TabMenu::Summary(id), "Copy") => {
-                if let Some(summary) = self.details.summaries.iter().find(|s| s.id.0 == id) {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(stored_markdown(
-                        &summary.body,
-                        &summary.body_format,
-                    )));
+                let markdown = self.summary_markdown(&id, cx);
+                if !markdown.is_empty() {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown));
                     let title = self.summary_title(&id, cx);
                     toasts::localized_success(
                         crate::i18n::tf_resolved(
@@ -3042,8 +3088,42 @@ impl NoteView {
         )
     }
 
+    fn summary_unstored(&self, id: &str, cx: &gpui::App) -> bool {
+        self.details.unstored.contains(id)
+            || self
+                .summary_editors
+                .get(&DocumentId(id.into()))
+                .is_some_and(|summary| summary.editor.read(cx).is_remotely_deleted())
+    }
+
+    fn summary_markdown(&self, id: &str, cx: &gpui::App) -> String {
+        if let Some(editor) = self
+            .summary_editors
+            .get(&DocumentId(id.into()))
+            .map(|summary| summary.editor.read(cx))
+            .filter(|editor| !editor.load_failed())
+        {
+            if editor.is_dirty() {
+                return editor
+                    .document_value()
+                    .map(|draft| document_markdown(&draft))
+                    .unwrap_or_default();
+            }
+            let saved = &editor.init.document;
+            return stored_markdown(&saved.body, &saved.body_format);
+        }
+        self.details
+            .summaries
+            .iter()
+            .find(|summary| &*summary.id.0 == id)
+            .map(|summary| stored_markdown(&summary.body, &summary.body_format))
+            .unwrap_or_default()
+    }
+
     fn remove_summary(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
         self.clear_message();
+        let session = self.session_id().cloned();
+        let removed = id.clone();
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
         if current == NoteTab::Summary(id.clone())
@@ -3051,36 +3131,71 @@ impl NoteView {
             && index > 0
         {
             self.view = Some(tabs[index - 1].clone());
+            self.removing_summary = Some(id.clone());
         }
+        cx.notify();
+        if self.summary_unstored(&id, cx) {
+            self.removing_summary = None;
+            self.summary_editors.remove(&DocumentId(id.clone()));
+            if self.details.unstored.remove(&id) || self.details_failed {
+                self.details.summaries.retain(|summary| summary.id.0 != id);
+            }
+            return;
+        }
+        if !self.summary_removals.insert(id.clone()) {
+            return;
+        }
+        let source = session.clone();
         let reply = self.runtime.submit(move |services| async move {
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
             services
                 .executor
                 .execute(
                     "UPDATE session_documents SET deleted_at = ?, updated_at = ? WHERE id = ?
-                     AND kind IN ('summary', 'template_output') AND deleted_at IS NULL"
+                     AND session_id = ? AND kind IN ('summary', 'template_output')
+                     AND deleted_at IS NULL"
                         .into(),
-                    vec![json!(now), json!(now), json!(id)],
+                    vec![json!(now), json!(now), json!(id), json!(source)],
                 )
                 .await
                 .map_err(super::mutations::failure)?;
             Ok(())
         });
         cx.spawn(async move |this, cx| {
-            if let Err(error) = async { reply?.receive().await }.await {
-                let _ = this.update(cx, |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                this.summary_removals.remove(&removed);
+                cx.notify();
+                if let Err(error) = result {
                     let (reason, _) = crate::i18n::action_error(&error, cx);
-                    this.report(crate::i18n::tf_resolved(
+                    let message = crate::i18n::tf_resolved(
                         "Could not remove the summary: {error}",
                         &[("error", &reason)],
                         cx,
-                    ));
-                    cx.notify();
-                });
-            }
+                    );
+                    if this.session_id() != session.as_ref() || this.load_phase.is_opening() {
+                        toasts::localized_error(message, cx);
+                        return;
+                    }
+                    if this.removing_summary.take_if(|id| *id == removed).is_some()
+                        && this
+                            .details
+                            .summaries
+                            .iter()
+                            .any(|summary| summary.id.0 == removed)
+                    {
+                        this.select_tab(NoteTab::Summary(removed), cx);
+                    }
+                    this.report(message);
+                } else if this.session_id() == session.as_ref() {
+                    this.details
+                        .summaries
+                        .retain(|summary| summary.id.0 != removed);
+                    this.summary_editors.remove(&DocumentId(removed));
+                }
+            });
         })
         .detach();
-        cx.notify();
     }
 
     fn recording_menu_items(&self, cx: &gpui::App) -> Vec<MenuItem> {
@@ -3267,6 +3382,7 @@ impl NoteView {
             });
         }
         self.view = Some(tab);
+        self.removing_summary = None;
         cx.notify();
     }
 
@@ -3377,6 +3493,7 @@ impl NoteView {
         Some((
             div()
                 .debug_selector(|| "summary-editor".into())
+                .capture_any_mouse_down(cx.listener(|this, _, _, _| this.removing_summary = None))
                 .flex()
                 .flex_col()
                 .flex_1()
@@ -3478,7 +3595,7 @@ impl NoteView {
         editor
     }
 
-    fn summary_event(&mut self, _id: &DocumentId, event: &EditorEvent, cx: &mut Context<Self>) {
+    fn summary_event(&mut self, id: &DocumentId, event: &EditorEvent, cx: &mut Context<Self>) {
         match event {
             EditorEvent::Saved(_) => {
                 self.apply_saved_summary_headings(false, cx);
@@ -3488,7 +3605,13 @@ impl NoteView {
                 }
                 cx.notify();
             }
-            EditorEvent::Dirty { .. } | EditorEvent::SaveFailed { .. } => cx.notify(),
+            EditorEvent::Dirty { dirty, .. } => {
+                if *dirty && self.shown_summary().as_ref() == Some(&id.0) {
+                    self.removing_summary = None;
+                }
+                cx.notify();
+            }
+            EditorEvent::SaveFailed { .. } => cx.notify(),
             event => cx.emit(event.clone()),
         }
     }
@@ -4725,7 +4848,6 @@ impl NoteView {
                         cx.notify();
                     }))
                     .children(items.into_iter().flat_map(|(msgid, disabled, separated)| {
-                        let menu = menu.clone();
                         let label = crate::i18n::t_resolved(msgid, cx);
                         let separator = separated
                             .then(|| div().my_1().h(px(1.)).bg(colors.border).into_any_element());
@@ -4749,7 +4871,7 @@ impl NoteView {
                                         row.cursor_pointer()
                                             .hover(|style| style.bg(colors.accent))
                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.choose_tab_menu(menu.clone(), msgid, cx)
+                                                this.choose_open_tab_menu(msgid, cx)
                                             }))
                                     },
                                 )
@@ -5143,7 +5265,7 @@ impl Render for NoteView {
             .when(self.menu, |view| {
                 view.child(gpui::deferred(self.menu(colors, window, cx)).with_priority(2))
             })
-            .when_some(self.tab_menu.clone(), |view, (position, menu)| {
+            .when_some(self.tab_menu.clone(), |view, (position, menu, _)| {
                 view.child(self.tab_menu_view(position, menu, colors, cx))
             })
             .when_some(
@@ -7124,6 +7246,696 @@ mod tests {
             _directory: directory,
         };
         (fixture, cx)
+    }
+
+    const REFUSE_REMOVAL: &str = "CREATE TRIGGER refuse_removal BEFORE UPDATE OF deleted_at ON session_documents BEGIN SELECT RAISE(ABORT, 'busy'); END";
+
+    #[gpui::test]
+    fn a_failed_summary_removal_returns_to_the_edited_summary_until_a_retry_removes_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let second = NoteTab::Summary("second".into());
+        note.update(cx, |note, cx| note.select_tab(second.clone(), cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                note.summary_editors
+                    .get(&DocumentId("second".into()))
+                    .is_some_and(|summary| summary.editor.read(cx).is_loaded())
+            })
+        });
+        let editor = summary_editor(&note, "second", cx);
+        let edited = summary_body("Standup", "Edited");
+        edit_summary(&editor, edited, cx);
+        drop(editor);
+        execute(&fixture.runtime, REFUSE_REMOVAL, vec![]);
+
+        note.update(cx, |note, cx| note.remove_summary("second".into(), cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.message.is_empty())
+        });
+        note.read_with(cx, |note, cx| {
+            assert_eq!(note.view.as_ref(), Some(&second));
+            assert!(note.tabs().contains(&second));
+            let body = note.summary_editors[&DocumentId("second".into())]
+                .editor
+                .read(cx)
+                .document_body()
+                .unwrap();
+            assert!(body.contains("Edited"), "{body}");
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| !note.has_unsaved_summary(cx))
+        });
+        assert!(stored_body(&fixture.runtime, "second").contains("Edited"));
+
+        execute(&fixture.runtime, "DROP TRIGGER refuse_removal", vec![]);
+        note.update(cx, |note, cx| note.remove_summary("second".into(), cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.details.summaries.len() == 1)
+        });
+        note.read_with(cx, |note, _| {
+            assert!(!note.tabs().contains(&second));
+            assert_eq!(note.view, Some(NoteTab::Summary("first".into())));
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_late_summary_removal_failure_keeps_the_tab_chosen_since(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let first = NoteTab::Summary("first".into());
+        execute(&fixture.runtime, REFUSE_REMOVAL, vec![]);
+
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx);
+            note.remove_summary("second".into(), cx);
+            assert_eq!(note.view.as_ref(), Some(&first));
+            note.select_tab(NoteTab::Memos, cx);
+            note.select_tab(first.clone(), cx);
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.message.is_empty())
+        });
+        note.read_with(cx, |note, _| assert_eq!(note.view.as_ref(), Some(&first)));
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn removing_a_summary_again_waits_for_the_removal_already_running(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let second = NoteTab::Summary("second".into());
+        note.update(cx, |note, cx| note.select_tab(second.clone(), cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                note.summary_editors
+                    .get(&DocumentId("second".into()))
+                    .is_some_and(|summary| summary.editor.read(cx).is_loaded())
+            })
+        });
+        execute(
+            &fixture.runtime,
+            "CREATE TABLE refused_removals (id TEXT)",
+            vec![],
+        );
+        execute(
+            &fixture.runtime,
+            "CREATE TRIGGER refuse_first_removal BEFORE UPDATE OF deleted_at ON session_documents
+             WHEN NOT EXISTS (SELECT 1 FROM refused_removals)
+             BEGIN INSERT INTO refused_removals VALUES (OLD.id); SELECT RAISE(FAIL, 'busy'); END",
+            vec![],
+        );
+        let remove_twice = |cx: &mut gpui::VisualTestContext| {
+            note.update(cx, |note, cx| {
+                note.remove_summary("second".into(), cx);
+                note.remove_summary("second".into(), cx);
+                assert_eq!(note.view, Some(NoteTab::Summary("first".into())));
+            })
+        };
+
+        remove_twice(cx);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.message.is_empty())
+        });
+        note.read_with(cx, |note, _| assert_eq!(note.view.as_ref(), Some(&second)));
+        let editor = summary_editor(&note, "second", cx);
+        edit_summary(&editor, summary_body("Standup", "Typed later"), cx);
+        drop(editor);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| !note.has_unsaved_summary(cx))
+        });
+        assert!(stored_body(&fixture.runtime, "second").contains("Typed later"));
+        note.read_with(cx, |note, _| assert!(note.tabs().contains(&second)));
+
+        remove_twice(cx);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.details.summaries.len() == 1)
+        });
+        note.read_with(cx, |note, _| {
+            assert!(!note.tabs().contains(&second));
+            assert_eq!(note.view, Some(NoteTab::Summary("first".into())));
+            assert_eq!(note.message, "");
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_summary_being_removed_cannot_be_opened_until_its_removal_fails(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second", "third"]);
+        let note = fixture.note.clone();
+        let tab = |id: &'static str| NoteTab::Summary(id.into());
+        let summaries = |note: &NoteView| {
+            let mut tabs = note.tabs();
+            tabs.retain(|tab| matches!(tab, NoteTab::Summary(_)));
+            tabs
+        };
+        let remove_both = |cx: &mut gpui::VisualTestContext| {
+            note.update(cx, |note, cx| {
+                note.select_tab(tab("second"), cx);
+                note.remove_summary("second".into(), cx);
+                assert_eq!(summaries(note), [tab("first"), tab("third")]);
+                note.select_tab(tab("third"), cx);
+                note.remove_summary("third".into(), cx);
+                assert_eq!(summaries(note), [tab("first")]);
+                assert_eq!(note.shown_summary().as_deref(), Some("first"));
+            })
+        };
+        execute(&fixture.runtime, REFUSE_REMOVAL, vec![]);
+
+        remove_both(cx);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| summaries(note).len() == 3)
+        });
+        note.read_with(cx, |note, _| {
+            assert_eq!(note.shown_summary().as_deref(), Some("third"));
+            assert_ne!(note.message, "");
+        });
+
+        execute(&fixture.runtime, "DROP TRIGGER refuse_removal", vec![]);
+        remove_both(cx);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                assert_eq!(summaries(note), [tab("first")]);
+                note.details.summaries.len() == 1
+            })
+        });
+        note.read_with(cx, |note, _| {
+            assert_eq!(note.shown_summary().as_deref(), Some("first"));
+            assert_eq!(note.message, "");
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    fn unsaved_summary(
+        fixture: &SummaryFixture,
+        id: &'static str,
+        cx: &mut gpui::VisualTestContext,
+    ) {
+        let note = &fixture.note;
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary(id.into()), cx)
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                note.summary_editors
+                    .get(&DocumentId(id.into()))
+                    .is_some_and(|summary| summary.editor.read(cx).is_loaded())
+            })
+        });
+        execute(&fixture.runtime, REFUSE_TEXT, vec![]);
+        let editor = summary_editor(note, id, cx);
+        edit_summary(&editor, summary_body("Standup", "Typed here"), cx);
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| editor.has_failed_save())
+        });
+    }
+
+    const REFUSE_TEXT: &str =
+        "CREATE TRIGGER IF NOT EXISTS refuse_text BEFORE UPDATE OF body ON session_documents
+         BEGIN SELECT RAISE(ABORT, 'busy'); END";
+
+    const REMOVE_ELSEWHERE: &str =
+        "UPDATE session_documents SET deleted_at = '2099-01-01T00:00:00.000Z' WHERE id = ?";
+
+    #[gpui::test]
+    fn an_unsaved_summary_removed_elsewhere_stays_until_it_is_removed_here(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let second = NoteTab::Summary("second".into());
+        unsaved_summary(&fixture, "second", cx);
+        execute(&fixture.runtime, REMOVE_ELSEWHERE, vec![json!("second")]);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.details.unstored.contains("second"))
+        });
+        note.read_with(cx, |note, cx| {
+            assert_eq!(note.shown_summary().as_deref(), Some("second"));
+            assert!(note.summary_markdown("second", cx).contains("Typed here"));
+        });
+
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET deleted_at = NULL WHERE id = ?",
+            vec![json!("second")],
+        );
+        note.update(cx, |note, cx| {
+            note.remove_summary("second".into(), cx);
+            assert!(!note.has_unsaved_summary(cx));
+            assert!(!note.tabs().contains(&second));
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.tabs().contains(&second))
+        });
+        let stored = execute(
+            &fixture.runtime,
+            "SELECT deleted_at FROM session_documents WHERE id = ?",
+            vec![json!("second")],
+        );
+        assert_eq!(stored[0]["deleted_at"], Value::Null);
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_draft_whose_summary_moved_to_another_note_closes_without_changing_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first"]);
+        let note = fixture.note.clone();
+        let session = fixture.open.summary.id.clone();
+        let menu = || TabMenu::Summary("first".into());
+        unsaved_summary(&fixture, "first", cx);
+        let other = futures::executor::block_on(
+            fixture
+                .runtime
+                .create_note("Other".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET session_id = ? WHERE id = 'first'",
+            vec![json!(other.summary.id)],
+        );
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.details.unstored.contains("first"))
+        });
+        let stored = || {
+            execute(
+                &fixture.runtime,
+                "SELECT * FROM session_documents WHERE id = 'first'",
+                vec![],
+            )
+        };
+        let moved = stored();
+
+        note.update(cx, |note, cx| {
+            assert_eq!(note.shown_summary().as_deref(), Some("first"));
+            assert_eq!(
+                note.tab_menu_items(&menu(), cx),
+                [
+                    ("Copy", false, false),
+                    ("Regenerate", true, false),
+                    ("Remove", false, true)
+                ]
+            );
+            note.choose_native_tab_menu(&session, menu(), "Copy", cx);
+            let copied = cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap();
+            assert!(copied.contains("Typed here"), "{copied}");
+            note.choose_native_tab_menu(&session, menu(), "Remove", cx);
+            assert!(!note.has_unsaved_summary(cx));
+            assert_ne!(note.shown_summary().as_deref(), Some("first"));
+        });
+        cx.run_until_parked();
+        assert_eq!(stored(), moved);
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn unsaved_summaries_can_be_removed_after_the_details_fail(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let session = fixture.open.summary.id.clone();
+        let remove = |id: &'static str, cx: &mut gpui::VisualTestContext| {
+            note.update(cx, |note, cx| {
+                note.select_tab(NoteTab::Summary(id.into()), cx);
+                note.choose_native_tab_menu(&session, TabMenu::Summary(id.into()), "Remove", cx);
+            });
+            settle(cx, |cx| {
+                note.read_with(cx, |note, _| {
+                    !note.summary_editors.contains_key(&DocumentId(id.into()))
+                        && !note.tabs().contains(&NoteTab::Summary(id.into()))
+                })
+            });
+        };
+        unsaved_summary(&fixture, "second", cx);
+        unsaved_summary(&fixture, "first", cx);
+        execute(
+            &fixture.runtime,
+            "ALTER TABLE folders RENAME TO folders_away",
+            vec![],
+        );
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET sort_order = sort_order + 1",
+            vec![],
+        );
+        settle(cx, |cx| note.read_with(cx, |note, _| note.details_failed));
+        execute(
+            &fixture.runtime,
+            "ALTER TABLE folders_away RENAME TO folders",
+            vec![],
+        );
+
+        execute(&fixture.runtime, REMOVE_ELSEWHERE, vec![json!("first")]);
+        let first = summary_editor(&note, "first", cx);
+        settle(cx, |cx| {
+            first.read_with(cx, |editor, _| editor.is_remotely_deleted())
+        });
+        drop(first);
+        note.read_with(cx, |note, cx| assert!(note.has_unsaved_summary(cx)));
+        remove("second", cx);
+        remove("first", cx);
+        note.read_with(cx, |note, cx| {
+            assert!(!note.has_unsaved_summary(cx));
+            assert_eq!(note.message, "");
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_menu_opened_on_a_draft_does_not_remove_the_restored_summary(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first"]);
+        let note = fixture.note.clone();
+        let session = json!(fixture.open.summary.id);
+        unsaved_summary(&fixture, "first", cx);
+        execute(
+            &fixture.runtime,
+            "UPDATE sessions SET deleted_at = '2099-01-01T00:00:00.000Z' WHERE id = ?",
+            vec![session.clone()],
+        );
+        execute(&fixture.runtime, REMOVE_ELSEWHERE, vec![json!("first")]);
+        let editor = summary_editor(&note, "first", cx);
+        let gone = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| editor.is_remotely_deleted())
+        };
+        settle(cx, gone);
+        note.update(cx, |note, cx| {
+            let menu = TabMenu::Summary("first".into());
+            let on_draft = note.is_draft_menu(&menu, cx);
+            note.tab_menu = Some((Point::default(), menu, on_draft));
+        });
+
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET deleted_at = NULL, updated_at = '2099-01-02T00:00:00.000Z' WHERE id = ?",
+            vec![json!("first")],
+        );
+        execute(
+            &fixture.runtime,
+            "UPDATE sessions SET deleted_at = NULL WHERE id = ?",
+            vec![session],
+        );
+        settle(cx, |cx| !gone(cx));
+        drop(editor);
+        note.update(cx, |note, cx| {
+            note.choose_open_tab_menu("Remove", cx);
+            assert!(note.tab_menu.is_none());
+            assert!(note.summary_removals.is_empty());
+            assert!(note.has_unsaved_summary(cx));
+            note.summary_editors.clear();
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn copying_a_saved_summary_after_the_details_fail_takes_the_saved_text(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first"]);
+        let note = fixture.note.clone();
+        let editor = summary_editor(&note, "first", cx);
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| editor.is_loaded())
+        });
+        note.update(cx, |note, _| {
+            note.details_task = None;
+            note.details_failed = true;
+        });
+        edit_summary(&editor, summary_body("Standup", "Typed here"), cx);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| !note.has_unsaved_summary(cx))
+        });
+        note.read_with(cx, |note, cx| {
+            assert!(note.summary_markdown("first", cx).contains("Typed here"));
+        });
+        drop(editor);
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn copying_a_draft_too_large_to_save_takes_the_text_on_screen(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first"]);
+        let note = fixture.note.clone();
+        let session = fixture.open.summary.id.clone();
+        let editor = summary_editor(&note, "first", cx);
+        execute(&fixture.runtime, REFUSE_TEXT, vec![]);
+        let href = "x".repeat(desktop_runtime::MAX_DOCUMENT_BYTES - 1000);
+        let body = json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [
+            { "type": "text", "text": "Link", "marks": [{ "type": "link", "attrs": { "href": href } }] }
+        ] }] });
+        edit_summary(&editor, body.to_string(), cx);
+        editor.update_in(cx, |editor, window, cx| {
+            let text = "Typed here ".repeat(100);
+            gpui::EntityInputHandler::replace_text_in_range(editor, None, &text, window, cx);
+            assert!(editor.document_body().is_none());
+        });
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| editor.has_failed_save())
+        });
+        drop(editor);
+        for removed in [false, true] {
+            if removed {
+                execute(&fixture.runtime, REMOVE_ELSEWHERE, vec![json!("first")]);
+                settle(cx, |cx| {
+                    note.read_with(cx, |note, _| note.details.unstored.contains("first"))
+                });
+            }
+            note.update(cx, |note, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string("Before".into()));
+                let menu = TabMenu::Summary("first".into());
+                note.choose_native_tab_menu(&session, menu, "Copy", cx);
+                let copied = cx
+                    .read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .unwrap();
+                assert!(copied.contains("Typed here"));
+                assert!(
+                    note.summary_editors
+                        .contains_key(&DocumentId("first".into()))
+                );
+            });
+        }
+        note.update(cx, |note, cx| {
+            let menu = TabMenu::Summary("first".into());
+            note.choose_native_tab_menu(&session, menu, "Remove", cx);
+            assert!(note.summary_editors.is_empty());
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_draft_is_not_regenerated_from_a_picker_opened_before(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first"]);
+        let note = fixture.note.clone();
+        let session = fixture.open.summary.id.clone();
+        unsaved_summary(&fixture, "first", cx);
+        note.update_in(cx, |note, window, cx| note.open_picker(window, cx));
+        execute(&fixture.runtime, REMOVE_ELSEWHERE, vec![json!("first")]);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.details.unstored.contains("first"))
+        });
+        note.update(cx, |note, cx| {
+            note.regenerate(cx);
+            assert!(
+                summary::SummaryJobs::global(cx)
+                    .read(cx)
+                    .job(&session)
+                    .is_none()
+            );
+            note.summary_editors.clear();
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_menu_left_open_on_another_tab_does_not_regenerate_the_shown_summary(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let session = fixture.open.summary.id.clone();
+        fixture.note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx);
+            let menu = TabMenu::Summary("second".into());
+            note.tab_menu = Some((Point::default(), menu, false));
+            note.select_tab(NoteTab::Summary("first".into()), cx);
+            note.choose_open_tab_menu("Regenerate", cx);
+            assert!(
+                summary::SummaryJobs::global(cx)
+                    .read(cx)
+                    .job(&session)
+                    .is_none()
+            );
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_finished_removal_leaves_the_next_note_alone(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let other = futures::executor::block_on(
+            fixture
+                .runtime
+                .create_note("Other".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        note.update(cx, |note, cx| {
+            note.remove_summary("second".into(), cx);
+            note.current = Some(Arc::new(other));
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.summary_removals.is_empty())
+        });
+        note.read_with(cx, |note, _| {
+            assert!(note.tabs().contains(&NoteTab::Summary("second".into())));
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_failed_removal_leaves_the_opened_template_picker_on_its_summary(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        execute(&fixture.runtime, REFUSE_REMOVAL, vec![]);
+        note.update_in(cx, |note, window, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx);
+            note.remove_summary("second".into(), cx);
+            note.open_picker(window, cx);
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.message.is_empty())
+        });
+        note.read_with(cx, |note, _| {
+            assert_eq!(note.shown_summary().as_deref(), Some("first"));
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_failed_removal_leaves_the_summary_being_typed_in_open(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        execute(&fixture.runtime, REFUSE_REMOVAL, vec![]);
+        let first = summary_editor(&note, "first", cx);
+        settle(cx, |cx| first.read_with(cx, |editor, _| editor.is_loaded()));
+        for click in [false, true] {
+            note.update(cx, |note, cx| {
+                note.select_tab(NoteTab::Summary("second".into()), cx);
+                note.remove_summary("second".into(), cx);
+                assert!(note.message.is_empty());
+                if !click {
+                    first.update(cx, |editor, cx| {
+                        editor.replace_content(&summary_body("Standup", "Typed here"), cx)
+                    });
+                }
+            });
+            if click {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                let editor = cx.debug_bounds("summary-editor").unwrap();
+                cx.simulate_click(editor.center(), gpui::Modifiers::default());
+            }
+            settle(cx, |cx| {
+                note.read_with(cx, |note, _| !note.message.is_empty())
+            });
+            note.read_with(cx, |note, _| {
+                assert_eq!(note.shown_summary().as_deref(), Some("first"));
+                assert!(note.tabs().contains(&NoteTab::Summary("second".into())));
+            });
+        }
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| !note.has_unsaved_summary(cx))
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_failed_removal_does_not_select_a_summary_that_is_gone(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second", "third"]);
+        let note = fixture.note.clone();
+        execute(&fixture.runtime, REFUSE_REMOVAL, vec![]);
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("third".into()), cx);
+            note.remove_summary("third".into(), cx);
+            note.details
+                .summaries
+                .retain(|summary| &*summary.id.0 != "third");
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.message.is_empty())
+        });
+        note.read_with(cx, |note, _| {
+            assert_eq!(note.shown_summary().as_deref(), Some("second"));
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_failed_summary_removal_closes_find_before_returning(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        execute(&fixture.runtime, REFUSE_REMOVAL, vec![]);
+
+        note.update_in(cx, |note, window, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx);
+            note.remove_summary("second".into(), cx);
+            note.find
+                .update(cx, |find, cx| find.toggle_replace(window, cx));
+            assert!(note.find.read(cx).visible());
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.message.is_empty())
+        });
+        note.read_with(cx, |note, cx| {
+            assert_eq!(note.view, Some(NoteTab::Summary("second".into())));
+            assert!(!note.find.read(cx).visible());
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_failed_summary_removal_is_not_reported_on_the_next_note(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        cx.update(|_, cx| toasts::install(cx));
+        let note = fixture.note.clone();
+        let next = futures::executor::block_on(
+            fixture
+                .runtime
+                .create_note("Next".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        execute(&fixture.runtime, REFUSE_REMOVAL, vec![]);
+
+        note.update(cx, |note, cx| {
+            note.remove_summary("second".into(), cx);
+            note.show(next.clone(), cx);
+        });
+        let failure = "Could not remove the summary: Something went wrong. Try again.";
+        settle(cx, |cx| cx.update(|_, cx| toasts::is_showing(failure, cx)));
+        note.read_with(cx, |note, _| {
+            assert_eq!(note.session_id(), Some(&next.summary.id));
+            assert_eq!(note.message, "");
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]

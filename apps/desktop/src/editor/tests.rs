@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::{
     clipboard,
-    document::{Document, MAX_BYTES, Text, too_large, utf8},
+    document::{Document, MAX_BYTES, Refusal, Text, refusal, utf8},
     menu::{MentionCandidate, MentionResults, MentionTarget},
     model::{EditorModel, Mapping, Selection},
     persistence::{SaveEvent, SaveJournal},
@@ -2856,7 +2856,8 @@ fn a_body_is_too_large_exactly_when_the_editor_cannot_open_it() {
         (rules(250_000), false),
         (rules(250_001), true),
     ] {
-        assert_eq!(too_large(&body), refused);
+        assert_eq!(matches!(refusal(&body), Some(Refusal::TooLarge)), refused);
         assert_eq!(Document::parse(body.into()).is_err(), refused);
     }
+    assert!(refusal("{\"type\":\"doc\"").is_none());
 }
