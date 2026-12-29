@@ -2755,6 +2755,52 @@ fn toggle_list_converts_compatible_bullet_and_ordered_wrappers_in_place() {
 }
 
 #[test]
+fn heading_and_text_commands_change_every_selected_row_and_undo_together() {
+    let paragraph = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let original = json!({"type":"doc","content":[
+        paragraph("above"),
+        {"type":"paragraph","content":[
+            {"type":"text","text":"회의 🚀","marks":[{"type":"bold"}]},
+            {"type":"text","text":"link","marks":[{"type":"link","attrs":{"href":"https://example.com"}}]}
+        ]},
+        {"type":"taskList","content":[{"type":"taskItem","attrs":{"taskItemId":"kept"},"content":[
+            paragraph("task"), paragraph("note")
+        ]}]},
+        {"type":"paragraph"},
+        paragraph("last"),
+        paragraph("below")
+    ]});
+    let mut heading = original.clone();
+    for pointer in [
+        "/content/1",
+        "/content/2/content/0/content/1",
+        "/content/3",
+        "/content/4",
+    ] {
+        let row = heading.pointer_mut(pointer).unwrap();
+        row["type"] = json!("heading");
+        row["attrs"] = json!({"level":2});
+    }
+    let editor = fixture(original.clone());
+    let start = caret_at(&editor, &[1], 3);
+    for end in [caret_at(&editor, &[4], 1), caret_at(&editor, &[5], 0)] {
+        for (anchor, head) in [(start, end), (end, start)] {
+            let mut editor = fixture(original.clone());
+            let selection = Selection { anchor, head };
+            editor.select(selection);
+            editor.set_block("heading", Some(2)).unwrap();
+            assert_eq!(editor.document.root.value(), heading);
+            assert_eq!(editor.selection, selection);
+            editor.undo().unwrap();
+            assert_eq!(editor.document.root.value(), original);
+            editor.redo().unwrap();
+            editor.set_block("paragraph", None).unwrap();
+            assert_eq!(editor.document.root.value(), original);
+        }
+    }
+}
+
+#[test]
 fn backspace_at_cell_start_does_not_erase_neighboring_image_only_cell() {
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"table","content":[

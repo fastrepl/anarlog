@@ -9,7 +9,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
     document::{
-        Document, EditResult, Node, NodeId, NodeRef, concat_inline, inline_text, split_inline, utf8,
+        Document, EditResult, Node, NodeId, NodeRef, Resolved, concat_inline, inline_text,
+        split_inline, utf8,
     },
     sequence::{Measured, Sequence},
 };
@@ -1776,8 +1777,46 @@ impl EditorModel {
 
     pub fn set_block(&mut self, kind: &str, level: Option<u8>) -> EditResult<()> {
         self.ensure_editable()?;
+        let range = self.selection.range();
+        if kind != "codeBlock" && self.spans_blocks(range.clone()) {
+            let mut blocks = super::transform::selected_blocks(&self.document, range.clone())?;
+            blocks.retain(|block| {
+                let end = block.start + block.node.children.units();
+                range.end > block.start && (range.start < end || block.start == end)
+            });
+            if !blocks.is_empty() {
+                blocks.retain(|block| kind == "paragraph" || !self.leads_list_item(&block.path));
+                if blocks.is_empty() {
+                    return Err("Lists require a paragraph".into());
+                }
+                return self.transaction(|model| {
+                    blocks
+                        .iter()
+                        .try_for_each(|block| model.set_block_at(block, kind, level))
+                });
+            }
+        }
         let head = self.normalize_endpoint(self.selection.head, false);
         let resolved = self.document.resolve(head)?;
+        self.set_block_at(&resolved, kind, level)
+    }
+
+    fn leads_list_item(&self, path: &[usize]) -> bool {
+        path.split_last().is_some_and(|(&index, parent)| {
+            index == 0
+                && self
+                    .document
+                    .node(parent)
+                    .is_some_and(|node| matches!(node.kind(), "listItem" | "taskItem"))
+        })
+    }
+
+    fn set_block_at(
+        &mut self,
+        resolved: &Resolved,
+        kind: &str,
+        level: Option<u8>,
+    ) -> EditResult<()> {
         let mut fields = (*resolved.node.fields).clone();
         fields.insert("type".into(), json!(kind));
         if let Some(level) = level {
