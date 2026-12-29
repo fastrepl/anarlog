@@ -1667,6 +1667,7 @@ impl ApplicationView {
             }
         };
         self.pins_saving = true;
+        self.pins_pending = None;
         cx.spawn(async move |this, cx| {
             let result = reply.receive().await;
             let _ = this.update(cx, |this, cx| {

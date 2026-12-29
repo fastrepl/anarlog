@@ -141,7 +141,7 @@ fn build_render_request(
 }
 
 fn parse_speaker_context(value: &Value) -> Option<SpeakerContext> {
-    let context = SpeakerContext::from_stored_value(value);
+    let context = SpeakerContext::from_stored_value(value).without_name_guesses();
     (!context.is_empty()).then_some(context)
 }
 
@@ -298,6 +298,40 @@ mod tests {
         interval["shared_microphone"] = json!(false);
         interval["mic_isolated"] = json!(true);
         assert_eq!(render_transcripts_markdown(&export), "Me: Hello Bob");
+    }
+
+    #[test]
+    fn saved_invitees_and_titles_leave_remote_voices_numbered() {
+        let mut export = export(
+            vec![transcript(
+                vec![word("w1", "Hello", 0, 0), word("w2", "Hi", 500, 1)],
+                Vec::new(),
+            )],
+            vec![Speaker {
+                human_id: "self-1".to_string(),
+                name: "Me".to_string(),
+                is_self: true,
+            }],
+        );
+        for participants in [json!([]), json!([{"human_id": "human-1", "name": "Alice"}])] {
+            export.speaker_context = Some(json!({
+                "intervals": [{
+                    "start_ms": 0,
+                    "end_ms": 60_000,
+                    "active_call": true,
+                    "calendar_call": false,
+                    "mic_isolated": true,
+                    "shared_microphone": false,
+                    "title": "Me x Alice",
+                    "self_names": ["Me"],
+                    "participants": participants
+                }]
+            }));
+            assert_eq!(
+                render_transcripts_markdown(&export),
+                "Me: Hello\n\nSpeaker 1: Hi"
+            );
+        }
     }
 
     #[test]
