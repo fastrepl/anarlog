@@ -2700,6 +2700,10 @@ msgstr "Nie udało się przenieść notatki: {error}"
 msgid "Could not open event: {error}"
 msgstr "Nie udało się otworzyć wydarzenia: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Nie udało się umieścić notatki z wydarzenia w folderze: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Nie udało się otworzyć miejsca docelowego. Bieżąca karta pozostaje bez zmian."
 
@@ -2902,6 +2906,10 @@ msgstr "Dysk jest pełny. Zwolnij trochę miejsca i spróbuj ponownie."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog nie może korzystać ze swojego folderu danych. Sprawdź uprawnienia folderu i spróbuj ponownie."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog nie może odczytać tego wydarzenia. Zamiast tego utwórz nową notatkę."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

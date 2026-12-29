@@ -9260,6 +9260,10 @@ msgstr "Не ўдалося перамясціць нататку: {error}"
 msgid "Could not open event: {error}"
 msgstr "Не ўдалося адкрыць падзею: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Не ўдалося змясціць нататку падзеі ў папку: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Не ўдалося адкрыць месца прызначэння. Бягучая ўкладка не змянілася."
 
@@ -9326,6 +9330,10 @@ msgstr "На дыску няма месца. Вызваліце месца і п
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog не можа выкарыстоўваць сваю папку з данымі. Праверце дазволы папкі і паспрабуйце яшчэ раз."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog не можа прачытаць гэту падзею. Замест гэтага стварыце новую нататку."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

@@ -9202,6 +9202,10 @@ msgstr "Not taşınamadı: {error}"
 msgid "Could not open event: {error}"
 msgstr "Etkinlik açılamadı: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Etkinlik notu klasöre yerleştirilemedi: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Hedef açılamadı. Geçerli sekme değiştirilmedi."
 
@@ -9264,6 +9268,10 @@ msgstr "Diskiniz dolu. Biraz yer açıp tekrar deneyin."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog veri klasörünü kullanamıyor. Klasörün izinlerini kontrol edip tekrar deneyin."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog bu etkinliği okuyamıyor. Bunun yerine yeni bir not oluşturun."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

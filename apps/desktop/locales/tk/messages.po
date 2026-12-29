@@ -7537,6 +7537,10 @@ msgstr "Belligi göçürip bolmady: {error}"
 msgid "Could not open event: {error}"
 msgstr "Çäräni açyp bolmady: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Çäräniň belligini bukja salyp bolmady: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Açmaly ýeri açyp bolmady. Häzirki goýma üýtgemedi."
 
@@ -7599,6 +7603,10 @@ msgstr "Diskiňiz doly. Biraz ýer boşadyň, soň gaýtadan synanyşyň."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog öz maglumat bukjasyny ulanyp bilmeýär. Bukjanyň rugsatlaryny barlaň, soň gaýtadan synanyşyň."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog bu çäräni okap bilmeýär. Ýerine täze bellik dörediň."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

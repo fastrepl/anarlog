@@ -9716,6 +9716,10 @@ msgstr "Qeydi köçürmək mümkün olmadı: {error}"
 msgid "Could not open event: {error}"
 msgstr "Tədbiri açmaq mümkün olmadı: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Tədbirin qeydini qovluğa yerləşdirmək mümkün olmadı: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Hədəfi açmaq mümkün olmadı. Cari tab dəyişməyib."
 
@@ -9778,6 +9782,10 @@ msgstr "Diskiniz doludur. Bir az yer boşaldın, sonra yenidən cəhd edin."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog öz məlumat qovluğundan istifadə edə bilmir. Qovluğun icazələrini yoxlayın, sonra yenidən cəhd edin."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog bu tədbiri oxuya bilmir. Əvəzinə yeni qeyd yaradın."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

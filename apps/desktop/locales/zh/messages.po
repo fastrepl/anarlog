@@ -8784,6 +8784,10 @@ msgstr "无法移动笔记：{error}"
 msgid "Could not open event: {error}"
 msgstr "无法打开日程：{error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "无法将日程笔记放入文件夹：{error}"
+
 #: src/workspace/shell.rs
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "无法打开目标位置。当前标签页未更改。"
@@ -8859,6 +8863,10 @@ msgstr "磁盘已满。请释放一些空间，然后重试。"
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog 无法使用其数据文件夹。请检查该文件夹的权限，然后重试。"
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog 无法读取此日程。请改为新建笔记。"
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

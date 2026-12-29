@@ -7343,6 +7343,10 @@ msgstr "Poznámku se nepodařilo přesunout: {error}"
 msgid "Could not open event: {error}"
 msgstr "Událost se nepodařilo otevřít: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Poznámku k události se nepodařilo zařadit do složky: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Cíl se nepodařilo otevřít. Aktuální karta se nezměnila."
 
@@ -7493,6 +7497,10 @@ msgstr "Disk je plný. Uvolněte místo a zkuste to znovu."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog nemůže používat svou složku s daty. Zkontrolujte oprávnění složky a zkuste to znovu."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog tuto událost neumí přečíst. Vytvořte místo toho novou poznámku."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

@@ -837,6 +837,11 @@ pub fn action_error_or(
         ServiceError::Failed(message) if is_storage_denied(message) => {
             "Anarlog can't use its data folder. Check the folder's permissions, then try again."
         }
+        ServiceError::Failed(message)
+            if message.starts_with(crate::workspace::calendar::UNREADABLE_EVENT) =>
+        {
+            "Anarlog can't read this event. Create a new note instead."
+        }
         ServiceError::Failed(message) => ACTION_REASONS
             .iter()
             .copied()

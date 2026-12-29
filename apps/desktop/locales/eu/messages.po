@@ -6040,6 +6040,10 @@ msgstr "Ezin izan da oharra lekuz aldatu: {error}"
 msgid "Could not open event: {error}"
 msgstr "Ezin izan da gertaera ireki: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Ezin izan da gertaeraren oharra karpetan jarri: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Ezin izan da helburua ireki. Uneko fitxa ez da aldatu."
 
@@ -6106,6 +6110,10 @@ msgstr "Diskoa beteta duzu. Egin tokia eta saiatu berriro."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlogek ezin du bere datu-karpeta erabili. Egiaztatu karpetaren baimenak eta saiatu berriro."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlogek ezin du gertaera hau irakurri. Sortu ohar berri bat horren ordez."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

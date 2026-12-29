@@ -9712,6 +9712,10 @@ msgstr "Kon nie die nota skuif nie: {error}"
 msgid "Could not open event: {error}"
 msgstr "Kon nie gebeurtenis oopmaak nie: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Kon nie die gebeurtenis se nota in 'n vouer plaas nie: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Kon nie die bestemming oopmaak nie. Die huidige oortjie is onveranderd."
 
@@ -9778,6 +9782,10 @@ msgstr "Jou skyf is vol. Maak plek oop en probeer dan weer."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog kan nie sy datavouer gebruik nie. Gaan die vouer se toestemmings na en probeer dan weer."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog kan nie hierdie gebeurtenis lees nie. Skep eerder 'n nuwe nota."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

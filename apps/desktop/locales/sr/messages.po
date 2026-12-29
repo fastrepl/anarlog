@@ -9261,6 +9261,10 @@ msgstr "Белешка није могла да се премести: {error}"
 msgid "Could not open event: {error}"
 msgstr "Догађај није могао да се отвори: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Белешка догађаја није могла да се смести у фасциклу: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Одредиште није могло да се отвори. Тренутна картица није промењена."
 
@@ -9327,6 +9331,10 @@ msgstr "Диск вам је пун. Ослободите мало просто�
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog не може да користи своју фасциклу са подацима. Проверите дозволе фасцикле, па покушајте поново."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog не може да прочита овај догађај. Уместо тога направите нову белешку."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."

@@ -6048,6 +6048,10 @@ msgstr "Non se puido mover a nota: {error}"
 msgid "Could not open event: {error}"
 msgstr "Non se puido abrir o evento: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Non se puido colocar a nota do evento no cartafol: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Non se puido abrir o destino. A lapela actual non cambiou."
 
@@ -6114,6 +6118,10 @@ msgstr "O teu disco está cheo. Libera espazo e téntao de novo."
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog non pode usar o seu cartafol de datos. Comproba os permisos do cartafol e téntao de novo."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog non pode ler este evento. Crea unha nova nota no seu lugar."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
