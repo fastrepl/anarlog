@@ -973,6 +973,7 @@ impl NoteView {
     pub(super) fn repeats_conflict_press(
         &mut self,
         event: &KeyDownEvent,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let key = match event.keystroke.key.as_str() {
@@ -985,9 +986,16 @@ impl NoteView {
         };
         let now = cx.background_executor().now();
         let modified = event.keystroke.modifiers.modified();
+        let on_banner = self
+            .versions
+            .banner
+            .as_ref()
+            .is_some_and(|banner| banner.stops.iter().any(|stop| stop.is_focused(window)));
         self.versions.pressed.take_if(|press| {
             let held = event.is_held || now.duration_since(press.released) < HELD_KEY_GAP;
-            let again = !modified && now.duration_since(press.at) < REPEATED_PRESS;
+            let again = (on_banner || press.key.is_none())
+                && !modified
+                && now.duration_since(press.at) < REPEATED_PRESS;
             press.key.is_some_and(|pressed| pressed != key) || !held && !again
         });
         let Some(press) = &mut self.versions.pressed else {

@@ -5131,7 +5131,7 @@ impl Render for NoteView {
             }))
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let modifiers = event.keystroke.modifiers;
-                let handled = if this.repeats_conflict_press(event, cx)
+                let handled = if this.repeats_conflict_press(event, window, cx)
                     || event.keystroke.key == "escape" && this.dismiss_live_transcript(cx)
                 {
                     true

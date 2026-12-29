@@ -10328,13 +10328,23 @@ fn the_keyboard_settles_one_save_conflict_per_press_and_returns_to_the_text() {
     click(choice().1, 1);
     settled(main, "s-critique-summary", &theirs);
 
-    for (chosen_with, typed, added) in [("enter", "space", "x /2"), ("space", "enter", "x/3")] {
+    for (chosen_with, typed, added) in [
+        ("enter", "space", "x /2"),
+        ("space", "enter", "x/3"),
+        ("enter", "enter", "x/3"),
+        ("space", "space", "x /2"),
+    ] {
         let mine = text("s-critique-summary").replace("/2", "");
         start(main);
         for _ in 0..3 {
             press(main, "shift-tab");
         }
         send(main, chosen_with, false);
+        if typed == chosen_with {
+            app.platform
+                .dispatcher
+                .advance_clock(std::time::Duration::from_millis(100));
+        }
         type_text(main, typed);
         settled(main, "s-critique-summary", &format!("{mine}{added}"));
     }
