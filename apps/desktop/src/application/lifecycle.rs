@@ -7656,6 +7656,141 @@ mod tests {
         cx.read(|cx| fixture.app_entity.read(cx).drained)
     }
 
+    #[gpui::test]
+    fn a_failed_pin_save_after_a_delete_stops_the_first_quit_only_if_pins_changed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace::{navigation::Route, pins};
+
+        for pinned in [false, true] {
+            let fixture = open_app_with_detached_note(cx);
+            wait_until(cx, |cx| {
+                cx.read(|cx| fixture.app_entity.read(cx).pins_revision.is_some())
+            });
+            let workspace = cx.read(|cx| fixture.app_entity.read(cx).workspace.clone());
+            let deleted = Route::Session(fixture.session_id.clone());
+            let pins = if pinned {
+                vec![deleted, Route::Calendar]
+            } else {
+                vec![Route::Calendar]
+            };
+            workspace.update(cx, |workspace, cx| workspace.restore_pinned(&pins, cx));
+            cx.update(|cx| {
+                fixture
+                    .app_entity
+                    .update(cx, |app, cx| app.save_pins(pins.into(), cx))
+            });
+            wait_until(cx, |cx| {
+                cx.read(|cx| !fixture.app_entity.read(cx).pins_saving)
+            });
+            run_sql(
+                &fixture.runtime,
+                "CREATE TRIGGER refuse_pins BEFORE UPDATE ON app_settings
+                 WHEN NEW.id = 'gpui_pinned_tabs'
+                 BEGIN SELECT RAISE(ABORT, 'database is locked'); END"
+                    .into(),
+            );
+            workspace.update(cx, |workspace, cx| {
+                workspace.handle_note(
+                    &crate::workspace::OpenNote::Delete(Arc::from([fixture.session_id.clone()])),
+                    cx,
+                )
+            });
+            wait_until(cx, |cx| {
+                let deleted = !run_sql(
+                    &fixture.runtime,
+                    "SELECT id FROM sessions WHERE deleted_at IS NOT NULL".into(),
+                )
+                .is_empty();
+                deleted && !cx.read(|cx| fixture.app_entity.read(cx).pins_saving)
+            });
+            run_sql(&fixture.runtime, "DROP TRIGGER refuse_pins".into());
+            assert_eq!(quit_outcome(&fixture, cx), !pinned, "pinned {pinned}");
+            if pinned {
+                wait_until(cx, |cx| {
+                    cx.read(|cx| !fixture.app_entity.read(cx).pins_saving)
+                });
+                let stored = run_sql(
+                    &fixture.runtime,
+                    "SELECT value_json FROM app_settings WHERE id = 'gpui_pinned_tabs'".into(),
+                );
+                assert_eq!(
+                    stored[0]["value_json"],
+                    pins::encode(&[Route::Calendar]).unwrap()
+                );
+                assert!(quit_outcome(&fixture, cx));
+            }
+            close(fixture, cx);
+        }
+    }
+
+    #[gpui::test]
+    fn quit_waits_for_a_delete_even_when_the_queue_refuses_the_pin_save(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for full in [false, true] {
+            let fixture = open_app_with_detached_note(cx);
+            wait_until(cx, |cx| {
+                cx.read(|cx| fixture.app_entity.read(cx).pins_revision.is_some())
+            });
+            let (started, running) = futures::channel::oneshot::channel::<()>();
+            let (release, held) = futures::channel::oneshot::channel::<()>();
+            let hold = fixture
+                .runtime
+                .submit(move |_| async move {
+                    let _ = started.send(());
+                    let _ = held.await;
+                    Ok(())
+                })
+                .unwrap();
+            futures::executor::block_on(running).unwrap();
+            let queued = if full {
+                desktop_runtime::QUEUE_CAPACITY - 1
+            } else {
+                0
+            };
+            let queued = (0..queued)
+                .map(|_| fixture.runtime.submit(|_| async { Ok(()) }).unwrap())
+                .collect::<Vec<_>>();
+            cx.update(|cx| {
+                fixture.app_entity.update(cx, |app, cx| {
+                    app.workspace.update(cx, |workspace, cx| {
+                        workspace.handle_note(
+                            &crate::workspace::OpenNote::Delete(Arc::from([fixture
+                                .session_id
+                                .clone()])),
+                            cx,
+                        )
+                    })
+                })
+            });
+            cx.read(|cx| {
+                let app = fixture.app_entity.read(cx);
+                assert_eq!((app.pins_saving, app.pins_pending.is_some()), (!full, full));
+            });
+            assert!(!quit_outcome(&fixture, cx), "queue full {full}");
+            release.send(()).unwrap();
+            futures::executor::block_on(hold.receive()).unwrap();
+            for queued in queued {
+                futures::executor::block_on(queued.receive()).unwrap();
+            }
+            wait_until(cx, |cx| {
+                cx.read(|cx| !fixture.app_entity.read(cx).pins_saving)
+            });
+            let deleted = run_sql(
+                &fixture.runtime,
+                "SELECT id FROM sessions WHERE deleted_at IS NOT NULL".into(),
+            );
+            assert_eq!(deleted.len(), 1, "queue full {full}");
+            let quit = quit_outcome(&fixture, cx);
+            wait_until(cx, |cx| {
+                cx.read(|cx| !fixture.app_entity.read(cx).pins_saving)
+            });
+            assert!(quit || quit_outcome(&fixture, cx), "queue full {full}");
+            close(fixture, cx);
+        }
+    }
+
     const QUIT_PAUSED_BY_PREEDIT: &str =
         "Quit paused: Finish composition and loading before flushing the editor";
 

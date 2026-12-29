@@ -14,6 +14,15 @@ const MAX_BYTES: usize = 64 * 1024;
 #[derive(Clone)]
 pub struct Revision(Option<String>);
 
+impl Revision {
+    pub fn holds(&self, routes: &[Route]) -> bool {
+        match &self.0 {
+            Some(raw) => decode(raw).is_ok_and(|stored| stored == routes),
+            None => routes.is_empty(),
+        }
+    }
+}
+
 pub fn load(
     runtime: &RuntimeHandle,
     shipping: Option<Arc<StoreJson>>,
