@@ -1432,6 +1432,10 @@ fn segment_voice(
     }
 }
 
+fn same_voice(one: Voice, other: Voice, microphone: bool) -> bool {
+    one == other || (microphone && one != Voice::Me && other != Voice::Me)
+}
+
 fn row_transcript(
     words: &[SegmentWord],
     word_transcripts: &HashMap<String, Arc<str>>,
@@ -1617,8 +1621,8 @@ fn merge(
                 Some((last_key, last_label, last_voice, last_owner, words))
                     if *last_key == key
                         && *last_label == label
-                        && *last_voice == voice
-                        && *last_owner == run_owner =>
+                        && *last_owner == run_owner
+                        && same_voice(*last_voice, voice, run_owner) =>
                 {
                     words.push(word.clone());
                 }
@@ -1682,7 +1686,11 @@ fn merge(
                 if last.key == row.key
                     && last.transcript == row.transcript
                     && last.label == row.label
-                    && last.voice == row.voice =>
+                    && same_voice(
+                        last.voice,
+                        row.voice,
+                        owner_rows.contains(&last.id) && owner_rows.contains(&row.id),
+                    ) =>
             {
                 last.words.extend(row.words);
                 last.text.push(' ');
@@ -8412,6 +8420,44 @@ mod tests {
             ],
         );
 
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_live_turn_stays_whole_when_the_saved_own_contact_has_no_name(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_directory, runtime, view, cx, _) = editing(cx);
+        sql(
+            &runtime,
+            r#"UPDATE transcripts SET metadata_json = '{"self_human_id":"h-gone"}'"#,
+        );
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.segments[0]
+                    .provisional_speaker
+                    .as_ref()
+                    .is_some_and(|speaker| speaker.human_id.as_deref() == Some("h-gone"))
+            })
+        });
+        let mut live = LiveMeeting::new(SessionId("s".into()), SessionMode::Active);
+        live.segments = Arc::from([Arc::new(LiveTranscriptSegment {
+            id: "live".into(),
+            key: SegmentKey {
+                channel: ChannelProfile::DirectMic,
+                speaker_index: None,
+                speaker_human_id: None,
+            },
+            start_ms: 3000,
+            end_ms: 3200,
+            text: "Live.".into(),
+            words: vec![word(Some("n1"), " Live.", true)],
+        })]);
+        view.read_with(cx, |view, _| {
+            let rows = view.merge_rows(Some(&live));
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].words.len(), 3);
+        });
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
