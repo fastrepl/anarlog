@@ -6000,7 +6000,7 @@ mod tests {
     fn the_recording_tab_fits_a_long_translated_label(cx: &mut gpui::TestAppContext) {
         let directory = tempfile::tempdir().unwrap();
         let (runtime, workspace, cx) = recording_workspace(cx, directory.path());
-        cx.update(|_, cx| crate::i18n::set_locale("ru", cx));
+        cx.update(|_, cx| cx.set_global(crate::i18n::LocaleState::new("ru")));
         let id = futures::executor::block_on(
             runtime.create_note("Weekly sync".into()).unwrap().receive(),
         )
@@ -6119,7 +6119,7 @@ mod tests {
         let (runtime, workspace, note, id, cx) = live_note(cx, directory.path());
         note.update(cx, |note, cx| note.select_transcript_tab(cx));
         for locale in ["en", "ru"] {
-            cx.update(|_, cx| crate::i18n::set_locale(locale, cx));
+            cx.update(|_, cx| cx.set_global(crate::i18n::LocaleState::new(locale)));
             set_live(cx, &id, Some(SessionMode::Active));
             assert_eq!(
                 note.read_with(cx, |note, _| note.tabs()),
