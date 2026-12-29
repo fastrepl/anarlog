@@ -373,14 +373,28 @@ pub struct Changes {
     pub sections: Option<Vec<Section>>,
 }
 
-fn has_new_text<'a>(
-    typed: impl IntoIterator<Item = &'a str>,
-    stored: impl IntoIterator<Item = &'a str>,
-) -> bool {
-    let stored: Vec<_> = stored.into_iter().collect();
-    typed
-        .into_iter()
-        .any(|text| !text.trim().is_empty() && !stored.contains(&text))
+fn keeps_text(text: &str, stored: &str) -> bool {
+    text.trim().is_empty() || text == stored
+}
+
+fn sections_add_text(sections: &[Section], stored: &[Section]) -> bool {
+    let mut stored: Vec<_> = stored.iter().collect();
+    let mut take = |matches: &dyn Fn(&Section) -> bool| {
+        let found = stored.iter().position(|stored| matches(stored));
+        found.map(|index| stored.swap_remove(index)).is_some()
+    };
+    let changed: Vec<_> = sections
+        .iter()
+        .filter(|section| !take(&|stored| stored == *section))
+        .collect();
+    changed.into_iter().any(|section| {
+        let blank = section.title.trim().is_empty() && section.description.trim().is_empty();
+        !blank
+            && !take(&|stored| {
+                keeps_text(&section.title, &stored.title)
+                    && keeps_text(&section.description, &stored.description)
+            })
+    })
 }
 
 impl Changes {
@@ -397,28 +411,22 @@ impl Changes {
     }
 
     pub fn adds_text(&self, stored: Option<&Template>) -> bool {
-        let sections = self.sections.as_deref().unwrap_or_default();
-        let stored_sections = stored.map_or(&[][..], |stored| &stored.sections);
-        has_new_text(self.title.as_deref(), stored.map(|stored| &*stored.title))
-            || has_new_text(
-                self.description.as_deref(),
-                stored.map(|stored| &*stored.description),
-            )
-            || has_new_text(
-                self.targets.iter().flatten().map(|target| &**target),
-                stored
-                    .into_iter()
-                    .flat_map(|stored| &stored.targets)
-                    .map(|target| &**target),
-            )
-            || has_new_text(
-                sections.iter().map(|section| &*section.title),
-                stored_sections.iter().map(|section| &*section.title),
-            )
-            || has_new_text(
-                sections.iter().map(|section| &*section.description),
-                stored_sections.iter().map(|section| &*section.description),
-            )
+        let title = stored.map_or("", |stored| &stored.title);
+        let description = stored.map_or("", |stored| &stored.description);
+        let targets = stored.map_or(&[][..], |stored| &stored.targets);
+        let sections = stored.map_or(&[][..], |stored| &stored.sections);
+        let typed = |text: &Option<String>, stored: &str| {
+            text.as_deref()
+                .is_some_and(|text| !keeps_text(text, stored))
+        };
+        typed(&self.title, title)
+            || typed(&self.description, description)
+            || self
+                .targets
+                .iter()
+                .flatten()
+                .any(|target| !targets.contains(target))
+            || sections_add_text(self.sections.as_deref().unwrap_or_default(), sections)
     }
 
     fn columns(self) -> Vec<(&'static str, Value)> {
@@ -615,6 +623,64 @@ mod tests {
         assert_eq!(auto_format("## Notes\n", default), "## Notes");
         let legacy = "# General Instructions\nx\n# About Notes\ny\n# Format Requirements\n## Notes\n# Custom Summary Instructions\nBe brief.";
         assert_eq!(auto_format(legacy, default), "## Notes\n\nBe brief.");
+    }
+
+    #[test]
+    fn a_section_change_adds_text_only_when_a_section_gains_words() {
+        let sections = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(title, description)| Section {
+                    title: (*title).into(),
+                    description: (*description).into(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let stored = sections(&[("Decisions", "What was agreed"), ("Actions", "Who does it")]);
+        for (changed, adds_text) in [
+            (
+                &[("Actions", "What was agreed"), ("Actions", "Who does it")][..],
+                true,
+            ),
+            (
+                &[("Decisions", "Who does it"), ("Actions", "Who does it")],
+                true,
+            ),
+            (&[("Actions", "What was agreed")], true),
+            (
+                &[("Actions", "What was agreed"), ("Decisions", "Who does it")],
+                true,
+            ),
+            (
+                &[
+                    ("Decisions", "What was agreed"),
+                    ("Actions", "Who does it"),
+                    ("Actions", ""),
+                ],
+                true,
+            ),
+            (
+                &[("Actions", "Who does it"), ("Decisions", "What was agreed")],
+                false,
+            ),
+            (&[("Actions", "Who does it")], false),
+            (&[], false),
+            (&[("", "What was agreed"), ("Actions", " ")], false),
+            (
+                &[
+                    ("", ""),
+                    ("Decisions", "What was agreed"),
+                    ("Actions", "Who does it"),
+                ],
+                false,
+            ),
+        ] {
+            assert_eq!(
+                sections_add_text(&sections(changed), &stored),
+                adds_text,
+                "{changed:?}"
+            );
+        }
     }
 
     #[test]

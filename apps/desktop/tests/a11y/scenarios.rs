@@ -8295,13 +8295,22 @@ fn a_quit_refused_by_a_transcript_or_template_keeps_the_draft_and_hides_the_stor
             "DROP TRIGGER IF EXISTS fail_transcript; DROP TRIGGER fail_template;",
         );
         quit(app);
-        for _ in 0..50 {
+        let closed = std::future::poll_fn(|_| {
             if app.platform.quit.get() {
-                return;
+                std::task::Poll::Ready(())
+            } else {
+                std::task::Poll::Pending
             }
-            app.settle();
-        }
-        panic!("the app never quit:\n{}", app.tree().outline());
+        });
+        let tokio = tokio::runtime::Runtime::new().unwrap();
+        let _entered = tokio.enter();
+        app.app
+            .update(|cx| cx.foreground_executor().clone())
+            .block_test(tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                closed,
+            ))
+            .expect("the app quits once the text saves");
     };
 
     for (separate, locale) in [(false, "en"), (true, "ko")] {
@@ -8403,6 +8412,12 @@ fn a_quit_refused_by_a_transcript_or_template_keeps_the_draft_and_hides_the_stor
             app.open(Route::Templates);
             let tree = app.tree();
             assert_eq!(tree.find(Role::TextInput, &title).value(), Some(DRAFT));
+        } else {
+            let tree = app.tree();
+            let repeated = tree.find(Role::TextInput, "Section 2 title").value();
+            let first = tree.find(Role::TextInput, "Section 1 title").id;
+            app.set_value(first, repeated.unwrap());
+            refused(&app, locale, TYPED);
         }
         recovered(&app);
     }
