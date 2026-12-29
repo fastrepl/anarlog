@@ -4921,7 +4921,9 @@ impl ProviderView {
         let connected = self.connected(info);
         let managed = self.card_managed(id);
         let inline = inline_key(info);
-        let narrow = window.viewport_size().width < px(760.);
+        let openrouter_shareable = id == openrouter::PROVIDER && self.openrouter_shareable();
+        let narrow =
+            window.viewport_size().width < px(if openrouter_shareable { 1100. } else { 760. });
         let open = self.address_visible(info);
         let saving = self.operation == Some(Operation::Saving);
         let typed = self
@@ -4935,7 +4937,6 @@ impl ProviderView {
         let openrouter_voice_shared = id == openrouter::PROVIDER
             && self.kind == ProviderKind::Stt
             && openrouter::shares_intelligence(&self.openrouter_rows().1);
-        let openrouter_shareable = id == openrouter::PROVIDER && self.openrouter_shareable();
         let detail: Option<SharedString> = if managed {
             None
         } else if id == openrouter::PROVIDER {
@@ -5030,14 +5031,18 @@ impl ProviderView {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .when(openrouter_shareable, |view| view.flex_wrap())
                     .when(openrouter_shareable && !typed, |view| {
                         view.child(
-                            Button::new(
-                                "provider-share-openrouter",
-                                ButtonVariant::Outline,
-                                colors,
+                            controls::wrapping_label(
+                                Button::new(
+                                    "provider-share-openrouter",
+                                    ButtonVariant::Outline,
+                                    colors,
+                                ),
+                                share.text,
                             )
-                            .label(share.text)
+                            .rounded(radius::WRAPPING_FIELD)
                             .a11y_language(share.locale)
                             .disabled(saving)
                             .debug_selector(|| "provider-share-openrouter".into())
@@ -5065,7 +5070,12 @@ impl ProviderView {
                             .debug_selector(move || format!("provider-key-{id}"))
                             .when_else(
                                 narrow,
-                                |field| field.flex_1().min_w_0(),
+                                |field| {
+                                    field
+                                        .flex_1()
+                                        .flex_basis(px(controls::CONTROL_WIDTH / 2.))
+                                        .min_w_0()
+                                },
                                 |field| field.w(px(224.)),
                             ),
                     )
@@ -5108,10 +5118,10 @@ impl ProviderView {
                 .pr_4()
                 .pb_3()
                 .flex()
-                .items_center()
+                .items_end()
                 .gap_3()
                 .children(control)
-                .children(address_button);
+                .children(address_button.map(|button| button.my(px(2.))));
             (None, None, Some(below))
         } else {
             (control, address_button, None)
@@ -9218,6 +9228,63 @@ mod tests {
             assert!(select.right() <= px(224.), "{:?}", select.right());
         }
         drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn a_long_intelligence_key_offer_fits_beside_the_settings_navigation(cx: &mut TestAppContext) {
+        struct Page(Entity<ProviderView>);
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .pl(super::super::navigation_width())
+                    .child(self.0.clone())
+            }
+        }
+
+        let fixture = fixture(cx);
+        futures::executor::block_on((fixture.services.secret_write)(
+            ProviderKind::Llm,
+            openrouter::PROVIDER.into(),
+            "sk-or-synthetic".into(),
+        ))
+        .unwrap();
+        seed(
+            &fixture,
+            vec![(
+                "ai_provider:llm:openrouter",
+                json!({"type": "llm", "base_url": openrouter::DEFAULT_BASE, "api_key": ""}),
+            )],
+        );
+        cx.update(|cx| {
+            crate::ui::theme::UiFonts::init(cx);
+            crate::i18n::set_locale("ru", cx);
+        });
+        let services = fixture.services.clone();
+        let (page, cx) =
+            cx.add_window_view(|_, cx| Page(cx.new(|cx| ProviderView::new(services, cx))));
+        page.update(cx, |page, cx| {
+            page.0
+                .update(cx, |view, cx| view.select_kind(ProviderKind::Stt, cx))
+        });
+        for width in [500., 725., 760., 910.] {
+            cx.simulate_resize(gpui::size(px(width), px(6000.)));
+            draw_until(cx, "provider-share-openrouter");
+            redraw(cx);
+            let card = cx.debug_bounds("provider-card-openrouter").unwrap();
+            let share = cx.debug_bounds("provider-share-openrouter").unwrap();
+            let key = cx.debug_bounds("provider-key-openrouter").unwrap();
+            let more = cx.debug_bounds("provider-address-openrouter").unwrap();
+            assert!(card.right() <= px(width), "{width}: {card:?}");
+            assert!(share.right() < card.right(), "{width}: {share:?} {card:?}");
+            assert!(more.right() < card.right(), "{width}: {more:?} {card:?}");
+            assert!(!share.intersects(&key), "{width}: {share:?} {key:?}");
+            assert!(!share.intersects(&more), "{width}: {share:?} {more:?}");
+            assert!(key.right() < more.left(), "{width}: {key:?} {more:?}");
+            assert!(key.size.width >= px(96.), "{width}: {key:?}");
+            assert!(card.size.height < px(500.), "{width}: {card:?}");
+        }
+        drop(page);
         fixture.shutdown();
     }
 
