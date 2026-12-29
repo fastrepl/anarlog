@@ -8,6 +8,7 @@ use gpui::{
     img, prelude::*, px, retain_all,
 };
 use serde_json::{Value, json};
+use tokio_util::sync::DropGuard;
 
 use crate::{
     editor::AttachmentService,
@@ -28,7 +29,7 @@ pub struct MeetingRecords {
     chat: Vec<ChatRecord>,
     screens: Vec<ScreenRecord>,
     sources: HashMap<String, Arc<PathBuf>>,
-    requested: HashMap<String, CancellationToken>,
+    requested: HashMap<String, DropGuard>,
     attachments: AttachmentService,
     session: SessionId,
     _watches: [Task<()>; 2],
@@ -117,16 +118,15 @@ impl MeetingRecords {
 
     fn resolve(&mut self, id: String, in_view: bool, cx: &mut Context<Self>) {
         if !in_view {
-            if let Some(cancel) = self.requested.remove(&id) {
-                cancel.cancel();
-            }
+            self.requested.remove(&id);
             return;
         }
         if self.sources.contains_key(&id) || self.requested.contains_key(&id) {
             return;
         }
         let cancel = CancellationToken::new();
-        self.requested.insert(id.clone(), cancel.clone());
+        self.requested
+            .insert(id.clone(), cancel.clone().drop_guard());
         let attachments = self.attachments.clone();
         let session = self.session.clone();
         cx.spawn(async move |this, cx| {
@@ -323,7 +323,6 @@ impl Render for MeetingRecords {
                                     .w_full()
                                     .aspect_ratio(ratio)
                                     .rounded(radius::MD)
-                                    .overflow_hidden()
                                     .bg(colors.muted)
                                     .child(picture(
                                         cx.weak_entity(),
