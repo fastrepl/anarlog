@@ -5269,8 +5269,7 @@ fn adding_and_removing_lines_in_a_scrolled_note_keeps_the_text_in_place(cx: &mut
     };
     let press = |key: &str, cx: &mut VisualTestContext| {
         cx.simulate_keystrokes(key);
-        frame(cx);
-        while caret_reports(cx) > 0 {}
+        wait_until(cx.executor(), "the caret settle", || caret_reports(cx) == 0);
         let top = editor.read_with(cx, |editor, _| editor.list.logical_scroll_top());
         (top, reported_caret(&editor, cx))
     };
@@ -5278,11 +5277,14 @@ fn adding_and_removing_lines_in_a_scrolled_note_keeps_the_text_in_place(cx: &mut
         item_ix: 30,
         offset_in_item: px(10.),
     };
-    editor.update(cx, |editor, cx| {
-        editor.list.scroll_to(top);
-        cx.notify();
-    });
-    frame(cx);
+    let scroll = |cx: &mut VisualTestContext| {
+        editor.update(cx, |editor, cx| {
+            editor.list.scroll_to(top);
+            cx.notify();
+        });
+        frame(cx);
+    };
+    scroll(cx);
     let line = caret_in(36, cx);
     let row = caret_in(37, cx).top() - line.top();
     caret_in(36, cx);
@@ -5299,10 +5301,12 @@ fn adding_and_removing_lines_in_a_scrolled_note_keeps_the_text_in_place(cx: &mut
     }
 
     let viewport = editor.read_with(cx, |editor, _| editor.viewport.unwrap());
-    let bottom = viewport.bottom() - inset;
-    caret_in(36 + ((bottom - line.bottom()) / row) as usize, cx);
-    let (_, caret) = press("enter", cx);
-    assert!(caret.bottom() <= bottom && caret.bottom() > bottom - row);
+    for edge in [viewport.bottom() - inset, viewport.bottom()] {
+        scroll(cx);
+        caret_in(36 + ((edge - line.bottom()) / row) as usize, cx);
+        let (_, caret) = press("enter", cx);
+        assert_eq!(caret.bottom(), viewport.bottom() - inset);
+    }
 }
 
 #[gpui::test]

@@ -6355,9 +6355,14 @@ impl EditorPane {
             return;
         };
         if let Some(row) = self.list.bounds_for_item(index) {
-            let below = row.bottom() - (viewport.bottom() - self.bottom_inset);
-            let distance = below.min(row.top() - viewport.top());
+            let line = row.top() + row.size.height.min(window.line_height());
+            let distance =
+                (line - (viewport.bottom() - self.bottom_inset)).min(row.top() - viewport.top());
             if distance <= px(0.) {
+                if self.projecting.is_empty() {
+                    self.pending_reveal = None;
+                    self.rows_changed = false;
+                }
                 return;
             }
             self.list.scroll_by(distance);
@@ -6378,7 +6383,13 @@ impl EditorPane {
             self.pending_reveal = None;
             return;
         }
-        let Some(head) = self.pending_reveal else {
+        let Some(head) = self.pending_reveal.filter(|head| {
+            self.model
+                .as_ref()
+                .is_some_and(|model| model.selection.head == *head)
+        }) else {
+            self.pending_reveal = None;
+            self.rows_changed = false;
             return;
         };
         let Some(viewport) = self.viewport else {
@@ -6406,24 +6417,16 @@ impl EditorPane {
         } else {
             px(0.)
         };
-        if distance == px(0.) {
+        if distance.abs() < px(0.5) {
             if self.projecting.is_empty() {
                 self.pending_reveal = None;
                 self.rows_changed = false;
             }
         } else {
+            self.list.scroll_by(distance);
             let entity = cx.weak_entity();
             window.on_next_frame(move |_, cx| {
-                let _ = entity.update(cx, |this, cx| {
-                    if this
-                        .model
-                        .as_ref()
-                        .is_some_and(|model| model.selection.head == head)
-                    {
-                        this.list.scroll_by(distance);
-                        cx.notify();
-                    }
-                });
+                let _ = entity.update(cx, |_, cx| cx.notify());
             });
         }
     }
