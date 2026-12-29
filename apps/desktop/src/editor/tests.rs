@@ -2120,6 +2120,49 @@ fn shortcuts_typed_near_a_link_keep_the_link_text() {
         json!([plain("`"), linked("a`"), plain("`")])
     );
 
+    let mut editor = paragraph(json!([linked("a`"), plain("`"), linked("b")]));
+    let end = editor.document.edge_caret(true);
+    type_at(&mut editor, end, "`");
+    assert_eq!(
+        block(&editor)["content"],
+        json!([linked("a`"), plain("`"), linked("b"), plain("`")])
+    );
+
+    let code = |text: &str| json!({"type":"text","text":text,"marks":[{"type":"code"}]});
+    for (content, typed, expected) in [
+        (
+            json!([plain("**"), code("x"), linked("a*b")]),
+            "**",
+            json!([plain("**"), code("x"), linked("a*b"), plain("**")]),
+        ),
+        (
+            json!([plain("<u>"), code("x"), linked("a<b")]),
+            "</u>",
+            json!([plain("<u>"), code("x"), linked("a<b"), plain("</u>")]),
+        ),
+        (
+            json!([linked("a*")]),
+            "*`x`*",
+            json!([linked("a*"), plain("*"), code("x"), plain("*")]),
+        ),
+    ] {
+        let mut editor = paragraph(content);
+        let end = editor.document.edge_caret(true);
+        type_at(&mut editor, end, typed);
+        assert_eq!(block(&editor)["content"], expected);
+    }
+
+    for delim in ["`", "_"] {
+        let nested = json!({"type":"future","content":[plain("abc")],"marks":[link]});
+        let mut editor = paragraph(json!([plain(delim), nested, plain("d")]));
+        let end = editor.document.edge_caret(true);
+        type_at(&mut editor, end, delim);
+        assert_eq!(
+            block(&editor)["content"],
+            json!([plain(delim), nested, plain(&format!("d{delim}"))])
+        );
+    }
+
     let mut editor = paragraph(json!([linked("a_b"), plain(" "), linked("c _d e")]));
     type_at(&mut editor, 6, "_");
     assert_eq!(block(&editor)["content"][0], linked("a_b"));

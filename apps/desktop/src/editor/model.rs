@@ -530,7 +530,7 @@ impl EditorModel {
         let (masked_tail, unlinked_units) = mask_other_links(&left, typed_link);
         self.try_inline_input_rule(
             &range,
-            &inline_text(&left),
+            &left,
             &masked_tail,
             unlinked_units,
             tail_at_block_start,
@@ -845,12 +845,13 @@ impl EditorModel {
     fn try_inline_input_rule(
         &mut self,
         range: &Range<usize>,
-        tail: &str,
+        left: &Sequence<NodeRef>,
         masked_tail: &str,
         unlinked_units: usize,
         tail_at_block_start: bool,
         text: &str,
     ) -> Option<EditResult<()>> {
+        let tail = inline_text(left);
         let candidate = format!("{tail}{text}");
         let trigger_units = text.encode_utf16().count();
 
@@ -975,7 +976,13 @@ impl EditorModel {
             return Some(self.replace(range.clone(), quote));
         }
 
+        let unmasked = candidate;
         let candidate = format!("{masked_tail}{text}");
+        let keeps_marks =
+            |unmasked: Option<&str>, content_units: usize, units: usize, mark: &str| {
+                unmasked.is_some_and(|content| content.encode_utf16().count() == content_units)
+                    || !strips_marks(left, units, mark)
+            };
         const MARK_RULES: [(&str, &str); 8] = [
             ("**", "bold"),
             ("__", "bold"),
@@ -995,12 +1002,10 @@ impl EditorModel {
                 let delim_units = delim.encode_utf16().count();
                 let content_units = content.encode_utf16().count();
                 let in_doc_units = delim_units + content_units + (delim_units - 1);
-                let code_with_backtick = mark == "code"
-                    && tail
-                        .encode_utf16()
-                        .skip(tail.encode_utf16().count() - content_units)
-                        .any(|unit| unit == u16::from(b'`'));
-                if range.start >= in_doc_units && !code_with_backtick {
+                let unmasked = match_delimited_suffix(&unmasked, delim, tail_at_block_start);
+                if range.start >= in_doc_units
+                    && keeps_marks(unmasked, content_units, in_doc_units, mark)
+                {
                     let open_start = range.start - in_doc_units;
                     let close_in_doc = delim_units - 1;
                     let range_end = range.end;
@@ -1018,31 +1023,26 @@ impl EditorModel {
 
         if self.allow_underline
             && text == ">"
-            && candidate.len() >= 8
-            && candidate.as_bytes()[candidate.len() - 4..].eq_ignore_ascii_case(b"</u>")
+            && let Some(content) = match_underline_suffix(&candidate)
         {
-            let before_close = &candidate[..candidate.len() - 4];
-            let lower_before = before_close.to_ascii_lowercase();
-            if let Some(open_idx) = lower_before.rfind("<u>") {
-                let content = &before_close[open_idx + 3..];
-                if !content.is_empty() && !content.contains('<') {
-                    let open_units = 3usize;
-                    let content_units = content.encode_utf16().count();
-                    let close_in_doc = 3usize;
-                    let in_doc_units = open_units + content_units + close_in_doc;
-                    if range.start >= in_doc_units {
-                        let open_start = range.start - in_doc_units;
-                        let range_end = range.end;
-                        return Some(self.apply_mark_input_rule(
-                            open_start,
-                            open_units,
-                            content_units,
-                            close_in_doc,
-                            range_end,
-                            "underline",
-                        ));
-                    }
-                }
+            let open_units = 3usize;
+            let content_units = content.encode_utf16().count();
+            let close_in_doc = 3usize;
+            let in_doc_units = open_units + content_units + close_in_doc;
+            let unmasked = match_underline_suffix(&unmasked);
+            if range.start >= in_doc_units
+                && keeps_marks(unmasked, content_units, in_doc_units, "underline")
+            {
+                let open_start = range.start - in_doc_units;
+                let range_end = range.end;
+                return Some(self.apply_mark_input_rule(
+                    open_start,
+                    open_units,
+                    content_units,
+                    close_in_doc,
+                    range_end,
+                    "underline",
+                ));
             }
         }
 
@@ -3360,16 +3360,46 @@ fn mask_other_links(children: &Sequence<NodeRef>, typed_link: Option<&Value>) ->
     for node in nodes.into_iter().rev() {
         let link = node.marks().iter().find(|mark| mark["type"] == "link");
         in_typed_link &= link == typed_link;
-        if link.is_some() && !in_typed_link {
+        let text = inline_text(&Sequence::one(node.clone()));
+        let spans_nested_content = text.encode_utf16().count() != node.units();
+        if spans_nested_content || (link.is_some() && !in_typed_link) {
             unlinked_units.get_or_insert(units);
             masked.push("\u{fffc}".repeat(node.units()));
         } else {
-            masked.push(inline_text(&Sequence::one(node.clone())));
+            masked.push(text);
+        }
+        if spans_nested_content {
+            break;
         }
         units += node.units();
     }
     masked.reverse();
     (masked.concat(), unlinked_units.unwrap_or(units))
+}
+
+fn strips_marks(children: &Sequence<NodeRef>, units: usize, mark: &str) -> bool {
+    let Ok((_, span)) = split_inline(children, children.units().saturating_sub(units)) else {
+        return true;
+    };
+    let mut strips = false;
+    span.visit(&mut |node| {
+        strips |= node
+            .marks()
+            .iter()
+            .any(|existing| (existing["type"] == "code") != (mark == "code"));
+    });
+    strips
+}
+
+fn match_underline_suffix(candidate: &str) -> Option<&str> {
+    let close = candidate.len().checked_sub(4)?;
+    if !candidate.as_bytes()[close..].eq_ignore_ascii_case(b"</u>") {
+        return None;
+    }
+    let before_close = &candidate[..close];
+    let open_idx = before_close.to_ascii_lowercase().rfind("<u>")?;
+    let content = &before_close[open_idx + 3..];
+    (!content.is_empty() && !content.contains('<')).then_some(content)
 }
 
 fn match_delimited_suffix<'a>(
