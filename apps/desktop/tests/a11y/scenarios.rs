@@ -10347,6 +10347,8 @@ fn the_keyboard_settles_one_save_conflict_per_press_and_returns_to_the_text() {
         }
         type_text(main, typed);
         settled(main, "s-critique-summary", &format!("{mine}{added}"));
+        type_text(main, "backspace");
+        settled(main, "s-critique-summary", &format!("{mine}x/2"));
     }
 
     for with_mouse in [true, false] {

@@ -871,8 +871,8 @@ impl NoteView {
             && let Some(text) = text
         {
             if window.last_input_was_keyboard() {
-                self.versions.pressed = Some(ConflictPress {
-                    key: self.versions.pressed.as_ref().and_then(|press| press.key),
+                self.versions.pressed.get_or_insert(ConflictPress {
+                    key: None,
                     at: now,
                     released: now,
                 });
