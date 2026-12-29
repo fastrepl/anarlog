@@ -11347,3 +11347,7 @@ msgstr "Zure IT administratzaileak Google Antigravity desgaitu du."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Esteka"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Erakutsi gutxiago"

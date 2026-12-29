@@ -11745,3 +11745,7 @@ msgstr "KT-umsitarin hjá tær hevur sligið Google Antigravity frá."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Leinkja"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Vís minni"

@@ -11514,3 +11514,7 @@ msgstr "Jou IT-administrateur het Google Antigravity afgeskakel."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Skakel"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Wys minder"

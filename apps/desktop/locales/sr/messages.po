@@ -11514,3 +11514,7 @@ msgstr "Ваш IT администратор је искључио Google Antigr
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Веза"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Прикажи мање"

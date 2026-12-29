@@ -11749,3 +11749,11 @@ msgstr "Rödd deilir OpenRouter-lyklinum úr Gervigreind aðeins með openrouter
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Kerfisstjórinn þinn slökkti á Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Sýna minna"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Tengill"

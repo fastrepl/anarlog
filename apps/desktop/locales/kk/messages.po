@@ -11514,3 +11514,7 @@ msgstr "IT әкімшіңіз Google Antigravity агентін өшірген."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Сілтеме"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Азырақ көрсету"

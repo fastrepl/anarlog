@@ -11520,3 +11520,7 @@ msgstr "Správce IT vypnul Google Antigravity."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Odkaz"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Zobrazit méně"

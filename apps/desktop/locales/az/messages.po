@@ -11514,3 +11514,7 @@ msgstr "İT administratorunuz Google Antigravity-ni söndürüb."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Keçid"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Daha az göstərin"

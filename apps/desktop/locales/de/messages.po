@@ -12680,3 +12680,7 @@ msgstr "E-Mail an {name}"
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Weniger anzeigen"

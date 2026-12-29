@@ -11514,3 +11514,7 @@ msgstr "Vaš je IT administrator isključio Google Antigravity."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Poveznica"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Prikaži manje"

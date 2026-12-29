@@ -11813,3 +11813,7 @@ msgstr "Tu administrador de TI desactivó Google Antigravity."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Enlace"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Mostrar menos"

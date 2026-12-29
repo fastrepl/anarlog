@@ -11727,3 +11727,7 @@ msgstr "IT administratoryňyz Google Antigravity-ni öçürdi."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Baglanyşyk"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Azrak görkeziň"

@@ -11634,3 +11634,7 @@ msgstr "Mhúch do riarthóir TF Google Antigravity."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Nasc"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Taispeáin níos lú"

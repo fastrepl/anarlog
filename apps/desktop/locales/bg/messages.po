@@ -11522,3 +11522,7 @@ msgstr "ИТ администраторът ви е изключил Google Anti
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Връзка"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Показване на по-малко"

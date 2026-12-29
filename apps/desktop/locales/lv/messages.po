@@ -11520,3 +11520,7 @@ msgstr "Jūsu IT administrators ir izslēdzis Google Antigravity."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Saite"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Rādīt mazāk"

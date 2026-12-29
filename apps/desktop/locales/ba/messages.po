@@ -11514,3 +11514,7 @@ msgstr "IT администраторығыҙ Google Antigravity-ҙы һүнде
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Һылтанма"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Әҙерәк күрһәтеү"

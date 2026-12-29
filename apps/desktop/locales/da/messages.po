@@ -11506,3 +11506,7 @@ msgstr "Din it-administrator har slået Google Antigravity fra."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Vis mindre"

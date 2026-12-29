@@ -11626,3 +11626,7 @@ msgstr "Diffoddodd eich gweinyddwr TG Google Antigravity."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Dolen"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Dangos llai"

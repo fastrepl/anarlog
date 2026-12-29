@@ -11521,3 +11521,7 @@ msgstr "Ваш ІТ-адміністратор вимкнув Google Antigravity
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Посилання"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Показати менше"

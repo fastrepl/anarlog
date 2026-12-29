@@ -11753,3 +11753,7 @@ msgstr "IT админ тань Google Antigravity-г унтраасан."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Холбоос"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Цөөн харуулах"

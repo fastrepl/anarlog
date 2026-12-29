@@ -11522,3 +11522,7 @@ msgstr "Vaš skrbnik IT je izklopil Google Antigravity."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Povezava"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Pokaži manj"

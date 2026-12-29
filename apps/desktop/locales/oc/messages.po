@@ -11745,3 +11745,7 @@ msgstr "Vòstre administrator informatic a desactivat Google Antigravity."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Ligam"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Afichar mens"

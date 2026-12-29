@@ -11347,3 +11347,7 @@ msgstr "Administrator technologiae informationis Google Antigravity exstinxit."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Nexus"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Pauciora ostendere"

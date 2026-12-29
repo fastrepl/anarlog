@@ -11520,3 +11520,7 @@ msgstr "Jūsų IT administratorius išjungė „Google Antigravity“."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Nuoroda"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Rodyti mažiau"

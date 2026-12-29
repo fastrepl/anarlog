@@ -11522,3 +11522,7 @@ msgstr "Ο διαχειριστής IT απενεργοποίησε το Google 
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Σύνδεσμος"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Εμφάνιση λιγότερων"

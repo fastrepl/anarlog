@@ -11745,3 +11745,7 @@ msgstr "თქვენმა IT ადმინისტრატორმა G
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "ბმული"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "ნაკლების ჩვენება"

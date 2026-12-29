@@ -11514,3 +11514,7 @@ msgstr "Маъмури IT-и шумо Google Antigravity-ро хомӯш кар�
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Пайванд"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Камтар нишон додан"

@@ -11520,3 +11520,7 @@ msgstr "Az informatikai rendszergazda kikapcsolta a Google Antigravity szolgált
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Hivatkozás"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Kevesebb megjelenítése"

@@ -12688,3 +12688,7 @@ msgstr "E-mail sturen naar {name}"
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Minder weergeven"

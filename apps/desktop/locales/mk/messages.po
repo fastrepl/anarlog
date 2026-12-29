@@ -11522,3 +11522,7 @@ msgstr "Вашиот ИТ-администратор го исклучи Google 
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Врска"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Прикажи помалку"

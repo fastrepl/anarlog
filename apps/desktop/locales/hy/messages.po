@@ -11745,3 +11745,7 @@ msgstr "Ձեր ՏՏ ադմինիստրատորն անջատել է Google Antigr
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Հղում"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Ցույց տալ ավելի քիչ"

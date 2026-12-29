@@ -11513,3 +11513,7 @@ msgstr "Ваш ІТ-адміністратар адключыў Google Antigravi
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Спасылка"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Паказаць менш"

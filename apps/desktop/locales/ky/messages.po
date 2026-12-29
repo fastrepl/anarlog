@@ -11522,3 +11522,7 @@ msgstr "IT администраторуңуз Google Antigravity агентин 
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Шилтеме"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Азыраак көрсөтүү"

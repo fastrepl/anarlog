@@ -11522,3 +11522,7 @@ msgstr "IT administratoringiz Google Antigravity'ni o'chirib qo'ygan."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Havola"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Kamroq ko'rsatish"

@@ -11753,3 +11753,7 @@ msgstr "Administratori yt i IT-së e ka çaktivizuar Google Antigravity."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Lidhje"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Shfaq më pak"

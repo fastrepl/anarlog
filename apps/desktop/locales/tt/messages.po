@@ -11719,3 +11719,7 @@ msgstr "IT-администраторыгыз Google Antigravity агентын 
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Сылтама"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Азрак күрсәтү"

@@ -11631,3 +11631,7 @@ msgstr "IT-järjestelmänvalvojasi on poistanut Google Antigravityn käytöstä.
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Linkki"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Näytä vähemmän"
