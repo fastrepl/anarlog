@@ -1,15 +1,11 @@
-use std::{
-    collections::{HashMap, HashSet},
-    ops::Range,
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc};
 
 use chrono::{DateTime, Local};
 use desktop_runtime::{CancellationToken, SessionId};
 use gpui::{
-    Context, FontWeight, HighlightStyle, InteractiveText, Render, SharedString, StyledText, Task,
-    UnderlineStyle, Window, div, prelude::*, px,
+    Context, ElementId, FontWeight, HighlightStyle, InteractiveText, ObjectFit, Render,
+    SharedString, StyledText, Task, UnderlineStyle, WeakEntity, Window, canvas, div, image_cache,
+    img, prelude::*, px, retain_all,
 };
 use serde_json::{Value, json};
 
@@ -22,27 +18,20 @@ use crate::{
     ui::theme::{MEDIUM, Theme, radius, theme},
 };
 
-const QUERY: &str = "SELECT 'meeting_screen' AS kind, id, body, created_at FROM (
-        SELECT id, body, created_at FROM session_documents
-        WHERE session_id = ?1 AND kind = 'meeting_screen' AND deleted_at IS NULL
-        ORDER BY sort_order ASC, created_at ASC)
-    UNION ALL
-    SELECT 'meeting_chat' AS kind, id, body, created_at FROM (
-        SELECT id, body, created_at, sort_order FROM (
-            SELECT id, body, created_at, sort_order FROM session_documents
-            WHERE session_id = ?1 AND kind = 'meeting_chat' AND deleted_at IS NULL
-              AND length(CAST(body AS BLOB)) <= 16384
-            ORDER BY sort_order DESC, created_at DESC, id DESC LIMIT 1000)
-        ORDER BY sort_order, created_at, id)";
+const SCREEN_SQL: &str = "SELECT id, body FROM (
+        SELECT id, body, created_at, sort_order FROM session_documents
+        WHERE session_id = ? AND kind = 'meeting_screen' AND deleted_at IS NULL
+        ORDER BY sort_order DESC, created_at DESC, id DESC LIMIT 1000)
+    ORDER BY sort_order, created_at, id";
 
 pub struct MeetingRecords {
     chat: Vec<ChatRecord>,
     screens: Vec<ScreenRecord>,
     sources: HashMap<String, Arc<PathBuf>>,
-    resolving: HashSet<String>,
+    requested: HashMap<String, CancellationToken>,
     attachments: AttachmentService,
     session: SessionId,
-    _watch: Task<()>,
+    _watches: [Task<()>; 2],
     _sync_subscription: gpui::Subscription,
 }
 
@@ -55,18 +44,40 @@ impl MeetingRecords {
     ) -> Self {
         let sync_subscription = cx
             .observe_global::<crate::product::cloud::attachments::AttachmentsSynced>(|this, cx| {
-                let missing: Vec<String> = this
-                    .screens
-                    .iter()
-                    .filter(|record| !this.sources.contains_key(&record.attachment_id))
-                    .map(|record| record.attachment_id.clone())
-                    .collect();
-                for id in missing {
-                    this.resolve(id, cx);
-                }
+                this.requested.clear();
+                cx.notify();
             });
-        let reply = runtime.follow_query(QUERY.into(), vec![json!(session)]);
-        let watch = cx.spawn(async move |this, cx| {
+        let watches = [
+            Self::follow(&runtime, SCREEN_SQL, &session, Self::replace_screens, cx),
+            Self::follow(
+                &runtime,
+                records::CHAT_SQL,
+                &session,
+                Self::replace_chat,
+                cx,
+            ),
+        ];
+        Self {
+            chat: Vec::new(),
+            screens: Vec::new(),
+            sources: HashMap::new(),
+            requested: HashMap::new(),
+            attachments,
+            session,
+            _watches: watches,
+            _sync_subscription: sync_subscription,
+        }
+    }
+
+    fn follow(
+        runtime: &desktop_runtime::RuntimeHandle,
+        sql: &'static str,
+        session: &SessionId,
+        replace: fn(&mut Self, &[Value], &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let reply = runtime.follow_query(sql.into(), vec![json!(session)]);
+        cx.spawn(async move |this, cx| {
             let Ok(mut watch) = async { reply?.receive().await }.await else {
                 return;
             };
@@ -75,55 +86,52 @@ impl MeetingRecords {
                     break;
                 }
                 let rows = watch.snapshots.borrow_and_update().rows.clone();
-                if this.update(cx, |this, cx| this.replace(&rows, cx)).is_err()
+                if this
+                    .update(cx, |this, cx| replace(this, &rows, cx))
+                    .is_err()
                     || watch.snapshots.changed().await.is_err()
                 {
                     break;
                 }
             }
             let _ = watch.unsubscribe().await;
-        });
-        Self {
-            chat: Vec::new(),
-            screens: Vec::new(),
-            sources: HashMap::new(),
-            resolving: HashSet::new(),
-            attachments,
-            session,
-            _watch: watch,
-            _sync_subscription: sync_subscription,
-        }
+        })
     }
 
-    fn replace(&mut self, rows: &[Value], cx: &mut Context<Self>) {
-        let (screens, chat): (Vec<Value>, Vec<Value>) = rows
-            .iter()
-            .cloned()
-            .partition(|row| row["kind"] == "meeting_screen");
-        let chat = records::parse_chat(&chat);
-        let screens = records::parse_screens(&screens);
-        for record in &screens {
-            self.resolve(record.attachment_id.clone(), cx);
-        }
-        if chat != self.chat || screens != self.screens {
-            self.chat = chat;
+    fn replace_screens(&mut self, rows: &[Value], cx: &mut Context<Self>) {
+        let screens = records::parse_screens(rows);
+        if screens != self.screens {
             self.screens = screens;
+            self.requested.clear();
             cx.notify();
         }
     }
 
-    fn resolve(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.sources.contains_key(&id) || !self.resolving.insert(id.clone()) {
+    fn replace_chat(&mut self, rows: &[Value], cx: &mut Context<Self>) {
+        let chat = records::parse_chat(rows);
+        if chat != self.chat {
+            self.chat = chat;
+            cx.notify();
+        }
+    }
+
+    fn resolve(&mut self, id: String, in_view: bool, cx: &mut Context<Self>) {
+        if !in_view {
+            if let Some(cancel) = self.requested.remove(&id) {
+                cancel.cancel();
+            }
             return;
         }
+        if self.sources.contains_key(&id) || self.requested.contains_key(&id) {
+            return;
+        }
+        let cancel = CancellationToken::new();
+        self.requested.insert(id.clone(), cancel.clone());
         let attachments = self.attachments.clone();
         let session = self.session.clone();
         cx.spawn(async move |this, cx| {
-            let result = attachments
-                .resolve(session, id.clone(), CancellationToken::new())
-                .await;
+            let result = attachments.resolve(session, id.clone(), cancel).await;
             let _ = this.update(cx, |this, cx| {
-                this.resolving.remove(&id);
                 if let Ok(preview) = result {
                     this.sources.insert(id, preview.path);
                     cx.notify();
@@ -156,6 +164,42 @@ fn section(colors: Theme, title: &'static str) -> gpui::Div {
                 .text_color(colors.muted_foreground)
                 .child(title),
         )
+}
+
+fn picture(
+    records: WeakEntity<MeetingRecords>,
+    id: String,
+    path: Option<Arc<PathBuf>>,
+) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            let view = window.content_mask().bounds;
+            let in_view = bounds.intersects(&view.dilate(view.size.height));
+            let Some(path) = path else {
+                let _ = records.update(cx, |records, cx| records.resolve(id, in_view, cx));
+                return None;
+            };
+            if !in_view {
+                return None;
+            }
+            let mut picture = image_cache(retain_all(ElementId::Path(path.as_path().into())))
+                .size_full()
+                .child(
+                    img(path.as_ref().clone())
+                        .size_full()
+                        .object_fit(ObjectFit::Contain),
+                )
+                .into_any_element();
+            picture.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+            Some(picture)
+        },
+        |_, picture, window, cx| {
+            if let Some(mut picture) = picture {
+                picture.paint(window, cx);
+            }
+        },
+    )
+    .size_full()
 }
 
 fn local_time(captured_at: &str) -> String {
@@ -281,12 +325,10 @@ impl Render for MeetingRecords {
                                     .rounded(radius::MD)
                                     .overflow_hidden()
                                     .bg(colors.muted)
-                                    .children(self.sources.get(&record.attachment_id).map(
-                                        |path| {
-                                            gpui::img(path.as_ref().clone())
-                                                .size_full()
-                                                .object_fit(gpui::ObjectFit::Contain)
-                                        },
+                                    .child(picture(
+                                        cx.weak_entity(),
+                                        record.attachment_id.clone(),
+                                        self.sources.get(&record.attachment_id).cloned(),
                                     )),
                             )
                             .child(
@@ -323,6 +365,52 @@ impl Render for MeetingRecords {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::wait_until;
+
+    #[gpui::test]
+    fn a_full_chat_and_a_full_gallery_both_show_their_newest_thousand(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (profile, runtime) = crate::workspace::calendar::tests::library(cx);
+        let seeded = runtime.read_rows(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1001)
+             INSERT INTO session_documents (id, session_id, kind, body_format, body, sort_order)
+             SELECT kind || i, 's', kind, 'json',
+               json_object('id', 'c' || i, 'platform', 'zoom', 'surface', 'native', 'text', 'm' || i,
+                 'links', json_array(), 'attachmentId', 'a' || i, 'capturedAt', ''), i
+             FROM n, (SELECT 'meeting_chat' AS kind UNION ALL SELECT 'meeting_screen')"
+                .into(),
+            vec![],
+        );
+        futures::executor::block_on(seeded.unwrap().receive()).unwrap();
+        let attachments = AttachmentService::new(runtime.clone(), profile.path().join("vault"));
+        let records = cx
+            .new(|cx| MeetingRecords::new(runtime.clone(), attachments, SessionId("s".into()), cx));
+        wait_until(cx.executor(), "both lists", || {
+            records.read_with(cx, |records, _| {
+                !records.chat.is_empty() && !records.screens.is_empty()
+            })
+        });
+        records.read_with(cx, |records, _| {
+            let newest = |prefix: &str| {
+                (2..=1001)
+                    .map(|i| format!("{prefix}{i}"))
+                    .collect::<Vec<_>>()
+            };
+            let chat: Vec<_> = records
+                .chat
+                .iter()
+                .map(|record| record.text.clone())
+                .collect();
+            let screens: Vec<_> = records
+                .screens
+                .iter()
+                .map(|record| record.attachment_id.clone())
+                .collect();
+            assert_eq!((chat, screens), (newest("m"), newest("a")));
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
 
     #[test]
     fn only_links_the_record_lists_become_clickable_ranges() {
