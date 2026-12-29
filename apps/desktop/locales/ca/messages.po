@@ -8645,6 +8645,10 @@ msgstr "Aquesta nota no té cap carpeta en aquest dispositiu."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "El que has escrit encara no s'ha desat. Copia-ho abans de tancar l'Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "El que has escrit encara no s'ha desat. Copia-ho i enganxa-ho en un altre lloc abans de tancar l'Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Alguna cosa ha anat malament. Tanca aquests detalls, torna'ls a obrir i torna-ho a provar."
@@ -9518,6 +9522,10 @@ msgstr "L'amplada de la imatge ha de ser numèrica"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Les imatges han de fer 8 MB o menys."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Els fitxers han de fer 32 MB o menys."
 
 #. Error message shown in Onboarding > Import step > choose files, error toast; Settings > Imports > Choose files, error toast. App-owned prose that the screen looks up by its exact text.
 #: src/product/local/data.rs

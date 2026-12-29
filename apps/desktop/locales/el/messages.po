@@ -6506,6 +6506,10 @@ msgstr "Αυτή η σημείωση δεν έχει φάκελο σε αυτή 
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ό,τι πληκτρολογήσατε δεν έχει αποθηκευτεί ακόμα. Αντιγράψτε το προτού κλείσετε το Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Ό,τι πληκτρολογήσατε δεν έχει αποθηκευτεί ακόμα. Αντιγράψτε το και επικολλήστε το κάπου αλλού προτού κλείσετε το Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Κάτι πήγε στραβά. Κλείστε και ανοίξτε ξανά αυτές τις λεπτομέρειες και μετά δοκιμάστε πάλι."
@@ -6631,6 +6635,10 @@ msgstr "Παράβλεψη: {app};"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Οι εικόνες πρέπει να είναι έως 8 MB."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Τα αρχεία πρέπει να είναι έως 32 MB."
 
 msgid "Integration refreshed."
 msgstr "Η ενσωμάτωση ανανεώθηκε."

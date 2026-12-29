@@ -7626,6 +7626,10 @@ msgstr "Aquesta nòta a pas de dossièr sus aqueste aparelh."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Çò qu'avètz picat es pas encara salvat. Copiatz-o abans de tampar Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Çò qu'avètz picat es pas encara salvat. Copiatz-o e pegatz-o endacòm mai abans de tampar Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Quicòm a mal virat. Tampatz aqueles detalhs, tornatz los dobrir, puèi tornatz ensajar."
@@ -8647,6 +8651,10 @@ msgstr "La largor de l'imatge deu èsser numerica"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Los imatges devon far 8 MB o mens."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Los fichièrs devon far 32 MB o mens."
 
 #: src/product/local/data.rs
 #: src/product/local/imports.rs

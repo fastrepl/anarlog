@@ -2915,6 +2915,10 @@ msgstr "Ta notatka nie ma folderu na tym urządzeniu."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Wpisany tekst nie jest jeszcze zapisany. Skopiuj go przed zamknięciem Anarlog."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Wpisany tekst nie jest jeszcze zapisany. Skopiuj go i wklej w innym miejscu przed zamknięciem Anarlog."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Coś poszło nie tak. Zamknij te szczegóły, otwórz je ponownie i spróbuj jeszcze raz."
@@ -4888,6 +4892,10 @@ msgstr "Szerokość obrazu musi być liczbą"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Obrazy mogą mieć maksymalnie 8 MB."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Pliki mogą mieć maksymalnie 32 MB."
 
 #: src/product/local/data.rs
 #: src/product/local/imports.rs

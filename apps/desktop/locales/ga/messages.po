@@ -6725,6 +6725,10 @@ msgstr "Níorbh fhéidir an socrú seo a nuashonrú."
 msgid "Images must be 8 MB or smaller."
 msgstr "Ní mór d'íomhánna a bheith 8 MB nó níos lú."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Ní mór do chomhaid a bheith 32 MB nó níos lú."
+
 #: src/chat/mod.rs
 msgid "Message exceeds the size limit."
 msgstr "Tá an teachtaireacht níos mó ná an teorainn mhéide."
@@ -9594,6 +9598,10 @@ msgstr "Níl fillteán ag an nóta seo ar an ngléas seo."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Níl an méid a chlóscríobh tú sábháilte fós. Cóipeáil é sula ndúnann tú Anarlog."
+
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Níl an méid a chlóscríobh tú sábháilte fós. Cóipeáil é agus greamaigh in áit eile é sula ndúnann tú Anarlog."
 
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."

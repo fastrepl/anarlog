@@ -72,6 +72,7 @@ pub struct SlashMenu {
     pub query: String,
     pub selected: usize,
     pub start: usize,
+    pub scroll: gpui::ScrollHandle,
 }
 
 impl SlashMenu {
@@ -93,6 +94,10 @@ impl SlashMenu {
         let len = self.items().len();
         if len > 0 {
             self.selected = (self.selected + if forward { 1 } else { len - 1 }) % len;
+            self.scroll.scroll_to_item(match self.selected {
+                0 => 0,
+                row => row + 1,
+            });
         }
     }
 }
@@ -190,6 +195,7 @@ mod tests {
             query: "list".into(),
             selected: 0,
             start: 0,
+            scroll: Default::default(),
         };
         let labels: Vec<_> = menu.items().into_iter().map(|(_, label)| label).collect();
         assert_eq!(labels, ["Bullet List", "Numbered List", "Task List"]);

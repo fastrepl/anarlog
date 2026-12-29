@@ -1315,7 +1315,6 @@ impl ProductPane {
                     .line_height(px(20.))
                     .flex()
                     .items_center()
-                    .overflow_hidden()
                     .child(controls::localized_input(
                         &self.shortcut_search,
                         label.locale,

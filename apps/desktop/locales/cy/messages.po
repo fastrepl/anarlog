@@ -6717,6 +6717,10 @@ msgstr "Doedd dim modd diweddaru'r gosodiad hwn."
 msgid "Images must be 8 MB or smaller."
 msgstr "Rhaid i ddelweddau fod yn 8 MB neu lai."
 
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Rhaid i ffeiliau fod yn 32 MB neu lai."
+
 #: src/chat/mod.rs
 msgid "Message exceeds the size limit."
 msgstr "Mae'r neges yn fwy na'r terfyn maint."
@@ -9586,6 +9590,10 @@ msgstr "Does gan y nodyn hwn ddim ffolder ar y ddyfais hon."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Nid yw'r hyn rydych wedi'i deipio wedi'i gadw eto. Copïwch ef cyn cau Anarlog."
+
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Nid yw'r hyn rydych wedi'i deipio wedi'i gadw eto. Copïwch ef a'i ludo yn rhywle arall cyn cau Anarlog."
 
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."

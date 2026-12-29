@@ -677,9 +677,7 @@ impl ResourceShareDialog {
                                     .flex_1()
                                     .min_w_0()
                                     .when(!can_type, |f| f.opacity(0.5))
-                                    .child(
-                                        div().w_full().overflow_hidden().child(self.email.clone()),
-                                    ),
+                                    .child(div().w_full().min_w_0().child(self.email.clone())),
                             )
                             .child(
                                 Button::new(

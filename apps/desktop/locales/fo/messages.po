@@ -7578,6 +7578,10 @@ msgstr "Hetta notatið hevur onga mappu á hesi eindini."
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Tað, tú hevur skrivað, er ikki goymt enn. Avrita tað, áðrenn tú letur Anarlog aftur."
 
+#: src/i18n.rs
+msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
+msgstr "Tað, tú hevur skrivað, er ikki goymt enn. Avrita tað og set tað inn aðrastaðni, áðrenn tú letur Anarlog aftur."
+
 #: src/workspace/open_note/meeting_info.rs
 msgid "Something went wrong. Close and reopen these details, then try again."
 msgstr "Okkurt gekk galið. Lat hesar smálutirnar aftur, lat teir upp aftur, og royn so aftur."
@@ -8604,6 +8608,10 @@ msgstr "Myndabreiddin má vera eitt tal"
 
 msgid "Images must be 8 MB or smaller."
 msgstr "Myndir kunnu í mesta lagi vera 8 MB."
+
+#: src/workspace/folders.rs
+msgid "Files must be 32 MB or smaller."
+msgstr "Fílur kunnu í mesta lagi vera 32 MB."
 
 #: src/product/local/data.rs
 #: src/product/local/imports.rs

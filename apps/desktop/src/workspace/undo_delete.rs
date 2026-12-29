@@ -372,6 +372,16 @@ impl WorkspaceView {
             .collect::<Vec<_>>();
         let admitted = replies.iter().any(Result::is_ok);
         self.forget_sessions(&ids.clone().into(), cx);
+        if self.pin_persistence {
+            cx.emit(WorkspaceAction::PinnedChanged(
+                self.navigation
+                    .tabs
+                    .iter()
+                    .filter(|tab| tab.pinned && tab.route.persistent_pin())
+                    .map(|tab| tab.route.clone())
+                    .collect(),
+            ));
+        }
         let left_on = self.current_route();
         self.add_deletion(key.clone(), ids.clone(), tombstone, recovery_holds, cx);
         if admitted && matches!(phase, DeletionPhase::SavingDrafts { confirmed: true }) {
@@ -519,16 +529,6 @@ impl WorkspaceView {
             && let Route::Session(id) = self.current_route()
         {
             self.note.update(cx, |note, cx| note.open(id, cx));
-        }
-        if self.pin_persistence {
-            cx.emit(WorkspaceAction::PinnedChanged(
-                self.navigation
-                    .tabs
-                    .iter()
-                    .filter(|tab| tab.pinned && tab.route.persistent_pin())
-                    .map(|tab| tab.route.clone())
-                    .collect(),
-            ));
         }
         self.sync_route(cx);
         cx.notify();
