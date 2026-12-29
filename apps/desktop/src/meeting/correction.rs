@@ -1498,11 +1498,11 @@ mod tests {
             ),
             (
                 "source edited as the move commits",
-                r#"CREATE TRIGGER source_edited AFTER UPDATE ON transcripts BEGIN UPDATE session_documents SET body = json_insert(body, '$.content[#]', json('{"type":"table"}')) WHERE id = 'from'; END"#,
+                r#"CREATE TRIGGER edited AFTER UPDATE ON transcripts BEGIN UPDATE session_documents SET body = json_insert(body, '$.content[#]', json('{"type":"table"}')) WHERE id = 'from'; END"#,
             ),
             (
                 "target edited as the move commits",
-                r#"CREATE TRIGGER target_edited AFTER UPDATE ON transcripts BEGIN UPDATE session_documents SET body = json_insert(body, '$.content[#]', json('{"type":"table"}')) WHERE id = 'to'; END"#,
+                r#"CREATE TRIGGER edited AFTER UPDATE ON transcripts BEGIN UPDATE session_documents SET body = json_insert(body, '$.content[#]', json('{"type":"table"}')) WHERE id = 'to'; END"#,
             ),
         ] {
             let moved = tokio::spawn(execute(
@@ -1524,6 +1524,7 @@ mod tests {
             let moved = moved.await.unwrap().unwrap();
             assert_eq!(moved["status"], "error", "{case}: {moved}");
             assert_eq!(stored().await, before, "{case}");
+            sql(&runtime, "DROP TRIGGER IF EXISTS edited").await;
         }
         runtime.shutdown().await.unwrap();
     }
