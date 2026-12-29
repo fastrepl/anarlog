@@ -3732,6 +3732,10 @@ impl TranscriptView {
         });
     }
 
+    pub(crate) fn menu_open(&self) -> bool {
+        self.tab_menu.is_some() || self.text_menu.is_some()
+    }
+
     pub fn open_tab_menu(
         &mut self,
         position: Point<Pixels>,

@@ -193,7 +193,7 @@ impl WorkspaceView {
             return true;
         };
         let edge = if back { 0 } else { stops.len() - 1 };
-        if index == edge && self.tab_to_note_text(window, cx) {
+        if index == edge && (back || !sidebar) && self.tab_to_note_text(window, cx) {
             return true;
         }
         if stops.len() == 1 {
@@ -201,6 +201,9 @@ impl WorkspaceView {
         }
         if sidebar && !back && index == edge {
             window.focus_next(cx);
+            if self.note.read(cx).text_is_focused(window, cx) {
+                self.tab_to_note_text(window, cx);
+            }
         } else {
             let step = if back { stops.len() - 1 } else { 1 };
             stops[(index + step) % stops.len()].focus(window, cx);

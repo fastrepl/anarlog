@@ -8606,6 +8606,8 @@ fn a_tab_released_outside_the_note_does_not_swallow_the_next_one() {
     app.press(app.tree().find(Role::Button, "More").id);
     app.keys(&["escape"]);
     app.key_down("tab", &[false, true]);
+    app.keys(&["right"]);
+    app.key_down("tab", &[true]);
     assert_eq!(app.tree().focused().id, text().0);
     assert_eq!(text().1, unedited);
     app.press(app.tree().find(Role::Button, "Ask anything").id);
@@ -8617,18 +8619,53 @@ fn a_tab_released_outside_the_note_does_not_swallow_the_next_one() {
 }
 
 #[test]
-fn shift_tab_returns_to_the_note_text_with_the_sidebar_open() {
+fn the_note_text_is_beside_the_window_and_after_the_sidebar_in_the_tab_order() {
     let app = Harness::start();
-    show_sidebar(&app);
     app.open(Route::Session(SessionId("s-sync".into())));
+    app.keys(&["secondary-\\"]);
+    app.tree().find(Role::Navigation, "Workspace");
+    app.press(app.tree().find(Role::Button, "More").id);
+    app.keys(&["escape"]);
+    for stop in ["New folder", "Clients"] {
+        app.key_press("tab");
+        assert_eq!(app.tree().focused().label(), stop);
+    }
+    let on_text = || {
+        let tree = app.tree();
+        tree.focused().id == tree.root().items(Role::MultilineTextInput)[0].id
+    };
+    assert!((0..20).any(|_| {
+        app.key_press("tab");
+        on_text()
+    }));
     app.press(app.tree().find(Role::Button, "More").id);
     app.keys(&["escape"]);
     app.key_press("shift-tab");
-    let tree = app.tree();
-    assert_eq!(
-        tree.focused().id,
-        tree.root().items(Role::MultilineTextInput)[0].id
-    );
+    assert!(on_text());
+}
+
+#[test]
+fn tab_does_not_reach_the_transcript_behind_its_menu() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    let tab = || {
+        let tree = app.tree();
+        let tab = tree
+            .find(Role::TabList, "Session note views")
+            .find(Role::Tab, "Transcript");
+        (tab.id, center(tab.raw().bounds().unwrap()))
+    };
+    app.press(tab().0);
+    app.until("the transcript", |tree| {
+        tree.try_find(Role::List, "Transcript").map(|_| ())
+    });
+    app.press(tab().0);
+    let window = app.tree().focused().id;
+    assert_eq!(app.tree().focused().role(), Role::Window);
+    app.right_click(tab().1);
+    assert_eq!(app.tree().root().items(Role::Menu).len(), 1);
+    app.key_press("tab");
+    assert_eq!(app.tree().focused().id, window);
 }
 
 fn hold_runtime(app: &Harness) -> impl FnOnce() {

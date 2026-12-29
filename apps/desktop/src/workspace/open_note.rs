@@ -3308,22 +3308,34 @@ impl NoteView {
         true
     }
 
-    pub(crate) fn tab_to_text(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn text_focus(&self, window: &Window, cx: &gpui::App) -> Option<(FindTarget, FocusHandle)> {
         if !self.searchable() || self.tab_menu.is_some() || self.is_choosing_home() {
-            return false;
+            return None;
         }
         let tab = current_tab(
             self.view.as_ref(),
             self.mode == SessionMode::Active,
             &self.tabs(),
         );
-        let Some((target, _)) = self.find_target(&tab) else {
-            return false;
-        };
-        let Some(focus) = target
+        let (target, _) = self.find_target(&tab)?;
+        if let FindTarget::Transcript(transcript) = &target
+            && transcript.upgrade()?.read(cx).menu_open()
+        {
+            return None;
+        }
+        let focus = target
             .focus_handle(cx)
-            .filter(|focus| focus.is_rendered(window))
-        else {
+            .filter(|focus| focus.is_rendered(window))?;
+        Some((target, focus))
+    }
+
+    pub(crate) fn text_is_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.text_focus(window, cx)
+            .is_some_and(|(_, focus)| focus.is_focused(window))
+    }
+
+    pub(crate) fn tab_to_text(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((target, focus)) = self.text_focus(window, cx) else {
             return false;
         };
         if let FindTarget::Editor(editor) = target {
@@ -5013,11 +5025,8 @@ impl Render for NoteView {
                 }
             }))
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key != "tab" {
-                    this.tab_held = None;
-                }
                 let modifiers = event.keystroke.modifiers;
-                let handled = if this.tab_held.is_some()
+                let handled = if this.tab_held.is_some() && event.keystroke.key == "tab"
                     || event.keystroke.key == "escape" && this.dismiss_live_transcript(cx)
                 {
                     true
