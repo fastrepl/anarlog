@@ -1897,7 +1897,6 @@ impl TemplatesView {
                                             cx,
                                         ))
                                         .h(px(24.))
-                                        .overflow_hidden()
                                         .text_sm()
                                         .child(
                                             div().mt(px(-2.)).child(crate::i18n::locale_scope(
