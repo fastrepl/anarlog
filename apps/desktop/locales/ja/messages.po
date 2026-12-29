@@ -9471,6 +9471,14 @@ msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "ピン留めしたタブが64 KiBの上限を超えています。"
 
 #: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "ピン留めしたタブを読み込めませんでした。保存されたリストを読み取れないため、変更せずそのまま残しています。"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "ピン留めしたタブを読み込めませんでした。もう一度試すには、Anarlogを再起動してください。"
+
+#: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
 msgstr "ピン留めしたタブが読み込みの上限を超えています。保存されたデータはそのまま保持されています。"
 

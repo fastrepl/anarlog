@@ -101,6 +101,77 @@ fn channel_pins_and_recent_notes_live_in_shipping_store_json() {
     });
 }
 
+#[gpui::test]
+fn pins_that_cannot_load_show_a_plain_reason_and_stay_stored(cx: &mut gpui::TestAppContext) {
+    use anlg_desktop_identity::store_json::StoreJson;
+
+    const UNREADABLE: &str =
+        "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged.";
+    const RESTART: &str = "Couldn't load your pinned tabs. Restart Anarlog to try again.";
+    const DENIED: &str =
+        "Anarlog can't use its data folder. Check the folder's permissions, then try again.";
+    let load = |runtime: &RuntimeHandle, store: Option<Arc<StoreJson>>| {
+        block_on(pins::load(runtime, store).unwrap().receive())
+            .err()
+            .expect("pins must not load")
+    };
+    let shows = |error: ServiceError, reasons: &[&str], cx: &mut gpui::TestAppContext| {
+        for locale in ["en", "ko"] {
+            let shown = reasons
+                .iter()
+                .map(|reason| crate::i18n::t_for(locale, reason))
+                .collect::<Vec<_>>()
+                .join(" ");
+            cx.update(|cx| {
+                cx.set_global(crate::i18n::LocaleState::new(locale));
+                assert_eq!(pins::load_error(&error, cx), (shown, locale), "{error}");
+            });
+        }
+    };
+    let (directory, runtime) = block_on(start());
+    let too_large = format!("[{}]", " ".repeat(64 * 1024));
+
+    let path = directory.path().join("store.json");
+    let store = Arc::new(StoreJson::at(path.clone()));
+    for pins in [json!("{synthetic"), json!(too_large), json!(5)] {
+        store.set("desktop", "PinnedTabs", pins.clone()).unwrap();
+        shows(load(&runtime, Some(store.clone())), &[UNREADABLE], cx);
+        assert_eq!(store.get("desktop", "PinnedTabs").unwrap(), Some(pins));
+    }
+    std::fs::write(&path, "{ torn").unwrap();
+    shows(load(&runtime, Some(store)), &[UNREADABLE], cx);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ torn");
+    let denied = if cfg!(windows) {
+        "store.json: Access is denied. (os error 5)"
+    } else {
+        "store.json: Permission denied (os error 13)"
+    };
+    shows(ServiceError::Failed(denied.into()), &[DENIED, RESTART], cx);
+    let interrupted = "store.json: Interrupted (os error 4)";
+    shows(ServiceError::Failed(interrupted.into()), &[RESTART], cx);
+
+    let stored = "SELECT value_json FROM app_settings WHERE id = 'gpui_pinned_tabs'";
+    for pins in ["{synthetic", &too_large] {
+        block_on(execute(
+            &runtime,
+            "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('gpui_pinned_tabs', ?)",
+            vec![json!(pins)],
+        ));
+        shows(load(&runtime, None), &[UNREADABLE], cx);
+        assert_eq!(
+            block_on(execute(&runtime, stored, vec![]))[0]["value_json"],
+            pins
+        );
+    }
+    block_on(execute(
+        &runtime,
+        "ALTER TABLE app_settings RENAME TO unavailable",
+        vec![],
+    ));
+    shows(load(&runtime, None), &[RESTART], cx);
+    block_on(runtime.shutdown()).unwrap();
+}
+
 #[test]
 fn pins_use_cas_and_malformed_storage_cannot_become_empty_success() {
     block_on(async {
