@@ -5,7 +5,10 @@ use std::{
     collections::{HashMap, HashSet},
     ops::Range,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use desktop_runtime::{
@@ -58,6 +61,9 @@ const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your d
 const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
 const WATCH_STOPPED_MESSAGE: &str =
     "This note stopped updating. Copy any unsaved text, then restart Anarlog.";
+pub(crate) const FLUSH_NOT_READY: &str =
+    "Finish composition and loading before flushing the editor";
+static SAVE_CONFLICTS: AtomicU64 = AtomicU64::new(1);
 const SYNC_PROJECTION_MAX_UNITS: usize = 4_096;
 const ACTIVE_SYNC_PROJECTION_MAX_UNITS: usize = 32_768;
 
@@ -262,6 +268,7 @@ pub struct EditorPane {
     save_warning: Option<SaveWarning>,
     save_warnings: u64,
     announce_retry: bool,
+    pub(crate) newest_conflict: u64,
     pub(super) list: ListState,
     list_count: usize,
     pub(super) projection: HashMap<u64, Arc<ProjectedBlock>>,
@@ -573,6 +580,7 @@ impl EditorPane {
             save_warning: None,
             save_warnings: 0,
             announce_retry: false,
+            newest_conflict: 0,
             list,
             list_count,
             projection: HashMap::new(),
@@ -964,6 +972,7 @@ impl EditorPane {
             save_warning: None,
             save_warnings: 0,
             announce_retry: false,
+            newest_conflict: 0,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             list_count: 0,
             projection: HashMap::new(),
@@ -3024,9 +3033,7 @@ impl EditorPane {
             return journal.flush(model.revision);
         }
         let (sender, receiver) = oneshot::channel();
-        let _ = sender.send(Err(ServiceError::Failed(
-            "Finish composition and loading before flushing the editor".into(),
-        )));
+        let _ = sender.send(Err(ServiceError::Failed(FLUSH_NOT_READY.into())));
         receiver
     }
 
@@ -5271,10 +5278,17 @@ impl EditorPane {
     }
 
     fn enter(&mut self, next: SyncState) {
-        let retired = match (
-            self.lifecycle.advance(DocumentLifecycle::Loaded(next)),
-            &self.lifecycle,
-        ) {
+        let conflicts = matches!(next, SyncState::SaveConflict { .. });
+        let previous = self.lifecycle.advance(DocumentLifecycle::Loaded(next));
+        if conflicts
+            && !matches!(
+                previous,
+                DocumentLifecycle::Loaded(SyncState::SaveConflict { .. })
+            )
+        {
+            self.newest_conflict = SAVE_CONFLICTS.fetch_add(1, Ordering::Relaxed);
+        }
+        let retired = match (previous, &self.lifecycle) {
             (
                 DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. }),
                 DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. }),
@@ -6607,6 +6621,16 @@ impl Render for EditorPane {
         let handler = entity.clone();
         let viewport_entity = entity.clone();
         let full_width = self.full_width;
+        let top = self.list.logical_scroll_top();
+        let title_room = if self.first_block.is_some()
+            && top.item_ix == 0
+            && !self.shows_retry_save()
+            && !self.shows_merge_external()
+        {
+            (px(10.) - top.offset_in_item).clamp(px(0.), px(10.))
+        } else {
+            px(0.)
+        };
         let menu =
             self.slash.as_ref().and_then(|menu| {
                 let items = menu.items();
@@ -7512,7 +7536,11 @@ impl Render for EditorPane {
                             };
                             crate::chat::note_width(block, full_width)
                         })
-                        .size_full()
+                        .w_full()
+                        .flex_1()
+                        .min_h_0()
+                        .mt(-title_room)
+                        .pt(title_room)
                         .pb(self.bottom_inset),
                     )
                     .child(

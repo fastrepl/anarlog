@@ -353,6 +353,7 @@ pub struct RuntimeHandle {
     state: state::Receiver<RuntimeState>,
     startup: state::Receiver<StartupStatus>,
     metrics: Arc<metrics::Metrics>,
+    space_turn: Arc<tokio::sync::Mutex<()>>,
     _owner: Arc<Owner>,
 }
 
@@ -393,6 +394,7 @@ impl RuntimeHandle {
             state,
             startup: status,
             metrics: Arc::new(metrics::Metrics::default()),
+            space_turn: Arc::default(),
             _owner: Arc::new(Owner(shutdown_requested.clone())),
         };
         let worker_metrics = handle.metrics.clone();
@@ -590,6 +592,16 @@ impl RuntimeHandle {
 
     pub fn flush(&self) -> Result<Reply<()>> {
         self.submit(|_| async { Ok(()) })
+    }
+
+    pub async fn queue_space(&self) -> Result<()> {
+        let _turn = self.space_turn.lock().await;
+        self.ensure_ready()?;
+        self.sender
+            .reserve()
+            .await
+            .map(drop)
+            .map_err(|_| ServiceError::Closed)
     }
 
     pub async fn shutdown(&self) -> Result<()> {

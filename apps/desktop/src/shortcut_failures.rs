@@ -1,7 +1,10 @@
-use gpui::{App, Global, SharedString};
+use std::collections::HashMap;
+
+use gpui::{App, Global, SharedString, Subscription};
 
 use crate::application::toasts::{self, Toast};
 use crate::dictation::DictationStatus;
+use crate::i18n::{self, LocaleState};
 use crate::recording_shortcut::RecordingShortcutStatus;
 
 const SHARED: &str = "global-shortcuts-failed";
@@ -59,6 +62,11 @@ struct SharedFailure(Option<SharedString>);
 
 impl Global for SharedFailure {}
 
+#[derive(Default)]
+struct Relabels(HashMap<&'static str, Subscription>);
+
+impl Global for Relabels {}
+
 pub fn failed(source: Source, message: SharedString, cx: &mut App) {
     let other = source.other();
     let shared = cx.default_global::<SharedFailure>().0.as_ref() == Some(&message);
@@ -74,9 +82,9 @@ pub fn failed(source: Source, message: SharedString, cx: &mut App) {
         (source.id(), vec![source])
     };
     expire_shared(cx);
-    let retry = crate::i18n::t_resolved("Retry setup", cx);
+    let retry = i18n::t_resolved("Retry setup", cx);
     let condition = message.clone();
-    let (text, locale) = crate::i18n::message_resolved(&message, cx);
+    let (text, locale) = i18n::message_resolved(&message, cx);
     toasts::show(
         Toast::error(text)
             .locale(locale)
@@ -91,6 +99,11 @@ pub fn failed(source: Source, message: SharedString, cx: &mut App) {
             }),
         cx,
     );
+    let relabel = cx.observe_global::<LocaleState>(move |cx| {
+        toasts::relabel(id, i18n::message_resolved(&message, cx), cx);
+        toasts::relabel_action(id, i18n::t_resolved("Retry setup", cx), cx);
+    });
+    cx.default_global::<Relabels>().0.insert(id, relabel);
 }
 
 pub fn recovered(source: Source, cx: &mut App) {
@@ -115,9 +128,13 @@ fn expire_shared(cx: &mut App) {
 mod tests {
     use std::{cell::RefCell, rc::Rc};
 
-    use gpui::TestAppContext;
+    use gpui::{
+        Context, Entity, IntoElement, ParentElement, Render, Role, Styled, TestAppContext, Window,
+        div, px, size,
+    };
 
     use super::*;
+    use crate::ui::a11y::TestA11yWindow;
 
     const UNAVAILABLE: &str = "Global shortcuts are unavailable in this desktop session.";
 
@@ -134,6 +151,14 @@ mod tests {
             }
             failed(source, message, cx);
         });
+    }
+
+    struct ToastHost(Entity<toasts::Toasts>);
+
+    impl Render for ToastHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().relative().child(self.0.clone())
+        }
     }
 
     fn recover(source: Source, cx: &mut gpui::VisualTestContext) {
@@ -235,6 +260,41 @@ mod tests {
             vec![Source::Dictation.id(), Source::Recording.id()],
             "different failures keep their own toasts"
         );
+    }
+
+    #[test]
+    fn a_shown_failure_and_its_retry_follow_a_language_change() {
+        let retries = Rc::new(RefCell::new(0));
+        let log = retries.clone();
+        let window = TestA11yWindow::open(
+            size(px(800.), px(600.)),
+            |cx| cx.set_global(LocaleState::default()),
+            move |_, cx| {
+                let toasts = toasts::install(cx);
+                DictationStatus::install(cx);
+                let recording = RecordingShortcutStatus::install(cx);
+                cx.subscribe(&recording, move |_, _, _, _| *log.borrow_mut() += 1)
+                    .detach();
+                ToastHost(toasts)
+            },
+        );
+        window.update_view(|_, _, cx| {
+            RecordingShortcutStatus::global(cx)
+                .unwrap()
+                .update(cx, |status, _| status.error = Some(UNAVAILABLE.into()));
+            failed(Source::Recording, UNAVAILABLE.into(), cx);
+        });
+
+        for (pressed, locale) in ["ko", "fr", "en"].into_iter().enumerate() {
+            window.set_locale(locale);
+            let tree = window.draw_tree();
+            let notice = tree.find(Role::Alert, i18n::t_static(locale, UNAVAILABLE));
+            assert_eq!(notice.raw().language(), Some(locale));
+            let retry = tree.find(Role::Button, i18n::t_static(locale, "Retry setup"));
+            assert_eq!(retry.raw().language(), Some(locale));
+            window.press(retry.id);
+            assert_eq!(*retries.borrow(), pressed + 1);
+        }
     }
 
     #[gpui::test]
