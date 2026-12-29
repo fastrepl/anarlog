@@ -8048,6 +8048,58 @@ mod tests {
     }
 
     #[gpui::test]
+    fn advice_to_reopen_waits_for_the_last_save_and_for_updates_to_resume(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first"]);
+        let note = fixture.note.clone();
+        let editor = summary_editor(&note, "first", cx);
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| editor.is_loaded())
+        });
+        note.update(cx, |note, _| {
+            note.details_task = None;
+            note.details_failed = true;
+        });
+        let held_after = |seconds: u64, cx: &mut gpui::VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_secs(seconds));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            note.read_with(cx, |note, _| note.keep_open)
+        };
+        for text in ["Once", "Twice"] {
+            edit_summary(&editor, summary_body("Standup", text), cx);
+            settle(cx, |cx| {
+                editor.read_with(cx, |editor, _| !editor.is_dirty())
+            });
+            assert!(held_after(3, cx), "{text}");
+        }
+        assert!(!held_after(3, cx));
+
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET updated_at = CAST(x'ff' AS TEXT) WHERE id = 'first'",
+            vec![],
+        );
+        settle(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            editor.read_with(cx, |editor, _| editor.is_watch_stopped_message())
+        });
+        editor.update(cx, |editor, cx| editor.replace_content("{", cx));
+        assert!(!editor.read_with(cx, |editor, _| editor.is_watch_stopped_message()));
+        assert!(held_after(3, cx));
+        assert!(held_after(3, cx));
+
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET updated_at = '2099-01-01T00:00:00.000Z' WHERE id = 'first'",
+            vec![],
+        );
+        editor.read_with(cx, |editor, _| editor.resume_watch());
+        settle(cx, |cx| !held_after(1, cx));
+    }
+
+    #[gpui::test]
     fn a_title_only_draft_on_screen_is_not_a_viewed_summary(cx: &mut gpui::TestAppContext) {
         let (fixture, cx) = summary_fixture(cx, "Standup", &["summary"]);
         let note = fixture.note.clone();

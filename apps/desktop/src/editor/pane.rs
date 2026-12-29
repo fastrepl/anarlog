@@ -311,6 +311,7 @@ pub struct EditorPane {
     in_flight_external_reload: Option<ExternalRevision>,
     pub(super) watch_cancel: CancellationToken,
     watch_resume: Arc<tokio::sync::Notify>,
+    watch_stopped: bool,
     pub(super) link_input: Option<LinkEditor>,
     attachment_service: Option<super::AttachmentService>,
     pub(super) attachment_epoch: u64,
@@ -628,6 +629,7 @@ impl EditorPane {
             in_flight_external_reload: None,
             watch_cancel: CancellationToken::new(),
             watch_resume: Arc::default(),
+            watch_stopped: false,
             link_input: None,
             attachment_service: None,
             attachment_epoch: 0,
@@ -1020,6 +1022,7 @@ impl EditorPane {
             in_flight_external_reload: None,
             watch_cancel,
             watch_resume,
+            watch_stopped: false,
             link_input: None,
             attachment_service: None,
             attachment_epoch: 0,
@@ -2149,7 +2152,7 @@ impl EditorPane {
                         remote: ConflictRemote::LoadFailed,
                         ..
                     },
-                ) => {}
+                ) => self.watch_stopped = true,
                 _ => {
                     self.warn_watch_stopped(&error);
                 }
@@ -5386,6 +5389,7 @@ impl EditorPane {
     }
 
     fn warn_watch_stopped(&mut self, error: &str) {
+        self.watch_stopped = true;
         self.warn_as(
             format!("{WATCH_STOPPED_PREFIX} {error}"),
             WATCH_STOPPED_MESSAGE,
@@ -5418,6 +5422,7 @@ impl EditorPane {
         if let DocumentLifecycle::Loading { watch_error, .. } = &mut self.lifecycle {
             *watch_error = None;
         }
+        self.watch_stopped = false;
         if self.is_watch_stopped_message() {
             self.message.clear();
             if self.mergeable_external().is_some() {
@@ -5432,8 +5437,7 @@ impl EditorPane {
 
     pub(crate) fn may_hold_only_copy(&self) -> bool {
         self.is_dirty()
-            || self.model.is_some()
-                && (self.is_watch_stopped_message() || self.is_remotely_deleted())
+            || self.model.is_some() && (self.watch_stopped || self.is_remotely_deleted())
     }
 
     fn shows_message(&self) -> bool {
