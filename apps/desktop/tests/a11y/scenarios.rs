@@ -8148,13 +8148,22 @@ fn every_quit_refused_by_unsaved_text_is_announced_once() {
 
         run_sql(&app, "DROP TRIGGER fail_text;");
         quit(&app);
-        for _ in 0..50 {
+        let closed = std::future::poll_fn(|_| {
             if app.platform.quit.get() {
-                break;
+                std::task::Poll::Ready(())
+            } else {
+                std::task::Poll::Pending
             }
-            app.settle();
-        }
-        assert!(app.platform.quit.get(), "the app quits once the text saves");
+        });
+        let tokio = tokio::runtime::Runtime::new().unwrap();
+        let _entered = tokio.enter();
+        app.app
+            .update(|cx| cx.foreground_executor().clone())
+            .block_test(tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                closed,
+            ))
+            .expect("the app quits once the text saves");
     }
 }
 
