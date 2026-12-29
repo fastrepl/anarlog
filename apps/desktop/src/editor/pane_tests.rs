@@ -969,6 +969,143 @@ fn spellcheck_context_menu_replaces_ignores_learns_and_skips_code(cx: &mut TestA
     assert_eq!(*stub.learned.read().unwrap(), ["wrogn"]);
 }
 
+fn right_click(editor: &Entity<EditorPane>, text: &str, cx: &mut VisualTestContext) {
+    frame(cx);
+    let target = editor.read_with(cx, |editor, _| {
+        editor
+            .layouts
+            .values()
+            .find_map(|layout| {
+                let start = layout.row.text.find(text)?;
+                Some(layout.byte_rects(start..start + text.len())[0].center())
+            })
+            .expect("text on screen")
+    });
+    cx.simulate_mouse_down(target, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(target, MouseButton::Right, Modifiers::none());
+    frame(cx);
+}
+
+fn select_text(editor: &Entity<EditorPane>, text: &str, cx: &mut VisualTestContext) {
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+        let range = editor
+            .layouts
+            .values()
+            .find_map(|layout| {
+                let start = layout.row.text.find(text)?;
+                let at = |byte| layout.block_start + layout.row.position(byte);
+                Some(at(start)..at(start + text.len()))
+            })
+            .expect("text on screen");
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection {
+                anchor: range.end,
+                head: range.start,
+            });
+    });
+}
+
+#[gpui::test]
+fn right_click_menu_edits_only_the_chosen_text_and_undoes_in_one_step(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("회의 alpha 👩‍👧 omega")]);
+    let editor = fixture.editor.clone();
+    let clipboard = |cx: &mut VisualTestContext| cx.read_from_clipboard()?.text();
+    let selection = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |e, _| e.model.as_ref().unwrap().selection)
+    };
+
+    select_text(&editor, "alpha 👩‍👧", cx);
+    let selected = selection(cx);
+    right_click(&editor, "alpha", cx);
+    cx.simulate_keystrokes("x tab");
+    right_click(&editor, "alpha", cx);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(selection(cx), selected);
+    assert_eq!(texts(&editor, cx), ["회의 alpha 👩‍👧 omega"]);
+
+    right_click(&editor, "alpha", cx);
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx).as_deref(), Some("alpha 👩‍👧"));
+    assert_eq!(texts(&editor, cx), ["회의  omega"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["회의 alpha 👩‍👧 omega"]);
+
+    right_click(&editor, "omega", cx);
+    assert!(selection(cx).is_empty());
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx).as_deref(), Some("alpha 👩‍👧"));
+    assert_eq!(texts(&editor, cx), ["회의 alpha 👩‍👧 omalpha 👩‍👧ega"]);
+}
+
+#[gpui::test]
+fn right_click_menu_copies_but_never_edits_a_read_only_note(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Guarded note")]);
+    let editor = fixture.editor.clone();
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+
+    select_text(&editor, "Guarded", cx);
+    right_click(&editor, "Guarded", cx);
+    editor.update(cx, |editor, cx| {
+        editor.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx)
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("before".into())
+    );
+
+    right_click(&editor, "Guarded", cx);
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("Guarded".into())
+    );
+    assert_eq!(texts(&editor, cx), ["Guarded note"]);
+}
+
+#[gpui::test]
+fn right_click_menu_refuses_a_choice_after_the_selection_or_view_changes(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("alpha beta gamma")]);
+    let editor = fixture.editor.clone();
+    let menu = |cx: &mut VisualTestContext| {
+        select_text(&editor, "alpha", cx);
+        right_click(&editor, "alpha", cx);
+        editor.read_with(cx, |e, _| e.text_menu.as_ref().unwrap().target.clone())
+    };
+    let cut = |target: &super::pane::MenuTarget, cx: &mut VisualTestContext| {
+        editor.update_in(cx, |e, window, cx| {
+            e.choose_from_text_menu(target, 0, window, cx)
+        });
+        cx.run_until_parked();
+        texts(&editor, cx)
+    };
+
+    let target = menu(cx);
+    select_text(&editor, "gamma", cx);
+    assert_eq!(cut(&target, cx), ["alpha beta gamma"]);
+
+    let target = menu(cx);
+    let show = |away, cx: &mut VisualTestContext| {
+        fixture.harness.update(cx, |harness, cx| {
+            harness.away = away;
+            cx.notify();
+        });
+        frame(cx);
+    };
+    show(true, cx);
+    assert_eq!(cut(&target, cx), ["alpha beta gamma"]);
+    show(false, cx);
+    assert_eq!(cut(&target, cx), [" beta gamma"]);
+}
+
 struct TitleAndEditorHarness {
     title: Entity<crate::ui::input::TextInput>,
     editor: Entity<EditorPane>,
