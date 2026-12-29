@@ -72,9 +72,18 @@ fn field_placeholder(field: Field, fallback: &'static str, cx: &gpui::App) -> &'
 }
 
 impl EmailRow {
-    fn replace(&mut self, email: &str) -> Vec<String> {
+    fn replace(&mut self, email: &str, others: &[EmailRow]) -> Vec<String> {
         let committed = std::mem::replace(&mut self.committed, email.to_owned().into());
         self.previous.push(committed.to_string());
+        self.previous.retain(|email| {
+            email.is_empty()
+                || others
+                    .iter()
+                    .all(|row| row.committed.to_lowercase() != email.to_lowercase())
+        });
+        if self.previous.is_empty() {
+            self.previous.push(String::new());
+        }
         self.previous.clone()
     }
 }
@@ -259,7 +268,7 @@ impl Contacts {
             if !email.is_empty() {
                 row.input
                     .update(cx, |input, cx| input.set_text(email.clone(), cx));
-                let previous = row.replace(&email);
+                let previous = row.replace(&email, &page.emails);
                 page.emails.push(row);
                 self.write(
                     Write::AdditionalEmail {
@@ -294,14 +303,13 @@ impl Contacts {
             }
             return;
         }
-        let previous = if email.is_empty() {
-            page.emails.remove(index).replace(&email)
-        } else {
-            let row = &mut page.emails[index];
+        let mut row = page.emails.remove(index);
+        let previous = row.replace(&email, &page.emails);
+        if !email.is_empty() {
             row.input
                 .update(cx, |input, cx| input.set_text(email.clone(), cx));
-            row.replace(&email)
-        };
+            page.emails.insert(index, row);
+        }
         self.write(
             Write::AdditionalEmail {
                 id,
@@ -324,9 +332,10 @@ impl Contacts {
         else {
             return;
         };
+        let mut row = page.emails.remove(index);
         let write = Write::AdditionalEmail {
             id: page.id.to_string(),
-            previous: page.emails.remove(index).replace(""),
+            previous: row.replace("", &page.emails),
             email: String::new(),
         };
         self.write(write, cx);

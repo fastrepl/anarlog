@@ -13487,6 +13487,50 @@ fn changing_a_contact_email_keeps_the_others_while_an_earlier_change_saves() {
 }
 
 #[test]
+fn contact_emails_that_trade_places_while_saving_are_both_kept() {
+    for (last, kept) in [
+        ("c@x.example", r#"["c@x.example","a@x.example"]"#),
+        ("", r#"["a@x.example"]"#),
+    ] {
+        let app = Harness::start();
+        folder_rows(
+            &app,
+            r#"UPDATE humans SET metadata_json = '{"additionalEmails":["a@x.example","b@x.example"]}' WHERE id = 'h-maya'"#,
+        );
+        app.open(Route::Human("h-maya".into()));
+        let field = |email: &str| {
+            app.until(email, |tree| {
+                let inputs = tree.root().items(Role::TextInput);
+                let input = inputs.iter().find(|input| input.value() == Some(email));
+                input.map(|input| input.id)
+            })
+        };
+        let (first, second) = (field("a@x.example"), field("b@x.example"));
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let waiting = app.runtime.submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        });
+        for (row, email) in [
+            (first, "b@x.example"),
+            (second, "a@x.example"),
+            (first, last),
+        ] {
+            app.focus(row);
+            app.set_value(row, email);
+            app.key_press("enter");
+        }
+        release.send(()).unwrap();
+        futures::executor::block_on(waiting.unwrap().receive()).unwrap();
+        let stored = folder_rows(
+            &app,
+            "SELECT json_extract(metadata_json, '$.additionalEmails') AS emails FROM humans WHERE id = 'h-maya'",
+        );
+        assert_eq!(stored[0]["emails"], kept, "{last}");
+    }
+}
+
+#[test]
 fn a_contact_email_edit_refused_as_outdated_stays_on_the_page() {
     let app = Harness::start();
     let field = |email: &str| {
