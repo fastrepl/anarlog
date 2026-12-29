@@ -1,4 +1,4 @@
-use std::{collections::HashMap, io::Write, path::Path};
+use std::{collections::HashMap, io::Write, path::Path, sync::LazyLock};
 
 use desktop_runtime::Result;
 use serde_json::{Value, json};
@@ -299,6 +299,9 @@ fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(
         }
         let mut nodes = std::mem::take(children).into_iter().peekable();
         while let Some(mut child) = nodes.next() {
+            if format == Format::Org {
+                keep_addresses(&mut child, names);
+            }
             if format == Format::Text
                 && let Some(mut text) = plain_text(&child)
             {
@@ -319,6 +322,55 @@ fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(
                 children.push(child);
             }
         }
+    }
+}
+
+static ADDRESS: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"\w+://[^\s<>]*").expect("constant expression"));
+
+fn keep_addresses(node: &mut Value, names: &mut Vec<(String, String)>) {
+    let marks = node["marks"].as_array().map_or(&[][..], Vec::as_slice);
+    let is_code = marks.iter().any(|mark| mark["type"] == "code");
+    let link = marks.iter().position(|mark| mark["type"] == "link");
+    let is_innermost = link.is_some_and(|link| link + 1 == marks.len());
+    let (label, target) = if node["type"] == "image" {
+        (&node["attrs"]["alt"], "/attrs/src".to_owned())
+    } else {
+        let link = link.unwrap_or_default();
+        (&node["text"], format!("/marks/{link}/attrs/href"))
+    };
+    let label = label.as_str().unwrap_or_default().to_owned();
+    let address = node.pointer(&target).and_then(Value::as_str);
+    let address = address.unwrap_or_default().to_owned();
+    if !label.contains('&') && !address.contains('&') {
+        return;
+    }
+    let ampersand = placeholder(names, "&".into());
+    let is_bare =
+        is_innermost && [&*address, address.trim_start_matches("mailto:")].contains(&&*label);
+    if is_bare {
+        node["text"] = json!(label.replace('&', &ampersand));
+    } else if node["type"] == "text" && !is_code {
+        let text = ADDRESS.replace_all(&label, |captures: &regex::Captures<'_>| {
+            captures[0].replace('&', &ampersand)
+        });
+        node["text"] = json!(text);
+    }
+    if address.contains('&')
+        && let Some(target) = node.pointer_mut(&target)
+    {
+        let becomes_link = !is_bare
+            && !label.is_empty()
+            && !label.contains(']')
+            && !address.contains(|ch: char| ch == '\\' || ch.is_control())
+            && ["https://", "http://", "mailto:"]
+                .iter()
+                .any(|scheme| address.starts_with(scheme));
+        *target = json!(if becomes_link {
+            placeholder(names, address.replace('[', r"\[").replace(']', r"\]"))
+        } else {
+            address.replace('&', &ampersand)
+        });
     }
 }
 

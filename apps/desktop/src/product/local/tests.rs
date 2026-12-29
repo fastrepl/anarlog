@@ -2855,6 +2855,69 @@ fn exports_show_mentions_by_their_saved_label_only() {
 }
 
 #[test]
+fn org_export_keeps_ampersands_in_addresses() {
+    let root = tempfile::tempdir().unwrap();
+    let href = "https://example.invalid/a?x=1&y=2";
+    let wiki = "https://example.invalid/a_(b)?c[d]=1&e=2";
+    let text = |text: &str, marks: Value| json!({"type":"text","text":text,"marks":marks});
+    let link = |href: &str| json!({"type":"link","attrs":{"href":href}});
+    let bold = json!({"type":"bold"});
+    let code = json!({"type":"code"});
+    let cases = [
+        (
+            json!([text("R&D", json!([link(href)]))]),
+            format!("[[{href}][R\\&D]]"),
+        ),
+        (
+            json!([text("site", json!([link(wiki)]))]),
+            r"[[https://example.invalid/a_(b)?c\[d\]=1&e=2][site]]".into(),
+        ),
+        (
+            json!([text(href, json!([link(href)]))]),
+            format!("<{href}>"),
+        ),
+        (
+            json!([text(href, json!([link(href), bold]))]),
+            format!("[[{href}][*{href}*]]"),
+        ),
+        (
+            json!([text("a", json!([link(href), code]))]),
+            format!("[[{href}][~a~]]"),
+        ),
+        (
+            json!([text(href, json!([code])), text(" R&D", json!([]))]),
+            format!("~{href}~ R\\&D"),
+        ),
+        (
+            json!([{"type":"image","attrs":{"src":href,"alt":"chart"}}]),
+            format!("![[{href}][chart]]"),
+        ),
+        (
+            json!([text(&format!("({href}) or {wiki}, now"), json!([]))]),
+            format!("({href}) or {wiki}, now"),
+        ),
+    ];
+    let paragraphs: Vec<_> = cases
+        .iter()
+        .map(|(content, _)| json!({"type":"paragraph","content":content}))
+        .collect();
+    let mut meeting = data::parse("md", "Links", "").unwrap().remove(0);
+    meeting.documents[0]["body_format"] = json!("prosemirror_json");
+    meeting.documents[0]["body"] = json!(json!({"type":"doc","content":paragraphs}).to_string());
+    let path = root.path().join("links.org");
+    let options = ExportOptions {
+        format: Format::Org,
+        memo: true,
+        ..Default::default()
+    };
+    export::export(&meeting, &options, &path).unwrap();
+    let output = fs::read_to_string(path).unwrap();
+    let (_, memo) = output.split_once("* Memo\n").unwrap();
+    let expected: Vec<_> = cases.iter().map(|(_, line)| line.as_str()).collect();
+    assert_eq!(memo.split("\n\n").collect::<Vec<_>>(), expected);
+}
+
+#[test]
 fn exports_keep_a_link_after_a_mention_ending_in_an_exclamation_mark() {
     use crate::editor::{
         document::Document,
