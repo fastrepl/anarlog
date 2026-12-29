@@ -14,15 +14,29 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 const CHUNK_BYTES: usize = 1024;
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_NODES: usize = 250_000;
+pub const TOO_LARGE: &str = "Document exceeds the size limit; original retained";
 
-pub fn too_large(body: &str) -> bool {
+pub enum Refusal {
+    TooLarge,
+    TooNested,
+}
+
+pub fn refusal(body: &str) -> Option<Refusal> {
     fn nodes(node: &Value) -> usize {
         1 + node["content"]
             .as_array()
             .map_or(0, |children| children.iter().map(nodes).sum())
     }
-    body.len() > MAX_BYTES
-        || serde_json::from_str(body).is_ok_and(|root: Value| nodes(&root) > MAX_NODES)
+    if body.len() > MAX_BYTES {
+        return Some(Refusal::TooLarge);
+    }
+    match serde_json::from_str::<Value>(body) {
+        Ok(root) => (nodes(&root) > MAX_NODES).then_some(Refusal::TooLarge),
+        Err(error) => error
+            .to_string()
+            .starts_with("recursion limit exceeded")
+            .then_some(Refusal::TooNested),
+    }
 }
 
 pub type NodeId = u64;
@@ -292,8 +306,11 @@ impl Node {
 
     fn parse(value: Value, depth: usize, nodes: &mut usize) -> EditResult<NodeRef> {
         *nodes += 1;
-        if depth > 96 || *nodes > MAX_NODES {
-            return Err("Document exceeds safe nesting or node limits; original retained".into());
+        if *nodes > MAX_NODES {
+            return Err(TOO_LARGE.into());
+        }
+        if depth > 96 {
+            return Err("Document exceeds the safe nesting limit; original retained".into());
         }
         let Value::Object(mut fields) = value else {
             return Err("Node must be a JSON object".into());
@@ -443,7 +460,7 @@ impl Document {
 
     pub fn parse(body: Arc<str>) -> EditResult<Self> {
         if body.len() > MAX_BYTES {
-            return Err("Document exceeds the 16 MiB limit; original retained".into());
+            return Err(TOO_LARGE.into());
         }
         let value: Value = serde_json::from_str(&body)
             .map_err(|e| format!("Invalid JSON: {e}; original retained"))?;

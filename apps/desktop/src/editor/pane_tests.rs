@@ -188,6 +188,43 @@ fn replace_moves_to_the_next_match_and_replace_all_is_one_undo(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn undo_takes_back_a_run_of_typing_and_stops_at_a_pause(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("replace")]);
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    cx.simulate_keystrokes("secondary-a");
+    cx.simulate_input("alpha beta");
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.simulate_input(" gamma");
+    assert_eq!(texts(&editor, cx), ["alpha beta gamma"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["alpha beta"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["replace"]);
+    cx.simulate_keystrokes("secondary-shift-z secondary-shift-z");
+    assert_eq!(texts(&editor, cx), ["alpha beta gamma"]);
+}
+
+#[gpui::test]
+fn undoing_typed_text_leaves_a_dictated_character_beside_it(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![]);
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    frame(cx);
+    let focus = editor.read_with(cx, |editor, _| editor.focus.clone());
+    cx.simulate_input("ab");
+    assert!(cx.update(|window, cx| {
+        crate::ui::input::TypeDictation::send(Some("네".into()), &focus, window, cx)
+    }));
+    cx.simulate_input("cd");
+    assert_eq!(texts(&editor, cx), ["ab네cd"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["ab네"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["ab"]);
+}
+
+#[gpui::test]
 fn a_dragged_timeline_note_drops_into_the_note_as_a_session_mention(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(cx, vec![paragraph("Agenda")]);
     let editor = fixture.editor.clone();
@@ -1293,6 +1330,113 @@ fn select_all_clears_selected_image_and_macos_shifted_list_shortcuts_work(cx: &m
         frame(cx);
         assert_eq!(body(&editor, cx)["content"][0]["type"], expected);
     }
+}
+
+#[gpui::test]
+fn secondary_enter_toggles_only_the_task_at_the_caret(cx: &mut TestAppContext) {
+    use super::comment_anchors::ResolvedCommentAnchor;
+
+    let task = |id: &str, status: &str, content: Vec<Value>| {
+        json!({"type": "taskItem", "attrs": {"status": status, "checked": status == "done",
+            "taskId": id, "taskItemId": format!("{id}-item")}, "content": content})
+    };
+    let list = |status: &str, nested: &str, text: &str| {
+        json!({"type": "taskList", "content": [task("outer", status, vec![
+            paragraph("합성 할 일"),
+            json!({"type": "taskList", "content": [task("inner", nested, vec![paragraph(text)])]}),
+        ])]})
+    };
+    let (fixture, cx) = fixture(
+        cx,
+        vec![list("in_progress", "todo", "Nested"), paragraph("last")],
+    );
+    let editor = fixture.editor.clone();
+    caret_to_start(&editor, cx);
+    let selection = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| editor.model.as_ref().unwrap().selection)
+    };
+    let saved = |cx: &mut VisualTestContext| body(&editor, cx)["content"][0].clone();
+
+    let caret = selection(cx);
+    cx.simulate_keystrokes("secondary-enter");
+    assert_eq!(saved(cx), list("done", "todo", "Nested"));
+    assert_eq!(selection(cx), caret);
+    let held = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke {
+            modifiers: held,
+            key: "enter".into(),
+            key_char: None,
+        },
+        is_held: true,
+        prefer_character_input: false,
+    });
+    assert_eq!(saved(cx), list("done", "todo", "Nested"));
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(saved(cx), list("in_progress", "todo", "Nested"));
+
+    cx.simulate_keystrokes("down end");
+    cx.simulate_input("!");
+    let anchors = vec![ResolvedCommentAnchor {
+        comment_id: "after".into(),
+        from: selection(cx).head + 5,
+        to: selection(cx).head + 7,
+    }];
+    editor.update(cx, |editor, cx| {
+        editor.set_comment_anchors(anchors.clone(), cx)
+    });
+    cx.simulate_keystrokes("secondary-enter");
+    assert_eq!(saved(cx), list("in_progress", "done", "Nested!"));
+    assert_eq!(
+        editor.read_with(cx, |editor, _| editor.comment_anchors().to_vec()),
+        anchors
+    );
+
+    editor.update_in(cx, |editor, window, cx| {
+        gpui::EntityInputHandler::replace_and_mark_text_in_range(
+            editor, None, "한", None, window, cx,
+        );
+    });
+    cx.simulate_keystrokes("secondary-enter");
+    assert_eq!(saved(cx), list("in_progress", "done", "Nested!한"));
+}
+
+#[gpui::test]
+fn secondary_enter_outside_one_task_row_still_splits(cx: &mut TestAppContext) {
+    let task = json!({"type": "taskItem", "attrs": {"status": "todo", "checked": false,
+        "taskId": "task", "taskItemId": "item"}, "content": [paragraph("Task"),
+        {"type": "bulletList", "content": [{"type": "listItem", "content": [paragraph("Bullet")]}]}]});
+    let (fixture, cx) = fixture(
+        cx,
+        vec![
+            json!({"type": "taskList", "content": [task]}),
+            paragraph("Plain"),
+        ],
+    );
+    let editor = fixture.editor.clone();
+    caret_to_start(&editor, cx);
+    cx.simulate_keystrokes("down end secondary-enter");
+    assert_eq!(
+        body(&editor, cx)["content"][0]["content"][0]["content"][1]["content"][1],
+        json!({"type": "listItem", "content": [{"type": "paragraph", "content": []}]})
+    );
+    cx.simulate_keystrokes("down end secondary-enter");
+    assert_eq!(texts(&editor, cx)[1..], ["Plain", ""]);
+    cx.simulate_keystrokes("secondary-home shift-down secondary-enter");
+    assert!(!body(&editor, cx).to_string().contains(r#""status":"done""#));
+
+    let only_task = json!({"type": "doc", "content": [{"type": "horizontalRule"},
+        {"type": "taskList", "content": [{"type": "taskItem", "attrs": {"status": "todo", "checked": false,
+            "taskId": "task", "taskItemId": "item"}, "content": [paragraph("Task")]}]}]});
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let before = model.revision;
+        let document = Document::parse(only_task.to_string().into()).unwrap();
+        let result = model.replace_all(document);
+        editor.edited(before, result, cx);
+    });
+    cx.simulate_keystrokes("secondary-a secondary-enter");
+    assert!(!body(&editor, cx).to_string().contains(r#""status":"done""#));
 }
 
 #[gpui::test]
@@ -5597,6 +5741,39 @@ fn a_note_too_large_to_follow_says_its_updates_stopped(cx: &mut TestAppContext) 
         editor.read_with(cx, |editor, _| !editor.message.is_empty())
     });
     assert_eq!(texts(&editor, cx), ["First"]);
+}
+
+#[gpui::test]
+fn text_that_never_loads_keeps_its_stored_values_out_of_the_log(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![]);
+    let log = fixture.directory.path().join("app.log");
+    let _subscriber = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(Arc::new(std::fs::File::create(&log).unwrap()))
+            .finish(),
+    );
+    let mut document = fixture
+        .editor
+        .read_with(cx, |editor, _| editor.init.document.clone());
+    document.body_format = "synthetic stored value".into();
+    let context = LaneContext {
+        runtime: fixture._runtime.clone(),
+    };
+    let editor = cx.update(|window, cx| {
+        let init = EditorInit {
+            session_id: document.session_id.clone(),
+            document,
+            return_focus: cx.focus_handle(),
+        };
+        cx.new(|cx| EditorPane::new(context, init, window, cx))
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.load_failed())
+    });
+    let log = std::fs::read_to_string(log).unwrap();
+    assert!(log.contains("note text could not be loaded"), "{log}");
+    assert!(!log.contains("synthetic stored value"), "{log}");
 }
 
 #[cfg(target_os = "linux")]

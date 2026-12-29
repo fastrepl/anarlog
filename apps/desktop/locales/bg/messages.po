@@ -3589,6 +3589,14 @@ msgstr "Файлът {file} е твърде голям, за да се отво�
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "Файлът {file} е твърде голям, за да се отвори като бележка, затова нищо не беше импортирано. Разделете го на по-малки файлове и импортирайте отново."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "Файлът {file} съдържа твърде дълбоко вложени списъци или цитати, за да се отвори като бележка, затова не беше импортиран. Намалете нивата на влагане и импортирайте отново."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "Файлът {file} съдържа твърде дълбоко вложени списъци или цитати, за да се отвори като бележка, затова нищо не беше импортирано. Намалете нивата на влагане и импортирайте отново."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "Няма съответстващ контакт в {providers}."
@@ -6427,6 +6435,10 @@ msgstr "Бележката не можа да бъде преместена: {er
 msgid "Could not open event: {error}"
 msgstr "Събитието не можа да бъде отворено: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "Бележката към събитието не можа да бъде поставена в папката: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "Местоназначението не можа да бъде отворено. Текущият раздел не е променен."
 
@@ -6494,6 +6506,10 @@ msgstr "Дискът ви е пълен. Освободете място и оп
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog не може да използва папката си с данни. Проверете разрешенията на папката и опитайте отново."
 
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog не може да прочете това събитие. Вместо това създайте нова бележка."
+
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
 msgstr "Тази версия на Anarlog не може да я прочете. Актуализирането на Anarlog може да помогне."
@@ -6557,6 +6573,26 @@ msgstr "Бележката все още се зарежда."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Най-новите данни за бележката не можаха да бъдат заредени. Отворете тази бележка отново, за да опитате пак."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Този текст е твърде голям, за да се отвори."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Той все още е запазен, но не може да се покаже или редактира тук. Ако сте го импортирали от файл, не изтривайте този файл."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Този текст не можа да се отвори."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Опитът за отваряне не промени запазеното, но текстът не може да се покаже или редактира тук. Ако сте го импортирали от файл, не изтривайте този файл."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Някои данни за тази бележка не могат да се покажат."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
