@@ -3545,6 +3545,14 @@ msgstr "{file} फाइल नोट म्हणून उघडण्या�
 msgid "{file} is too large to open as a note, so nothing was imported. Split it into smaller files, then import again."
 msgstr "{file} फाइल नोट म्हणून उघडण्यासाठी खूप मोठी आहे, त्यामुळे काहीही इम्पोर्ट केले नाही. तिचे लहान फाइल्समध्ये विभाजन करा आणि पुन्हा इम्पोर्ट करा."
 
+#: src/product/local/imports_view.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so it wasn't imported. Use fewer nested levels, then import again."
+msgstr "{file} फाइलमध्ये एकात एक इतक्या जास्त स्तरांच्या याद्या किंवा अवतरणे आहेत की ती नोट म्हणून उघडता येत नाही, त्यामुळे ती इम्पोर्ट केली नाही. स्तरांची संख्या कमी करा आणि पुन्हा इम्पोर्ट करा."
+
+#: src/i18n.rs
+msgid "{file} has lists or quotes nested too deeply to open as a note, so nothing was imported. Use fewer nested levels, then import again."
+msgstr "{file} फाइलमध्ये एकात एक इतक्या जास्त स्तरांच्या याद्या किंवा अवतरणे आहेत की ती नोट म्हणून उघडता येत नाही, त्यामुळे काहीही इम्पोर्ट केले नाही. स्तरांची संख्या कमी करा आणि पुन्हा इम्पोर्ट करा."
+
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr "{providers} मध्ये जुळणारा संपर्क आढळला नाही."
@@ -8441,6 +8449,10 @@ msgstr "नोट हलवता आली नाही: {error}"
 msgid "Could not open event: {error}"
 msgstr "इव्हेंट उघडता आला नाही: {error}"
 
+#: src/workspace/calendar.rs
+msgid "Could not file the event note: {error}"
+msgstr "इव्हेंटची नोट फोल्डरमध्ये ठेवता आली नाही: {error}"
+
 msgid "Could not open the destination. The current tab is unchanged."
 msgstr "गंतव्य उघडता आले नाही. सध्याच्या टॅबमध्ये कोणताही बदल झालेला नाही."
 
@@ -8600,6 +8612,10 @@ msgstr "तुमची डिस्क भरली आहे. थोडी ज
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog ला त्याचे डेटा फोल्डर वापरता येत नाही. फोल्डरच्या परवानग्या तपासा, मग पुन्हा प्रयत्न करा."
+
+#: src/i18n.rs
+msgid "Anarlog can't read this event. Create a new note instead."
+msgstr "Anarlog ला हा इव्हेंट वाचता येत नाही. त्याऐवजी नवीन नोट तयार करा."
 
 #: src/workspace/open_note/versions.rs
 msgid "This version of Anarlog can't read it. Updating Anarlog may help."
