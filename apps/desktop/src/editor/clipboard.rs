@@ -198,6 +198,44 @@ pub fn text_for_range(document: &Document, range: std::ops::Range<usize>) -> Edi
     Ok(output)
 }
 
+pub fn web_address(text: &str) -> Option<String> {
+    let address = text.trim();
+    if address.contains(char::is_whitespace) || !openable_link(address) {
+        return None;
+    }
+    let url = url::Url::parse(address).ok()?;
+    let real_host = url.domain().is_none_or(|domain| {
+        domain.trim_end_matches('.').split('.').all(|label| {
+            !label.is_empty()
+                && label
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        })
+    });
+    (real_host && url.username().is_empty() && url.password().is_none()).then(|| address.to_owned())
+}
+
+pub fn shows_only_address(fragment: &Document, address: &str) -> bool {
+    fn collect(node: &NodeRef, url: &url::Url, shown: &mut String) -> bool {
+        if let Some(text) = &node.text {
+            shown.push_str(&text.as_string());
+        }
+        let mut same = (!node.is_atom() || node.kind() == "hardBreak")
+            && node.marks().iter().all(|mark| {
+                mark["type"] != "link"
+                    || mark["attrs"]["href"]
+                        .as_str()
+                        .is_some_and(|href| url::Url::parse(href).as_ref() == Ok(url))
+            });
+        node.children
+            .visit(&mut |child| same &= collect(child, url, shown));
+        same
+    }
+    let mut shown = String::new();
+    url::Url::parse(address).is_ok_and(|url| collect(&fragment.root, &url, &mut shown))
+        && shown.trim() == address
+}
+
 pub fn openable_link(href: &str) -> bool {
     let lower = href.to_ascii_lowercase();
     (lower.starts_with("https://") || lower.starts_with("http://"))
