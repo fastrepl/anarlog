@@ -1,5 +1,8 @@
 use desktop_runtime::{RuntimeHandle, SaveDocument, ServiceError};
-use gpui::{Context, Entity, Render, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    Context, Entity, FocusHandle, KeyDownEvent, Render, ScrollHandle, SharedString, Task, Window,
+    div, prelude::*, px,
+};
 use serde_json::{Value, json};
 
 use super::{SharingCloud, popover::icon};
@@ -8,10 +11,12 @@ use crate::{
         account,
         cloud::resources::{ResourceKind, SharedResource},
     },
-    ui::{input::TextInput, theme::theme},
+    ui::{a11y::Accessible, input::TextInput, theme::theme},
     workspace::{
         folders,
-        resource_list::{dialog_button, glass_dialog, list_row, modal, row_label},
+        resource_list::{
+            dialog_button, glass_dialog, list_row, modal, row_label, scroll_into_view,
+        },
     },
 };
 
@@ -19,8 +24,13 @@ pub struct SharedLibrary {
     runtime: RuntimeHandle,
     kind: ResourceKind,
     search: Entity<TextInput>,
+    scroll: ScrollHandle,
+    reveal: Option<FocusHandle>,
     resources: Vec<SharedResource>,
+    loading: Task<()>,
     selected: Option<SharedResource>,
+    dialog_focus: FocusHandle,
+    return_focus: Option<FocusHandle>,
     importing: bool,
     error: Option<SharedString>,
     _subscriptions: Vec<gpui::Subscription>,
@@ -31,6 +41,7 @@ impl SharedLibrary {
         runtime: RuntimeHandle,
         kind: ResourceKind,
         search: Entity<TextInput>,
+        scroll: ScrollHandle,
         cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = vec![
@@ -41,8 +52,13 @@ impl SharedLibrary {
             runtime,
             kind,
             search,
+            scroll,
+            reveal: None,
             resources: Vec::new(),
+            loading: Task::ready(()),
             selected: None,
+            dialog_focus: cx.focus_handle(),
+            return_focus: None,
             importing: false,
             error: None,
             _subscriptions: subscriptions,
@@ -57,22 +73,26 @@ impl SharedLibrary {
             .map(|cloud| cloud.0.clone())
             .filter(|_| account::current(cx).signed_in());
         let Some(cloud) = cloud else {
-            self.resources.clear();
+            self.loading = Task::ready(());
+            self.set_resources(Vec::new());
+            cx.notify();
             return;
         };
         let kind = self.kind;
-        cx.spawn(async move |this, cx| {
+        self.loading = cx.spawn(async move |this, cx| {
             let resources = cloud.shared_resources(kind).await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
                 this.set_resources(resources);
                 cx.notify();
             });
-        })
-        .detach();
+        });
     }
 
     fn set_resources(&mut self, resources: Vec<SharedResource>) {
         self.resources = resources.into_iter().filter(|r| !r.owned).collect();
+        let resources = &self.resources;
+        self.selected
+            .take_if(|selected| !resources.iter().any(|r| r.share_id == selected.share_id));
     }
 
     fn matching(&self, cx: &gpui::App) -> impl Iterator<Item = &SharedResource> {
@@ -86,7 +106,66 @@ impl SharedLibrary {
         self.matching(cx).next().is_some()
     }
 
-    fn import(&mut self, cx: &mut Context<Self>) {
+    pub fn reveal_focused(&mut self, window: &Window, cx: &gpui::App) {
+        self.reveal = window.focused(cx);
+    }
+
+    fn open(
+        &mut self,
+        resource: SharedResource,
+        row: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.importing {
+            return;
+        }
+        self.selected = Some(resource);
+        self.error = None;
+        self.return_focus = Some(row);
+        self.dialog_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.importing {
+            return;
+        }
+        if self.dialog_focus.contains_focused(window, cx)
+            && let Some(row) = self
+                .return_focus
+                .take()
+                .filter(|row| row.is_rendered(window))
+        {
+            row.focus(window, cx);
+        }
+        self.selected = None;
+        cx.notify();
+    }
+
+    fn dialog_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "escape" => self.close(window, cx),
+            "tab" => loop {
+                if modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                if self.dialog_focus.contains_focused(window, cx) {
+                    break;
+                }
+            },
+            _ => {}
+        }
+    }
+
+    fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(resource) = self.selected.clone() else {
             return;
         };
@@ -94,16 +173,16 @@ impl SharedLibrary {
         self.error = None;
         let runtime = self.runtime.clone();
         let kind = self.kind;
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = match kind {
                 ResourceKind::Folder => import_folder(&runtime, &resource.payload).await,
                 ResourceKind::Template => import_template(&runtime, &resource.payload).await,
                 ResourceKind::Automation => import_automation(&runtime, &resource.payload).await,
             };
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.importing = false;
                 match result {
-                    Ok(()) => this.selected = None,
+                    Ok(()) => this.close(window, cx),
                     Err(error) => this.error = Some(error.to_string().into()),
                 }
                 cx.notify();
@@ -336,6 +415,58 @@ impl Render for SharedLibrary {
             ResourceKind::Template => "sharing/FileTextIcon.svg",
             ResourceKind::Automation => "sharing/ZapIcon.svg",
         };
+        let rows = available
+            .into_iter()
+            .map(|resource| {
+                let detail = resource
+                    .workspace_name
+                    .clone()
+                    .unwrap_or_else(|| resource.owner_email.clone());
+                let id = SharedString::from(format!("shared-resource-{}", resource.share_id));
+                let focus = window
+                    .use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle().tab_stop(true))
+                    .read(cx)
+                    .clone();
+                let revealed = self.reveal.as_ref() == Some(&focus);
+                let view = cx.weak_entity();
+                let pick = resource.clone();
+                list_row(
+                    id,
+                    format!("{}, {detail}", resource.title),
+                    false,
+                    true,
+                    colors,
+                )
+                .relative()
+                .px(px(7.))
+                .py(px(3.))
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .track_focus(&focus)
+                .focus_visible(move |style| style.border_color(colors.ring))
+                .a11y_press_when_uncovered()
+                .when(revealed, |row| {
+                    row.child(div().absolute().inset(px(-5.)).child(scroll_into_view(
+                        self.scroll.clone(),
+                        move |cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.reveal = None;
+                                cx.notify();
+                            });
+                        },
+                    )))
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open(pick.clone(), focus.clone(), window, cx)
+                }))
+                .child(icon(glyph, 16., colors.muted_foreground))
+                .child(row_label(
+                    resource.title.clone(),
+                    Some(detail.into()),
+                    colors,
+                ))
+            })
+            .collect::<Vec<_>>();
         div()
             .mt_2()
             .pt_2()
@@ -357,39 +488,19 @@ impl Render for SharedLibrary {
                     .child(icon("sharing/AddTeamIcon.svg", 14., colors.muted_foreground))
                     .child("SHARED WITH ME"),
             )
-            .children(available.into_iter().map(|resource| {
-                let detail = resource
-                    .workspace_name
-                    .clone()
-                    .unwrap_or_else(|| resource.owner_email.clone());
-                let pick = resource.clone();
-                list_row(
-                    SharedString::from(format!("shared-resource-{}", resource.share_id)),
-                    format!("{}, {detail}", resource.title),
-                    false,
-                    true,
-                    colors,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.selected = Some(pick.clone());
-                    this.error = None;
-                    cx.notify();
-                }))
-                .child(icon(glyph, 16., colors.muted_foreground))
-                .child(row_label(resource.title.clone(), Some(detail.into()), colors))
-            }))
+            .children(rows)
             .when_some(self.selected.clone(), |view, resource| {
                 let importing = self.importing;
                 view.child(modal(
                     window,
                     glass_dialog(colors)
+                        .a11y_dialog(resource.title.to_string())
+                        .track_focus(&self.dialog_focus)
+                        .on_key_down(cx.listener(Self::dialog_key))
                         .text_color(colors.foreground)
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                            if !this.importing {
-                                this.selected = None;
-                                cx.notify();
-                            }
-                        }))
+                        .on_mouse_down_out(
+                            cx.listener(|this, _, window, cx| this.close(window, cx)),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -443,12 +554,14 @@ impl Render for SharedLibrary {
                                         false,
                                         colors,
                                     )
+                                    .tab_index(0)
                                     .flex_1()
                                     .when(!importing, |b| {
-                                        b.on_click(cx.listener(|this, _, _, cx| {
-                                            this.selected = None;
-                                            cx.notify();
-                                        }))
+                                        b.on_click(
+                                            cx.listener(|this, _, window, cx| {
+                                                this.close(window, cx)
+                                            }),
+                                        )
                                     }),
                                 )
                                 .child(
@@ -461,12 +574,17 @@ impl Render for SharedLibrary {
                                         false,
                                         colors,
                                     )
+                                    .tab_index(0)
                                     .flex_1()
                                     .h(px(36.))
                                     .text_sm()
                                     .when(importing, |b| b.opacity(0.5))
                                     .when(!importing, |b| {
-                                        b.on_click(cx.listener(|this, _, _, cx| this.import(cx)))
+                                        b.on_click(
+                                            cx.listener(|this, _, window, cx| {
+                                                this.import(window, cx)
+                                            }),
+                                        )
                                     }),
                                 ),
                         )

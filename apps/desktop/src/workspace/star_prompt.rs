@@ -1,15 +1,17 @@
 use std::{f32::consts::PI, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt, App, Context, FocusHandle, Hsla, KeyDownEvent, Svg, Task,
-    Transformation, Window, div, prelude::*, px, rgb, size, svg,
+    Animation, AnimationExt, App, Context, FocusHandle, Hsla, Svg, Task, Transformation, Window,
+    div, prelude::*, px, rgb, size, svg,
 };
 use serde_json::json;
 
 use super::shell::WorkspaceView;
+use crate::product::controls::wrapping_label;
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant, raised_shadow};
 use crate::ui::theme::{Theme, is_dark, radius, theme};
+use crate::ui::wrapped_text::wrapped_text;
 
 pub(super) const REPOSITORY: &str = "https://github.com/fastrepl/anarlog";
 const ANSWERED_KEY: &str = "github_star_prompt_answered";
@@ -158,40 +160,48 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    pub(super) fn tab_through_star_prompt(
+    pub(super) fn step_tab(
         &mut self,
-        event: &KeyDownEvent,
+        back: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let modifiers = event.keystroke.modifiers;
-        let StarPrompt { star, dismiss, .. } = &self.star_prompt;
-        if event.keystroke.key != "tab"
-            || modifiers.control
-            || modifiers.alt
-            || modifiers.platform
-            || modifiers.function
-            || !star.is_rendered(window)
-        {
-            return;
+    ) -> bool {
+        let sidebar = self.new_folder_focus.is_rendered(window);
+        let failure = &self.library_failure_focus;
+        let stops: Vec<FocusHandle> = [
+            Some(&self.focus),
+            Some(&self.star_prompt.star),
+            Some(&self.star_prompt.dismiss),
+            failure.is_rendered(window).then_some(&self.startup_retry),
+            Some(&self.new_folder_focus),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|stop| stop.is_rendered(window))
+        .cloned()
+        .collect();
+        let focused = stops.iter().position(|stop| stop.is_focused(window));
+        let Some(index) = focused.or(failure.is_focused(window).then_some(0)) else {
+            if !sidebar || !self.library.read(cx).at_tab_edge(back, window) {
+                return false;
+            }
+            if back {
+                window.focus_prev(cx);
+            } else {
+                self.focus.focus(window, cx);
+            }
+            return true;
+        };
+        if stops.len() == 1 {
+            return false;
         }
-        let (first, last) = if modifiers.shift {
-            (dismiss, star)
+        if sidebar && !back && index == stops.len() - 1 {
+            window.focus_next(cx);
         } else {
-            (star, dismiss)
-        };
-        let next = if first.is_focused(window) {
-            last.clone()
-        } else if last.is_focused(window) {
-            self.focus.clone()
-        } else if self.focus.is_focused(window) {
-            first.clone()
-        } else {
-            return;
-        };
-        next.focus(window, cx);
-        cx.stop_propagation();
-        cx.notify();
+            let step = if back { stops.len() - 1 } else { 1 };
+            stops[(index + step) % stops.len()].focus(window, cx);
+        }
+        true
     }
 
     pub(super) fn shows_star_prompt(&self) -> bool {
@@ -259,58 +269,75 @@ impl WorkspaceView {
                         .flex_1()
                         .min_w_0()
                         .flex()
-                        .flex_col()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x_3()
+                        .gap_y_2()
                         .child(
                             div()
-                                .text_sm()
-                                .line_height(px(20.))
-                                .font(crate::ui::theme::heading_font())
-                                .text_color(colors.foreground)
-                                .child(title.text),
+                                .flex_1()
+                                .flex_basis(px(180.))
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .line_height(px(20.))
+                                        .font(crate::ui::theme::heading_font())
+                                        .text_color(colors.foreground)
+                                        .child(wrapped_text(title.text)),
+                                )
+                                .child(
+                                    div()
+                                        .id("github-star-prompt-body")
+                                        .a11y_text(body.text)
+                                        .a11y_language(body.locale)
+                                        .text_xs()
+                                        .line_height(px(16.))
+                                        .text_color(colors.muted_foreground)
+                                        .child(wrapped_text(body.text)),
+                                ),
                         )
                         .child(
                             div()
-                                .id("github-star-prompt-body")
-                                .a11y_text(body.text)
-                                .a11y_language(body.locale)
-                                .text_xs()
-                                .line_height(px(16.))
-                                .text_color(colors.muted_foreground)
-                                .child(body.text),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .p(px(2.))
-                        .rounded(radius::FULL)
-                        .border_1()
-                        .border_color(
-                            if self.star_prompt.star.is_focused(window)
-                                && window.last_input_was_keyboard()
-                                && self.star_prompt.starring.is_none()
-                            {
-                                colors.ring
-                            } else {
-                                gpui::transparent_black()
-                            },
-                        )
-                        .child(
-                            Button::new("github-star-prompt-star", ButtonVariant::Raised, &inverse)
-                                .shadow(raised_shadow(colors))
-                                .text_color(inverse.foreground)
-                                .debug_selector(|| "github-star-prompt-star".into())
-                                .track_focus(&self.star_prompt.star)
-                                .a11y_button(star.text)
-                                .a11y_language(star.locale)
-                                .px(px(11.))
-                                .gap_1p5()
-                                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                                    this.hover_star(*hovered, cx)
-                                }))
-                                .on_click(cx.listener(|this, _, _, cx| this.star(cx)))
-                                .child(self.star_icon(inverse.foreground, window))
-                                .child(star.text),
+                                .min_w_0()
+                                .max_w_full()
+                                .p(px(2.))
+                                .rounded(radius::FULL)
+                                .border_1()
+                                .border_color(
+                                    if self.star_prompt.star.is_focused(window)
+                                        && window.last_input_was_keyboard()
+                                        && self.star_prompt.starring.is_none()
+                                    {
+                                        colors.ring
+                                    } else {
+                                        gpui::transparent_black()
+                                    },
+                                )
+                                .child(
+                                    wrapping_label(
+                                        Button::new(
+                                            "github-star-prompt-star",
+                                            ButtonVariant::Raised,
+                                            &inverse,
+                                        )
+                                        .child(self.star_icon(inverse.foreground, window)),
+                                        star.text,
+                                    )
+                                    .shadow(raised_shadow(colors))
+                                    .text_color(inverse.foreground)
+                                    .debug_selector(|| "github-star-prompt-star".into())
+                                    .track_focus(&self.star_prompt.star)
+                                    .a11y_language(star.locale)
+                                    .px(px(11.))
+                                    .gap_1p5()
+                                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                        this.hover_star(*hovered, cx)
+                                    }))
+                                    .on_click(cx.listener(|this, _, _, cx| this.star(cx))),
+                                ),
                         ),
                 )
                 .child(

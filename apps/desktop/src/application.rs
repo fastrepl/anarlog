@@ -75,7 +75,9 @@ impl anlg_storage::StorageRuntime for ProfileStorage {
 
 const NATIVE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 
-const STARTUP_FAILED_TOAST: &str = "native-startup-failed";
+const TITLE_UNSAVED_AT_QUIT: &str =
+    "Save or restore the title and finish pending work before quitting.";
+pub(crate) const STARTUP_FAILED_TOAST: &str = "native-startup-failed";
 const LOCKED_BEFORE_RECORDING: &str =
     "Anarlog locked before recording started. Press Record again.";
 
@@ -277,16 +279,21 @@ impl ApplicationView {
                     this.pending_product = None;
                 }
             }),
-            cx.subscribe_in(&workspace, window, |this, _, event, window, cx| {
-                if matches!(event, WorkspaceAction::SidebarChanged) {
-                    this.fit_page(window, cx);
-                }
-            }),
+            cx.subscribe_in(
+                &workspace,
+                window,
+                |this, _, event, window, cx| match event {
+                    WorkspaceAction::SidebarChanged => this.fit_page(window, cx),
+                    WorkspaceAction::LibraryNotOpened => this.show_library_failure(window, cx),
+                    _ => {}
+                },
+            ),
             cx.subscribe(&workspace, |this, _, event, cx| match event {
                 WorkspaceAction::SidebarChanged => cx.notify(),
                 WorkspaceAction::OpenShared(id) => this.mount_shared(id.to_string(), false, cx),
                 WorkspaceAction::OpenNoteWindow(id) => this.open_note_window(id.clone(), cx),
                 WorkspaceAction::RetryStartup => this.relaunch(cx),
+                WorkspaceAction::LibraryNotOpened => {}
                 WorkspaceAction::PinnedChanged(routes) => this.save_pins(routes.clone(), cx),
                 WorkspaceAction::OpenFloatingPanel => {
                     this.floating_pinned_session = this
@@ -1739,17 +1746,31 @@ impl ApplicationView {
             &[("error", &crate::i18n::message_resolved(&error, cx).0)],
             cx,
         );
-        self.startup_failed_toast(message, cx);
+        let workspace = self.workspace.read(cx);
+        if workspace.library_failure(cx).is_none() || workspace.current_route() != Route::Home {
+            self.startup_failed_toast(message, cx);
+        }
         self.startup_error = Some(error);
-        self.watch_preferences(cx);
+        if crate::workspace::library_not_opened(&self.runtime, cx).is_none() {
+            self.watch_preferences(cx);
+        }
         self.watch_updates(cx);
     }
 
-    fn startup_failed_toast(
-        &mut self,
-        (message, locale): (String, &'static str),
-        cx: &mut Context<Self>,
-    ) {
+    fn show_library_failure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = self.workspace.read(cx);
+        let notice = workspace.library_failure_focus.clone();
+        if notice.is_rendered(window) {
+            notice.focus(window, cx);
+            cx.notify();
+        } else if let Some(message) = workspace.library_failure(cx) {
+            self.startup_failed_toast(message, cx);
+        }
+    }
+
+    fn startup_failed_toast(&mut self, message: (String, &'static str), cx: &mut Context<Self>) {
+        let (message, locale) =
+            crate::workspace::library_not_opened(&self.runtime, cx).unwrap_or(message);
         let view = cx.weak_entity();
         let retry = crate::i18n::t_resolved("Retry", cx);
         toasts::show(
@@ -1817,6 +1838,7 @@ impl ApplicationView {
         if let Some(editor) = &self.editor
             && editor.read(cx).init.session_id == session_id
         {
+            editor.read(cx).resume_watch();
             self.workspace.update(cx, |workspace, cx| {
                 workspace.set_editor_content(&session_id, editor.clone().into(), cx)
             });
@@ -2340,6 +2362,8 @@ impl ApplicationView {
             }),
         ];
         self.product = Some(product);
+        let note = self.workspace.read(cx).note().clone();
+        note.update(cx, |note, _| note.drop_meeting_info());
         self.fit_page(window, cx);
         self.sync_product_window_hidden(cx);
         cx.notify();
@@ -2472,28 +2496,42 @@ impl ApplicationView {
             );
             return;
         }
+        enum Unsaved {
+            Memo(Entity<crate::editor::EditorPane>),
+            Title,
+            Note,
+        }
         let flush = self
             .editor
-            .as_ref()
+            .clone()
             .filter(|editor| editor.read(cx).is_dirty())
-            .map(|editor| editor.update(cx, |editor, _| editor.flush()));
+            .map(|editor| {
+                (
+                    editor.update(cx, |editor, _| editor.flush()),
+                    Unsaved::Memo(editor),
+                )
+            });
         let save_title = !self.writers_paused;
         let note = self.workspace.read(cx).note().clone();
-        let mut summaries = note
+        let title = note
             .update(cx, |note, cx| {
                 save_title.then(|| note.save_title(cx)).flatten()
             })
-            .into_iter()
-            .collect::<Vec<_>>();
-        summaries.extend(note.update(cx, |note, cx| note.flush_summaries(true, cx)));
+            .map(|flush| (flush, Unsaved::Title));
+        let mut summaries = note.update(cx, |note, cx| note.flush_summaries(true, cx));
         summaries.extend(note.update(cx, |note, cx| note.flush_transcript(true, cx)));
-        summaries.extend(self.workspace.update(cx, |workspace, cx| {
+        let left = self.workspace.update(cx, |workspace, cx| {
             workspace
                 .saving
                 .values()
-                .map(|(editor, _)| editor.update(cx, |editor, _| editor.flush()))
+                .map(|(editor, _)| {
+                    (
+                        editor.update(cx, |editor, _| editor.flush()),
+                        Unsaved::Memo(editor.clone()),
+                    )
+                })
                 .collect::<Vec<_>>()
-        }));
+        });
         let notes = self
             .note_windows
             .values()
@@ -2506,7 +2544,7 @@ impl ApplicationView {
                             .flatten();
                         match title {
                             Some(title) => futures::future::Either::Right((handle, title)),
-                            None => futures::future::Either::Left(view.pause(cx)),
+                            None => futures::future::Either::Left((handle, view.pause(cx))),
                         }
                     })
                     .ok()
@@ -2569,23 +2607,50 @@ impl ApplicationView {
                         "A chat reply, attachment import or update save did not stop in time; retry quitting.".into(),
                     )));
                 }
-                for flush in flush.into_iter().chain(summaries) { saved.push(flush.await.map_err(|_| ServiceError::Closed).and_then(|result| result)); }
+                for (flush, unsaved) in flush.into_iter().chain(title).chain(summaries.into_iter().map(|flush| (flush, Unsaved::Note))).chain(left) {
+                    let result = flush.await.map_err(|_| ServiceError::Closed).and_then(|result| result);
+                    saved.push(result.map_err(|error| cx.update(|cx| match unsaved {
+                        Unsaved::Memo(memo) => memo.read(cx).flush_error(error, cx),
+                        Unsaved::Title => crate::workspace::NoteView::title_flush_error(error, cx),
+                        Unsaved::Note => note.read(cx).flush_error(error, cx),
+                    })));
+                }
+                let flush_error = |window: gpui::WindowHandle<crate::note_window::NoteWindow>, error: ServiceError, cx: &gpui::AsyncApp| {
+                    window
+                        .read_with(cx, |view, cx| view.flush_error(error.clone(), cx))
+                        .unwrap_or(error)
+                };
                 for note in notes {
                     saved.push(match note {
-                        futures::future::Either::Left(paused) => paused.await,
+                        futures::future::Either::Left((window, paused)) => {
+                            paused.await.map_err(|error| flush_error(window, error, cx))
+                        }
                         futures::future::Either::Right((window, title)) => {
                             match title.await.map_err(|_| ServiceError::Closed).and_then(|result| result) {
                                 Ok(()) => match window.update(cx, |view, _, cx| view.pause(cx)) {
-                                    Ok(paused) => paused.await,
+                                    Ok(paused) => paused.await.map_err(|error| flush_error(window, error, cx)),
                                     Err(_) => Err(ServiceError::Closed),
                                 },
-                                Err(error) => Err(error),
+                                Err(error) => Err(cx.update(|cx| crate::workspace::NoteView::title_flush_error(error, cx))),
                             }
                         }
                     });
                 }
                 saved.push(pending.await);
                 saved.into_iter().collect::<desktop_runtime::Result<()>>()?;
+                if save_title {
+                    let titles = this
+                        .update(cx, |this, cx| {
+                            this.workspace
+                                .update(cx, |workspace, cx| workspace.save_titles(cx))
+                        })
+                        .map_err(|_| ServiceError::Closed)?;
+                    for title in titles {
+                        if !matches!(title.await, Ok(Ok(()))) {
+                            return Err(ServiceError::Failed(TITLE_UNSAVED_AT_QUIT.into()));
+                        }
+                    }
+                }
                 if let Some(services) = services {
                     services.playback.send(playback::Command::Pause)?;
                     let update = services.capture.take_update(u64::MAX);
@@ -2633,7 +2698,7 @@ impl ApplicationView {
                         }
                     });
                     if !can_close {
-                        return Err(ServiceError::Failed("Save or restore the title and finish pending work before quitting.".into()));
+                        return Err(ServiceError::Failed(TITLE_UNSAVED_AT_QUIT.into()));
                     }
                     Ok(this.runtime.clone())
                 }).map_err(|_| ServiceError::Closed)??;
@@ -2960,6 +3025,9 @@ impl Render for ApplicationView {
                 self.schedule_post_gate_focus_restore(pre_gate, window, cx);
             }
         }
+        let approving = self.device_approval.read(cx).is_open();
+        self.trial_dialogs
+            .update(cx, |dialogs, cx| dialogs.set_covered(approving, window, cx));
         let body = if let Some(gate) = startup::gate(window, cx) {
             gate.into_any_element()
         } else if let Some(gate) = lock_gate {
@@ -2975,7 +3043,20 @@ impl Render for ApplicationView {
                 .bg(colors.background)
                 .text_color(colors.foreground)
                 .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                    if !(this.closing || this.writers_paused) && this.chrome_key(event, window, cx)
+                    let ignored = this
+                        .trial_dialogs
+                        .update(cx, |dialogs, cx| dialogs.key_down(event, cx));
+                    if ignored
+                        || !(this.closing || this.writers_paused)
+                            && this.chrome_key(event, window, cx)
+                    {
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| {
+                    if this
+                        .trial_dialogs
+                        .update(cx, |dialogs, cx| dialogs.key_up(event, cx))
                     {
                         cx.stop_propagation();
                     }
@@ -3044,8 +3125,15 @@ impl Render for ApplicationView {
                     |view, menu| view.child(menu),
                 )
                 .when(!input_blocked, |view| {
-                    view.child(self.trial_dialogs.clone())
-                        .child(self.device_approval.clone())
+                    view.child(
+                        div()
+                            .when(approving, |view| {
+                                view.capture_key_down(|_, _, cx| cx.stop_propagation())
+                                    .capture_key_up(|_, _, cx| cx.stop_propagation())
+                            })
+                            .child(self.trial_dialogs.clone()),
+                    )
+                    .child(self.device_approval.clone())
                 })
                 .into_any_element()
         };

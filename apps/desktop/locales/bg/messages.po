@@ -6447,6 +6447,102 @@ msgid "Could not update templates: {error}"
 msgstr "Шаблоните не можаха да бъдат актуализирани: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Бележката е променена или изтрита, затова заглавието не е запазено. „{restore}“ ще замени въведеното от вас със запазеното заглавие."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Запазеното заглавие не можа да бъде заредено. „{restore}“ ще замени въведеното от вас със запазеното заглавие."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Заглавието не е запазено: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Нещо се обърка. Опитайте отново."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Нещо се обърка. Рестартирайте Anarlog, за да опитате отново."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Нещо се обърка. Копирайте незапазения текст, след което рестартирайте Anarlog."
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Тази бележка вече не се актуализира. Копирайте незапазения текст, след което рестартирайте Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Междувременно нещо е променено или изтрито. Проверете и опитайте отново."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Дискът ви е пълен. Освободете място и опитайте отново."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog не може да използва папката си с данни. Проверете разрешенията на папката и опитайте отново."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Тази версия на Anarlog не може да я прочете. Актуализирането на Anarlog може да помогне."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Тази бележка няма папка на това устройство."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Въведеното от вас още не е запазено. Копирайте го, преди да затворите Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Нещо се обърка. Затворете и отворете отново тези подробности, след което опитайте пак."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Шаблонът е в бележката ви, но резюмето може да не го използва. Можете да го изберете отново в резюмето."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Бележките ви не можаха да бъдат отворени: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Друго копие на Anarlog използва бележките ви. Затворете го и отворете Anarlog отново."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Резюмето не можа да бъде премахнато: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Другата версия не можа да бъде показана: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Конфликтът не можа да бъде разрешен: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Документът е само за четене"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Завършете въвеждането, преди да възстановите."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Бележката се промени при възстановяването. Опитайте отново."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Бележката все още се зарежда."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Най-новите данни за бележката не можаха да бъдат заредени. Отворете тази бележка отново, за да опитате пак."
 
@@ -7938,6 +8034,18 @@ msgstr "да заключи тази бележка"
 msgid "unlock this note"
 msgstr "да отключи тази бележка"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "да отвори Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "да отвори тази бележка"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "да покаже папката на тази бележка"
+
 #: src/application/startup.rs
 msgid "Your data was updated by a newer version of Anarlog, such as Anarlog Nightly, and this version cannot open it yet. Your existing data was left unchanged. Install the latest version of Anarlog, or keep using the newer app until this version catches up."
 msgstr "Данните ви са актуализирани от по-нова версия на Anarlog, например Anarlog Nightly, и тази версия все още не може да ги отвори. Съществуващите ви данни не са променени. Инсталирайте последната версия на Anarlog или продължете да използвате по-новото приложение, докато тази версия го настигне."
@@ -8144,6 +8252,10 @@ msgstr "Формат на автоматичното резюме"
 #: src/workspace/templates_view.rs
 msgid "Choose template icon"
 msgstr "Избор на икона на шаблона"
+
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Избор на икона на папката"
 
 #: src/workspace/templates_view.rs
 msgid "Favorite template"

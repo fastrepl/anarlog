@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
 use gpui::{
@@ -52,6 +52,17 @@ fn step_focus(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
     }
 }
 
+fn row_focus(id: gpui::ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+    window
+        .use_keyed_state(id, cx, |_, cx| cx.focus_handle().tab_stop(true))
+        .read(cx)
+        .clone()
+}
+
+fn note_row_id(id: &desktop_runtime::SessionId) -> SharedString {
+    format!("nav-folder-note-{}", id.0).into()
+}
+
 fn capture(cx: &App) -> Option<CaptureService> {
     cx.try_global::<crate::meeting::MeetingServices>()
         .map(|services| services.capture.clone())
@@ -72,8 +83,23 @@ struct Editor {
     name: Entity<TextInput>,
     instructions: Entity<TextInput>,
     saved_instructions: Arc<str>,
+    save_failed: bool,
+    blur: Option<[Subscription; 2]>,
     materials: Vec<Material>,
     _subscriptions: Vec<Subscription>,
+}
+
+#[derive(Default)]
+struct OutlineFocus {
+    row: Option<FocusHandle>,
+    by_keyboard: bool,
+    seen_at: Rc<Cell<Option<Pixels>>>,
+}
+
+struct ShowMore {
+    folder: Arc<str>,
+    button: FocusHandle,
+    shown: FolderNotes,
 }
 
 pub struct FoldersView {
@@ -83,6 +109,8 @@ pub struct FoldersView {
     note_limits: std::collections::HashMap<Arc<str>, usize>,
     stale_notes: std::collections::HashSet<Arc<str>>,
     reading_notes: bool,
+    showing_more: Option<ShowMore>,
+    outline_focus: OutlineFocus,
     expanded: std::collections::HashSet<Arc<str>>,
     folder_menu: Option<(Point<Pixels>, Arc<str>)>,
     menu_index: Option<usize>,
@@ -100,7 +128,13 @@ pub struct FoldersView {
     dialog: Option<Dialog>,
     picker: Option<(Entity<IconPicker>, Subscription)>,
     icon_overrides: std::collections::HashMap<Arc<str>, Glyph>,
+    icon_focus: FocusHandle,
     actions_open: bool,
+    actions_index: Option<usize>,
+    actions_focus: FocusHandle,
+    more_focus: FocusHandle,
+    add_file_focus: FocusHandle,
+    body_scroll: gpui::ScrollHandle,
     signed_in: bool,
     sharing: Option<(Entity<ResourceShareDialog>, Subscription)>,
     shared_library: Entity<SharedLibrary>,
@@ -136,20 +170,30 @@ impl FoldersView {
             }
             if let Some(editor) = &this.editor {
                 let name_placeholder = crate::i18n::t("Folder name", cx);
+                let instructions_label = crate::i18n::t("Context", cx);
                 let instructions_placeholder = crate::i18n::t("Add context for this folder", cx);
                 editor.name.update(cx, |input, cx| {
                     input.set_placeholder(name_placeholder);
+                    input.set_label(name_placeholder);
                     cx.notify();
                 });
                 editor.instructions.update(cx, |input, cx| {
                     input.set_placeholder(instructions_placeholder);
+                    input.set_label(instructions_label);
                     cx.notify();
                 });
             }
             cx.notify();
         });
+        let list_scroll = gpui::ScrollHandle::new();
         let shared_library = cx.new(|cx| {
-            SharedLibrary::new(runtime.clone(), ResourceKind::Folder, search.clone(), cx)
+            SharedLibrary::new(
+                runtime.clone(),
+                ResourceKind::Folder,
+                search.clone(),
+                list_scroll.clone(),
+                cx,
+            )
         });
         Self {
             runtime,
@@ -158,6 +202,8 @@ impl FoldersView {
             note_limits: Default::default(),
             stale_notes: Default::default(),
             reading_notes: false,
+            showing_more: None,
+            outline_focus: Default::default(),
             expanded: std::collections::HashSet::new(),
             folder_menu: None,
             menu_index: None,
@@ -168,14 +214,20 @@ impl FoldersView {
             title_bar: None,
             search,
             create_focus: cx.focus_handle().tab_stop(true),
-            list_scroll: gpui::ScrollHandle::new(),
+            list_scroll,
             reveal: None,
             editor: None,
             editor_generation: 0,
             dialog: None,
             picker: None,
             icon_overrides: std::collections::HashMap::new(),
+            icon_focus: cx.focus_handle().tab_stop(true),
             actions_open: false,
+            actions_index: None,
+            actions_focus: cx.focus_handle(),
+            more_focus: cx.focus_handle().tab_stop(true),
+            add_file_focus: cx.focus_handle().tab_stop(true),
+            body_scroll: gpui::ScrollHandle::new(),
             signed_in: false,
             sharing: None,
             shared_library,
@@ -196,6 +248,19 @@ impl FoldersView {
         cx: &mut Context<Self>,
     ) {
         let modifiers = event.keystroke.modifiers;
+        let focused = |input: &Entity<TextInput>| input.focus_handle(cx).is_focused(window);
+        let editor = self.editor.as_ref();
+        let leaving_context = editor.is_some_and(|editor| focused(&editor.instructions));
+        let naming = editor.is_some_and(|editor| focused(&editor.name));
+        let composing = editor
+            .into_iter()
+            .flat_map(|editor| [&editor.name, &editor.instructions])
+            .chain([&self.search])
+            .any(|input| focused(input) && input.read(cx).buffer.marked.is_some())
+            || self
+                .picker
+                .as_ref()
+                .is_some_and(|(picker, _)| picker.read(cx).composing(window, cx));
         if event.keystroke.key != "tab"
             || modifiers.control
             || modifiers.alt
@@ -203,23 +268,37 @@ impl FoldersView {
             || modifiers.function
             || self.dialog.is_some()
             || self.sharing.is_some()
-            || self.search.read(cx).buffer.marked.is_some()
+            || composing
         {
             return;
         }
         step_focus(event, window, cx);
+        if leaving_context {
+            self.commit_instructions(cx);
+        }
+        if naming {
+            self.commit_name(cx);
+        }
+        if let Some((picker, _)) = &self.picker
+            && !picker.focus_handle(cx).contains_focused(window, cx)
+        {
+            self.close_picker(window, cx);
+        }
         self.reveal = window.focused(cx);
+        self.shared_library
+            .update(cx, |library, cx| library.reveal_focused(window, cx));
         cx.notify();
     }
 
     fn revealed(
         &self,
         focus: &FocusHandle,
+        scroll: &gpui::ScrollHandle,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         self.reveal.as_ref().filter(|reveal| *reveal == focus)?;
         let view = cx.weak_entity();
-        let scroll = list::scroll_into_view(self.list_scroll.clone(), move |cx| {
+        let scroll = list::scroll_into_view(scroll.clone(), move |cx| {
             let _ = view.update(cx, |this, cx| {
                 this.reveal = None;
                 cx.notify();
@@ -245,6 +324,62 @@ impl FoldersView {
             cx.notify();
         });
         self.sharing = Some((dialog, subscription));
+        cx.notify();
+    }
+
+    fn toggle_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        if self.actions_open {
+            self.close_actions(window, cx);
+            return;
+        }
+        self.actions_open = true;
+        self.actions_index = None;
+        self.actions_focus = cx.focus_handle();
+        self.actions_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn close_actions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.actions_open = false;
+        self.more_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn choose_action(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_actions(window, cx);
+        let Some(path) = self.editor.as_ref().map(|editor| editor.path.clone()) else {
+            return;
+        };
+        if index == 0 {
+            cx.emit(FoldersEvent::NewNote(path));
+        } else {
+            self.dialog = Some(Dialog::Delete(path));
+            self.focus_dialog(window, cx);
+        }
+    }
+
+    fn actions_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "tab" => {
+                self.close_actions(window, cx);
+                return;
+            }
+            _ if event.keystroke.modifiers.modified() => return,
+            "escape" => self.close_actions(window, cx),
+            key @ ("up" | "down") => {
+                self.actions_index = list::step_menu(self.actions_index, &[0, 1], key == "down");
+            }
+            "enter" => {
+                if let Some(index) = self.actions_index {
+                    self.choose_action(index, window, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
         cx.notify();
     }
 
@@ -392,11 +527,49 @@ impl FoldersView {
         self.refresh_notes(opened, cx);
     }
 
-    fn show_more_notes(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
+    fn show_more_notes(
+        &mut self,
+        path: Arc<str>,
+        event: &gpui::ClickEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.outline_focus = OutlineFocus::default();
+        self.showing_more = window
+            .focused(cx)
+            .filter(|_| event.is_keyboard())
+            .zip(self.notes.get(&path).cloned())
+            .map(|(button, shown)| ShowMore {
+                folder: path.clone(),
+                button,
+                shown,
+            });
         if let Some(limit) = self.note_limits.get_mut(&path) {
             *limit += folders::NOTE_PAGE;
             self.refresh_notes([path], cx);
         }
+    }
+
+    fn focus_shown_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(more) = self
+            .showing_more
+            .take_if(|more| self.notes.get(&more.folder) != Some(&more.shown))
+        else {
+            return;
+        };
+        let Some(notes) = self
+            .notes
+            .get(&more.folder)
+            .map(|page| &page.notes)
+            .filter(|notes| !notes.is_empty() && more.button.is_focused(window))
+        else {
+            return;
+        };
+        let next = notes
+            .iter()
+            .rposition(|(id, _)| more.shown.notes.iter().any(|(shown, _)| shown == id))
+            .map_or(0, |last| (last + 1).min(notes.len() - 1));
+        row_focus(note_row_id(&notes[next].0).into(), window, cx).focus(window, cx);
     }
 
     fn apply_library(&mut self, library: Library, cx: &mut Context<Self>) {
@@ -430,10 +603,14 @@ impl FoldersView {
     pub fn suspend(&mut self, cx: &mut Context<Self>) {
         self.actions_open = false;
         self.folder_menu = None;
+        self.picker = None;
         self.commit_instructions(cx);
     }
 
     pub fn set_route(&mut self, id: Option<Arc<str>>, cx: &mut Context<Self>) {
+        if self.editor.as_ref().is_some_and(|editor| editor.id != id) {
+            self.commit_name(cx);
+        }
         self.route = id.clone();
         let Some(id) = id else { return };
         let shown = id.clone();
@@ -485,19 +662,29 @@ impl FoldersView {
             return;
         };
         self.selected = Some(path.clone());
-        let Some(editor) = self
+        if self
             .editor
-            .as_mut()
-            .filter(|editor| editor.id.as_ref() == Some(id) && editor.path != path)
-        else {
+            .as_ref()
+            .is_some_and(|editor| editor.id.as_ref() == Some(id) && editor.path != path)
+        {
+            self.move_editor(path, cx);
+        }
+    }
+
+    fn move_editor(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.editor else {
             return;
         };
         self.editor_generation += 1;
         let generation = self.editor_generation;
         editor.generation = generation;
         editor.path = path.clone();
+        self.picker = None;
+        let name = folders::display_name(&path);
         editor.name.update(cx, |input, cx| {
-            input.set_text(folders::display_name(&path).into(), cx)
+            if input.buffer.text != name {
+                input.set_text(name.into(), cx)
+            }
         });
         self.load_instructions(path.clone(), generation, cx);
         self.refresh_materials(path, generation, cx);
@@ -521,32 +708,48 @@ impl FoldersView {
             .unwrap_or_else(|| self.library.icon(path))
     }
 
-    fn open_picker(&mut self, cx: &mut Context<Self>) {
+    fn close_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.picker = None;
+        self.icon_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn icon_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "escape" && self.picker.is_some() {
+            self.close_picker(window, cx);
+            cx.stop_propagation();
+        } else {
+            self.tab(event, window, cx);
+        }
+    }
+
+    fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
-        if self.picker.take().is_some() {
-            cx.notify();
+        if self.picker.is_some() {
+            self.close_picker(window, cx);
+            return;
+        }
+        if self.busy || self.dialog.is_some() || self.sharing.is_some() {
             return;
         }
         let path = editor.path.clone();
         let generation = editor.generation;
         let picker = cx.new(|cx| IconPicker::new(self.icon(&path), cx));
-        let subscription = cx.subscribe(&picker, move |this, _, event, cx| match event {
-            IconPickerEvent::Changed { icon, close } => {
-                if this.editor_at(generation).is_none() {
-                    this.picker = None;
-                    cx.notify();
-                    return;
-                }
-                this.icon_overrides.insert(path.clone(), icon.clone());
-                let reply =
-                    folders::update(&this.runtime, path.clone(), Update::Icon(icon.clone()));
-                this.run(reply, |_, (), _| {}, cx);
-                if *close {
-                    this.picker = None;
-                }
-                cx.notify();
+        let subscription = cx.subscribe_in(&picker, window, move |this, _, event, window, cx| {
+            let IconPickerEvent::Changed { icon, close } = event;
+            if this.editor_at(generation).is_none() {
+                this.close_picker(window, cx);
+                return;
             }
+            this.icon_overrides.insert(path.clone(), icon.clone());
+            let reply = folders::update(&this.runtime, path.clone(), Update::Icon(icon.clone()));
+            this.run(reply, |_, (), _| {}, cx);
+            if *close {
+                this.close_picker(window, cx);
+            }
+            cx.notify();
         });
+        picker.update(cx, |picker, cx| picker.focus_search(window, cx));
         self.picker = Some((picker, subscription));
         cx.notify();
     }
@@ -570,23 +773,30 @@ impl FoldersView {
             return;
         }
         self.commit_instructions(cx);
+        self.picker = None;
         self.editor = active.map(|path| self.build_editor(path, cx));
     }
 
     fn build_editor(&mut self, path: Arc<str>, cx: &mut Context<Self>) -> Editor {
         let name_placeholder = crate::i18n::t("Folder name", cx);
         let name = cx.new(|cx| {
-            let mut input = TextInput::new(name_placeholder, cx).inline();
+            let mut input = TextInput::new(name_placeholder, cx)
+                .inline()
+                .label(name_placeholder);
             input.set_text(folders::display_name(&path).into(), cx);
             input
         });
+        name.focus_handle(cx).tab_stop(true);
+        let instructions_label = crate::i18n::t("Context", cx);
         let instructions_placeholder = crate::i18n::t("Add context for this folder", cx);
         let instructions = cx.new(|cx| {
             TextInput::new(instructions_placeholder, cx)
                 .inline()
+                .label(instructions_label)
                 .multiline()
                 .rows(4, Some(4))
         });
+        instructions.focus_handle(cx).tab_stop(true);
         let subscriptions = vec![cx.subscribe(&name, |this, _, event, cx| {
             if matches!(event, InputEvent::Submitted) {
                 this.commit_name(cx);
@@ -601,6 +811,8 @@ impl FoldersView {
             name,
             instructions,
             saved_instructions: "".into(),
+            save_failed: false,
+            blur: None,
             materials: Vec::new(),
             _subscriptions: subscriptions,
         };
@@ -670,6 +882,9 @@ impl FoldersView {
 
     fn commit_name(&mut self, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
+        if self.busy {
+            return;
+        }
         let path = editor.path.clone();
         let generation = editor.generation;
         let current = folders::display_name(&path).to_owned();
@@ -710,10 +925,9 @@ impl FoldersView {
                                 .insert(format!("{renamed}{}", &open[path.len()..]).into());
                         }
                         this.sync_note_watches(cx);
-                        let path = renamed;
                         if this.editor_at(generation).is_some() {
-                            this.editor = None;
-                            this.select(path, cx);
+                            this.selected = Some(renamed.clone());
+                            this.move_editor(renamed, cx);
                         }
                     }
                     Err(error) => {
@@ -731,15 +945,36 @@ impl FoldersView {
         .detach();
     }
 
+    fn name_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key != "escape" {
+            self.tab(event, window, cx);
+            return;
+        }
+        let Some(editor) = &self.editor else { return };
+        let name = folders::display_name(&editor.path);
+        let edited = editor.name.read(cx).buffer.text != name;
+        if edited {
+            editor
+                .name
+                .update(cx, |input, cx| input.set_text(name.to_owned(), cx));
+        } else {
+            self.focus.focus(window, cx);
+        }
+        cx.stop_propagation();
+    }
+
     fn commit_instructions(&mut self, cx: &mut Context<Self>) {
         let Some(editor) = &mut self.editor else {
             return;
         };
         let text: Arc<str> = editor.instructions.read(cx).buffer.text.as_str().into();
-        if text == editor.saved_instructions {
+        if text == editor.saved_instructions && !editor.save_failed {
             return;
         }
+        let generation = editor.generation;
         editor.saved_instructions = text.clone();
+        editor.save_failed = false;
+        let submitted = text.clone();
         let reply = match editor.id.clone() {
             Some(id) => folders::save_instructions(&self.runtime, id, text),
             None => folders::update(
@@ -748,7 +983,34 @@ impl FoldersView {
                 Update::Instructions(text),
             ),
         };
-        self.run(reply, |_, (), _| {}, cx);
+        cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Err(error) = result {
+                    if let Some(editor) = this
+                        .editor_at(generation)
+                        .filter(|editor| editor.saved_instructions == submitted)
+                    {
+                        editor.save_failed = true;
+                    }
+                    this.message = error.to_string();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn end_composition(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = &self.editor else { return };
+        for input in [&editor.name, &editor.instructions] {
+            if !input.focus_handle(cx).is_focused(window) {
+                input.update(cx, |input, cx| {
+                    input.buffer.unmark();
+                    cx.notify();
+                });
+            }
+        }
     }
 
     fn add_material(&mut self, cx: &mut Context<Self>) {
@@ -794,26 +1056,46 @@ impl FoldersView {
         .detach();
     }
 
-    fn remove_material(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+    fn remove_material(
+        &mut self,
+        id: Arc<str>,
+        focus: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(editor) = &self.editor else { return };
-        if self.busy {
+        if self.busy || self.dialog.is_some() || self.sharing.is_some() {
             return;
         }
-        let path = editor.path.clone();
-        let generation = editor.generation;
         self.busy = true;
-        let reply =
-            folders::material_command(&self.runtime, path.clone(), MaterialCommand::Remove(id));
-        self.run(
-            reply,
-            move |this, (), cx| {
+        let reply = folders::material_command(
+            &self.runtime,
+            editor.path.clone(),
+            MaterialCommand::Remove(id.clone()),
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
-                if this.editor_at(generation).is_some() {
+                let removed = result.is_ok();
+                if let Err(error) = result {
+                    this.message = error.to_string();
+                }
+                if removed && focus.is_focused(window) {
+                    this.add_file_focus.focus(window, cx);
+                }
+                if let Some(editor) = &mut this.editor {
+                    editor
+                        .materials
+                        .retain(|material| !removed || material.id != id);
+                    let (path, generation) = (editor.path.clone(), editor.generation);
                     this.refresh_materials(path, generation, cx);
                 }
-            },
-            cx,
-        );
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -993,6 +1275,7 @@ impl FoldersView {
             self.folder_menu = Some((position, path));
             self.menu_index = None;
             self.return_focus = window.focused(cx);
+            self.menu_focus = cx.focus_handle();
             self.menu_focus.focus(window, cx);
         }
         cx.notify();
@@ -1073,9 +1356,19 @@ impl FoldersView {
         query: &str,
         route: Option<&Route>,
         reveal: Option<&Arc<str>>,
+        scroll: &gpui::ScrollHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (Vec<AnyElement>, Option<usize>) {
+        let by_keyboard = window.last_input_was_keyboard();
+        let moved = window.focused(cx) != self.outline_focus.row;
+        if moved {
+            self.outline_focus = OutlineFocus::default();
+        }
+        let stepped = moved && by_keyboard;
+        self.focus_shown_note(window, cx);
+        self.outline_focus.row = window.focused(cx);
+        self.outline_focus.by_keyboard |= by_keyboard;
         let colors = theme(window);
         let in_nav = route.is_none();
         let query = query.trim().to_lowercase();
@@ -1099,16 +1392,22 @@ impl FoldersView {
         let open = self.active();
         let indent = |depth: usize| px(7. + FOLDER_INDENT * depth as f32);
         let mut tab_stop = |element: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>| {
-            let focus = gpui::Element::id(&element).map(|id| {
-                window
-                    .use_keyed_state(id, cx, |_, cx| cx.focus_handle().tab_stop(true))
-                    .read(cx)
-                    .clone()
-            });
+            let focus = gpui::Element::id(&element).map(|id| row_focus(id, window, cx));
             element.relative().when_some(focus, |element, focus| {
-                element
-                    .track_focus(&focus)
-                    .children(self.revealed(&focus, cx))
+                let kept = &self.outline_focus;
+                let keep = kept.by_keyboard && kept.row.as_ref() == Some(&focus);
+                let element = element.track_focus(&focus).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| this.outline_focus = OutlineFocus::default()),
+                );
+                element.when(keep, |element| {
+                    element.child(div().absolute().inset(px(-1.)).child(list::keep_in_view(
+                        scroll.clone(),
+                        kept.seen_at.clone(),
+                        stepped,
+                        cx.entity_id(),
+                    )))
+                })
             })
         };
         let focus_ring = |row: gpui::Stateful<gpui::Div>| {
@@ -1272,29 +1571,25 @@ impl FoldersView {
                     } else {
                         title.to_string()
                     });
-                    focus_ring(super::nav_item(
-                        SharedString::from(format!("nav-folder-note-{}", id.0)),
-                        active,
-                        colors,
-                    ))
-                    .map(|row| tab_stop(row, cx))
-                    .a11y_row(title.clone(), active)
-                    .aria_level(depth + 1)
-                    .pl(indent(depth))
-                    .child(
-                        div()
-                            .size(px(16.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon("FileTextIcon", 14., colors.muted_foreground)),
-                    )
-                    .child(div().flex_1().min_w_0().truncate().child(title))
-                    .on_click(
-                        cx.listener(move |_, _, _, cx| cx.emit(FoldersEvent::OpenNote(id.clone()))),
-                    )
-                    .into_any_element()
+                    focus_ring(super::nav_item(note_row_id(&id), active, colors))
+                        .map(|row| tab_stop(row, cx))
+                        .a11y_row(title.clone(), active)
+                        .aria_level(depth + 1)
+                        .pl(indent(depth))
+                        .child(
+                            div()
+                                .size(px(16.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon("FileTextIcon", 14., colors.muted_foreground)),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child(title))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(FoldersEvent::OpenNote(id.clone()))
+                        }))
+                        .into_any_element()
                 }
                 OutlineRow::More { folder, depth } => {
                     let label = SharedString::from(crate::i18n::t("Show more", cx));
@@ -1309,9 +1604,9 @@ impl FoldersView {
                     .text_color(colors.muted_foreground)
                     .child(div().size(px(16.)).flex_shrink_0())
                     .child(div().flex_1().min_w_0().truncate().child(label))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.show_more_notes(folder.clone(), cx)),
-                    )
+                    .on_click(cx.listener(move |this, event, window, cx| {
+                        this.show_more_notes(folder.clone(), event, window, cx)
+                    }))
                     .into_any_element()
                 }
                 OutlineRow::Empty { folder, depth } => {
@@ -1339,7 +1634,7 @@ impl FoldersView {
             elements.push(
                 list::drawn_menu(
                     div()
-                        .id("folder-context-menu")
+                        .id(&self.menu_focus)
                         .aria_label(actions.text)
                         .a11y_language(actions.locale)
                         .track_focus(&self.menu_focus)
@@ -1376,7 +1671,8 @@ impl FoldersView {
     pub fn render_nav(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let search = self.search.read(cx).buffer.text.clone();
-        let (rows, _) = self.render_outline(&search, None, None, window, cx);
+        let scroll = self.list_scroll.clone();
+        let (rows, _) = self.render_outline(&search, None, None, &scroll, window, cx);
         let focused = self.search.focus_handle(cx).is_focused(window);
         let composing = self.search.read(cx).buffer.marked.is_some();
         let new_folder = crate::i18n::t_resolved("New folder", cx);
@@ -1443,11 +1739,16 @@ impl FoldersView {
                                 if !rows.is_empty() {
                                     view.children(rows)
                                 } else if search.is_empty() {
-                                    view.child(list::empty_list(
-                                        "Folder01Icon",
-                                        crate::i18n::t("No folders yet", cx),
-                                        colors,
-                                    ))
+                                    view.when(
+                                        super::library_not_opened(&self.runtime, cx).is_none(),
+                                        |view| {
+                                            view.child(list::empty_list(
+                                                "Folder01Icon",
+                                                crate::i18n::t("No folders yet", cx),
+                                                colors,
+                                            ))
+                                        },
+                                    )
                                 } else if self.shared_library.read(cx).has_matches(cx) {
                                     view
                                 } else {
@@ -1479,6 +1780,10 @@ impl FoldersView {
         let title_bar = self.title_bar.as_ref().filter(|_| self.route.is_some());
         let share = crate::i18n::t_resolved("Share", cx);
         let more = crate::i18n::t_resolved("More", cx);
+        let choose_icon = crate::i18n::t_resolved("Choose folder icon", cx);
+        editor
+            .name
+            .update(cx, |input, cx| input.set_read_only(self.busy, cx));
         let name_width = {
             let font = crate::ui::theme::heading_font();
             let measure = |text: &str| {
@@ -1525,6 +1830,12 @@ impl FoldersView {
                             .child(
                                 div()
                                     .id("folder-icon")
+                                    .a11y_button(choose_icon.text)
+                                    .a11y_language(choose_icon.locale)
+                                    .aria_expanded(self.picker.is_some())
+                                    .track_focus(&self.icon_focus)
+                                    .focus_visible(|style| style.bg(colors.accent))
+                                    .on_key_down(cx.listener(Self::icon_key))
                                     .size(px(28.))
                                     .flex_shrink_0()
                                     .flex()
@@ -1533,13 +1844,21 @@ impl FoldersView {
                                     .rounded(radius::FULL)
                                     .cursor_pointer()
                                     .hover(|style| style.bg(colors.accent))
-                                    .on_click(cx.listener(|this, _, _, cx| this.open_picker(cx)))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_picker(window, cx)
+                                    }))
                                     .child(glyph.render(16.))
                                     .when_some(self.picker.as_ref(), |trigger, (picker, _)| {
-                                        trigger.child(list::popover(
-                                            picker.clone().into_any_element(),
-                                            cx,
-                                        ))
+                                        trigger.child(
+                                            div()
+                                                .id(("folder-icon-picker", picker.entity_id()))
+                                                .absolute()
+                                                .inset_0()
+                                                .child(list::popover(
+                                                    picker.clone().into_any_element(),
+                                                    cx,
+                                                )),
+                                        )
                                     }),
                             )
                             .child(
@@ -1549,27 +1868,33 @@ impl FoldersView {
                                     .text_sm()
                                     .font(crate::ui::theme::heading_font())
                                     .when(self.busy, |view| view.opacity(0.5))
-                                    .on_key_down(cx.listener(
-                                        |this, event: &KeyDownEvent, window, cx| {
-                                            if event.keystroke.key == "escape" {
-                                                if let Some(editor) = &this.editor {
-                                                    let name = folders::display_name(&editor.path)
-                                                        .to_owned();
-                                                    editor.name.update(cx, |input, cx| {
-                                                        input.set_text(name, cx)
-                                                    });
-                                                }
-                                                this.focus.focus(window, cx);
-                                                cx.stop_propagation();
-                                            }
+                                    .on_key_down(cx.listener(Self::name_key))
+                                    .relative()
+                                    .when(
+                                        name_focused && window.last_input_was_keyboard(),
+                                        |view| {
+                                            view.child(
+                                                div()
+                                                    .absolute()
+                                                    .left(px(-6.))
+                                                    .right(px(-6.))
+                                                    .top(px(-4.))
+                                                    .bottom(px(-4.))
+                                                    .rounded(radius::FULL)
+                                                    .bg(colors.accent),
+                                            )
                                         },
-                                    ))
+                                    )
                                     .when(name_focused, |view| {
                                         view.on_mouse_down_out(
                                             cx.listener(|this, _, _, cx| this.commit_name(cx)),
                                         )
                                     })
-                                    .child(editor.name.clone()),
+                                    .child(crate::i18n::locale_scope(
+                                        "folder-title-locale",
+                                        crate::i18n::t_resolved("Folder name", cx).locale,
+                                        editor.name.clone(),
+                                    )),
                             )
                             .child(crate::platform::windows::title_area()),
                     )
@@ -1593,59 +1918,66 @@ impl FoldersView {
                                     .a11y_button(more.text)
                                     .a11y_language(more.locale)
                                     .aria_expanded(self.actions_open)
+                                    .track_focus(&self.more_focus)
+                                    .focus_visible(move |style| style.bg(colors.accent))
+                                    .on_key_down(cx.listener(Self::tab))
                                     .when(self.actions_open, |button| button.bg(colors.muted))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if !this.busy {
-                                            this.actions_open = !this.actions_open;
-                                            cx.notify();
-                                        }
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.toggle_actions(window, cx)
                                     }))
                                     .when(self.actions_open, |button| {
-                                        button.child(dropdown(
-                                            Anchor::TopRight,
-                                            (more.text.to_owned(), more.locale),
-                                            floating::ring(colors).w(px(128.)).child(
-                                                floating::menu(colors)
-                                                    .child(
-                                                        menu_item(
-                                                            "new-note-in-folder",
-                                                            crate::i18n::t("New note", cx),
-                                                            false,
-                                                            false,
-                                                            colors,
-                                                        )
-                                                        .on_click(cx.listener({
-                                                            let path = path.clone();
-                                                            move |this, _, _, cx| {
-                                                                this.actions_open = false;
-                                                                cx.emit(FoldersEvent::NewNote(
-                                                                    path.clone(),
-                                                                ));
-                                                                cx.notify();
-                                                            }
-                                                        })),
-                                                    )
-                                                    .child(
-                                                        menu_item(
-                                                            "delete-folder",
-                                                            crate::i18n::t("Delete", cx),
-                                                            true,
-                                                            false,
-                                                            colors,
-                                                        )
-                                                        .on_click(cx.listener(
-                                                            move |this, _, window, cx| {
-                                                                this.actions_open = false;
-                                                                this.dialog = Some(Dialog::Delete(
-                                                                    path.clone(),
-                                                                ));
-                                                                this.focus_dialog(window, cx);
-                                                                cx.notify();
-                                                            },
-                                                        )),
-                                                    ),
+                                        let items = [
+                                            (
+                                                "new-note-in-folder",
+                                                crate::i18n::t("New note", cx),
+                                                false,
                                             ),
-                                            cx,
+                                            ("delete-folder", crate::i18n::t("Delete", cx), true),
+                                        ];
+                                        button.child(crate::i18n::locale_scope(
+                                            &self.actions_focus,
+                                            more.locale,
+                                            dropdown(
+                                                Anchor::TopRight,
+                                                (more.text.to_owned(), more.locale),
+                                                floating::ring(colors)
+                                                    .w(px(128.))
+                                                    .track_focus(&self.actions_focus)
+                                                    .on_key_down(cx.listener(Self::actions_key))
+                                                    .child(floating::menu(colors).children(
+                                                        items.into_iter().enumerate().map(
+                                                            |(index, (id, label, destructive))| {
+                                                                menu_item(
+                                                                    id,
+                                                                    label,
+                                                                    destructive,
+                                                                    false,
+                                                                    colors,
+                                                                )
+                                                                .when(
+                                                                    self.actions_index
+                                                                        == Some(index),
+                                                                    |item| {
+                                                                        item.bg(if destructive {
+                                                                            colors.alert
+                                                                        } else {
+                                                                            colors.accent
+                                                                        })
+                                                                        .aria_active_descendant()
+                                                                    },
+                                                                )
+                                                                .on_click(cx.listener(
+                                                                    move |this, _, window, cx| {
+                                                                        this.choose_action(
+                                                                            index, window, cx,
+                                                                        )
+                                                                    },
+                                                                ))
+                                                            },
+                                                        ),
+                                                    )),
+                                                cx,
+                                            ),
                                         ))
                                     }),
                             ),
@@ -1660,6 +1992,7 @@ impl FoldersView {
             .child(
                 div()
                     .id("folder-body")
+                    .track_scroll(&self.body_scroll)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -1690,6 +2023,13 @@ impl FoldersView {
                                     )
                                     .child(
                                         div()
+                                            .relative()
+                                            .on_key_down(cx.listener(Self::tab))
+                                            .children(self.revealed(
+                                                &editor.instructions.focus_handle(cx),
+                                                &self.body_scroll,
+                                                cx,
+                                            ))
                                             .w_full()
                                             .px_3()
                                             .py(px(10.))
@@ -1707,7 +2047,11 @@ impl FoldersView {
                                                     |this, _, _, cx| this.commit_instructions(cx),
                                                 ))
                                             })
-                                            .child(editor.instructions.clone()),
+                                            .child(crate::i18n::locale_scope(
+                                                "folder-context-locale",
+                                                crate::i18n::t_resolved("Context", cx).locale,
+                                                editor.instructions.clone(),
+                                            )),
                                     ),
                             )
                             .child(
@@ -1716,7 +2060,7 @@ impl FoldersView {
                                     .flex_col()
                                     .gap_2()
                                     .child(heading(crate::i18n::t("Materials", cx)))
-                                    .child(self.render_materials(editor, colors, cx)),
+                                    .child(self.render_materials(editor, colors, window, cx)),
                             ),
                     ),
             )
@@ -1727,6 +2071,7 @@ impl FoldersView {
         &self,
         editor: &Editor,
         colors: Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tile = || {
@@ -1744,6 +2089,7 @@ impl FoldersView {
                 .border_1()
                 .border_color(colors.border)
         };
+        let add_file = crate::i18n::t_resolved("Add file", cx);
         div()
             .grid()
             .grid_cols(3)
@@ -1751,6 +2097,13 @@ impl FoldersView {
             .child(
                 tile()
                     .id("add-material")
+                    .a11y_button(add_file.text)
+                    .a11y_language(add_file.locale)
+                    .relative()
+                    .track_focus(&self.add_file_focus)
+                    .focus_visible(move |style| style.border_color(colors.ring))
+                    .on_key_down(cx.listener(Self::tab))
+                    .children(self.revealed(&self.add_file_focus, &self.body_scroll, cx))
                     .border_dashed()
                     .corner_smoothing(0.)
                     .text_color(colors.muted_foreground)
@@ -1767,50 +2120,70 @@ impl FoldersView {
                             .text_xs()
                             .line_height(px(16.))
                             .font_weight(crate::ui::theme::MEDIUM)
-                            .child(wrapped_text(crate::i18n::t("Add file", cx))),
+                            .child(wrapped_text(add_file.text)),
                     ),
             )
-            .children(
-                editor
-                    .materials
-                    .iter()
-                    .enumerate()
-                    .map(|(index, material)| {
-                        let id = material.id.clone();
-                        tile()
-                            .relative()
-                            .px_3()
-                            .py_2()
-                            .child(icon("File01Icon", 24., colors.muted_foreground))
-                            .child(
-                                div()
-                                    .w_full()
-                                    .truncate()
-                                    .text_center()
-                                    .text_xs()
-                                    .line_height(px(16.))
-                                    .child(SharedString::from(material.name.clone())),
-                            )
-                            .child(
-                                div()
-                                    .id(("remove-material", index))
-                                    .absolute()
-                                    .top(px(6.))
-                                    .right(px(6.))
-                                    .size(px(24.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(radius::FULL)
-                                    .cursor_pointer()
-                                    .hover(|style| style.bg(colors.accent))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.remove_material(id.clone(), cx)
-                                    }))
-                                    .child(icon("XIcon", 12., colors.muted_foreground)),
-                            )
-                    }),
-            )
+            .children(editor.materials.iter().map(|material| {
+                let id = material.id.clone();
+                let key = SharedString::from(format!("remove-material-{id}"));
+                let focus = window
+                    .use_keyed_state(key.clone(), cx, |_, cx| cx.focus_handle().tab_stop(true))
+                    .read(cx)
+                    .clone();
+                let (remove, locale) =
+                    crate::i18n::tf_resolved("Remove {0}", &[("0", &material.name)], cx);
+                tile()
+                    .relative()
+                    .children(self.revealed(&focus, &self.body_scroll, cx))
+                    .px_3()
+                    .py_2()
+                    .child(icon("File01Icon", 24., colors.muted_foreground))
+                    .child(
+                        div()
+                            .w_full()
+                            .truncate()
+                            .text_center()
+                            .text_xs()
+                            .line_height(px(16.))
+                            .child(SharedString::from(material.name.clone())),
+                    )
+                    .child(
+                        div()
+                            .id(key)
+                            .a11y_button(remove)
+                            .a11y_language(locale)
+                            .track_focus(&focus)
+                            .on_key_down(cx.listener(Self::tab))
+                            .absolute()
+                            .top(px(6.))
+                            .right(px(6.))
+                            .size(px(24.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(radius::FULL)
+                            .cursor_pointer()
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .hover(|style| style.bg(colors.alert))
+                            .focus_visible(|style| style.bg(colors.alert).border_color(colors.ring))
+                            .when(self.picker.is_none() && !self.actions_open, |button| {
+                                button.on_click(cx.listener(
+                                    move |this, event: &gpui::ClickEvent, window, cx| {
+                                        if event.click_count() == 1 {
+                                            this.remove_material(
+                                                id.clone(),
+                                                focus.clone(),
+                                                window,
+                                                cx,
+                                            )
+                                        }
+                                    },
+                                ))
+                            })
+                            .child(icon("XIcon", 12., colors.alert_foreground)),
+                    )
+            }))
             .into_any_element()
     }
 
@@ -1985,6 +2358,12 @@ impl Drop for FoldersView {
 
 impl Render for FoldersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(editor) = self.editor.as_mut().filter(|editor| editor.blur.is_none()) {
+            editor.blur = Some([&editor.name, &editor.instructions].map(|input| {
+                let focus = input.focus_handle(cx);
+                cx.on_blur(&focus, window, Self::end_composition)
+            }));
+        }
         let colors = theme(window);
         let content = match &self.editor {
             Some(editor) => self.render_editor(editor, window, cx),
@@ -1996,23 +2375,34 @@ impl Render for FoldersView {
                 .justify_center()
                 .text_sm()
                 .text_color(colors.muted_foreground)
-                .child(
-                    div()
+                .child({
+                    let hint = div()
                         .debug_selector(|| "folders-hint".into())
                         .min_w_0()
-                        .text_center()
-                        .child(wrapped_text(if self.library.paths.is_empty() {
-                            crate::i18n::t(
-                                "No folders yet. Create one to group notes and materials.",
-                                cx,
-                            )
-                        } else {
-                            crate::i18n::t(
-                                "Choose Folder settings from a folder's menu to edit it.",
-                                cx,
-                            )
-                        })),
-                )
+                        .text_center();
+                    match super::library_not_opened(&self.runtime, cx)
+                        .filter(|_| self.library.paths.is_empty())
+                    {
+                        Some((message, locale)) => hint
+                            .id("folders-library-unavailable")
+                            .a11y_status_language(message.clone(), false, locale)
+                            .child(wrapped_text(message))
+                            .into_any_element(),
+                        None => hint
+                            .child(wrapped_text(if self.library.paths.is_empty() {
+                                crate::i18n::t(
+                                    "No folders yet. Create one to group notes and materials.",
+                                    cx,
+                                )
+                            } else {
+                                crate::i18n::t(
+                                    "Choose Folder settings from a folder's menu to edit it.",
+                                    cx,
+                                )
+                            }))
+                            .into_any_element(),
+                    }
+                })
                 .children(crate::platform::windows::title_bar_strip(cx))
                 .into_any_element(),
         };

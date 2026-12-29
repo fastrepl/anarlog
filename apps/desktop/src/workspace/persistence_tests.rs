@@ -16,7 +16,7 @@ use super::{
     folders,
     navigation::Route,
     notes::{self, NoteCommand},
-    picker::{self, ENTITIES_QUERY, NOTES_QUERY, load_recent, save_recent},
+    picker::{self, NOTES_QUERY, load_recent, save_recent},
     pins, search,
     shell::StartupNoteList,
     templates, undo_delete,
@@ -191,11 +191,14 @@ fn picker_finds_notes_by_their_participants_names_and_emails() {
             ('p2','guest','','Mina Castell','mina.castell@example.net','auto',NULL),
             ('p3','left','omar','','','excluded',NULL),
             ('p4','left','','Sam Ortiz','','','deleted')", vec![]).await;
-        let notes = execute(&runtime, NOTES_QUERY, vec![Value::Null])
+        let notes = runtime
+            .submit(|services| async move {
+                picker::read_notes(&services, None, None, chrono::Utc::now(), "en").await
+            })
+            .unwrap()
+            .receive()
             .await
-            .iter()
-            .map(picker::note)
-            .collect::<Vec<_>>();
+            .unwrap();
         let titles = |query: &str| {
             search::rows(&notes, &[], query)
                 .into_iter()
@@ -227,16 +230,15 @@ fn picker_people_are_the_contacts_except_the_owner_sorted_by_name() {
             vec![],
         )
         .await;
-        let people = |rows: Vec<Value>| rows.iter().map(picker::entity).collect::<Vec<_>>();
         let ids = |people: &[search::Entity]| {
             people
                 .iter()
                 .map(|person| person.id.to_string())
                 .collect::<Vec<_>>()
         };
-        let local = people(execute(&runtime, ENTITIES_QUERY, vec![Value::Null]).await);
+        let local = picker_entities(&runtime, None).await;
         assert_eq!(ids(&local), ["mail", "omar"]);
-        let signed_in = people(execute(&runtime, ENTITIES_QUERY, vec![json!("omar")]).await);
+        let signed_in = picker_entities(&runtime, Some("omar")).await;
         assert_eq!(ids(&signed_in), ["me", "mail"]);
         let found = search::rows_for_locale(&[], &local, &[], "whitfield", "en")
             .into_iter()
@@ -271,11 +273,7 @@ fn picker_entities_include_catalog_folders_and_organizations() {
         .await;
         execute(&runtime, "INSERT INTO organizations(id,name,deleted_at) VALUES
             ('o-north','Northwind Traders',NULL),('o-kr','한빛상사',NULL),('o-at','Coffee@Harbor',NULL),('o-gone','Gone Inc','2024-01-01')", vec![]).await;
-        let entities = execute(&runtime, ENTITIES_QUERY, vec![Value::Null])
-            .await
-            .iter()
-            .map(picker::entity)
-            .collect::<Vec<_>>();
+        let entities = picker_entities(&runtime, None).await;
         assert_eq!(
             entities
                 .iter()
@@ -481,6 +479,18 @@ async fn execute(runtime: &RuntimeHandle, sql: &str, params: Vec<Value>) -> Vec<
                 .await
                 .map_err(|error| ServiceError::Failed(error.to_string().into()))
         })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap()
+}
+
+async fn picker_entities(
+    runtime: &RuntimeHandle,
+    viewer: Option<&'static str>,
+) -> Arc<[search::Entity]> {
+    runtime
+        .submit(move |services| async move { picker::read_entities(&services, viewer).await })
         .unwrap()
         .receive()
         .await
@@ -745,7 +755,7 @@ fn note_folder_resolution_rejects_missing_directories_and_regular_files() {
             .receive()
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("Note folder is unavailable"));
+        assert_eq!(error.to_string(), "This note has no folder on this device.");
         assert!(!path.exists());
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "not a directory").unwrap();

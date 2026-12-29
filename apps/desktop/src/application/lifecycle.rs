@@ -660,7 +660,7 @@ impl ApplicationView {
                     );
                 }
                 Err(error) => {
-                    let (error, _) = crate::i18n::service_error(&error, cx);
+                    let (error, _) = crate::i18n::action_error(&error, cx);
                     this.status(
                         crate::i18n::tf_resolved(
                             "Note not created: {error}",
@@ -6998,7 +6998,7 @@ mod tests {
         }
     }
 
-    fn hold_queue(runtime: &desktop_runtime::RuntimeHandle) -> impl FnOnce() {
+    fn hold_queue(runtime: &desktop_runtime::RuntimeHandle) -> impl FnOnce() + use<> {
         let (release, held) = futures::channel::oneshot::channel::<()>();
         let hold = runtime
             .submit(move |_| async move {
@@ -7542,6 +7542,55 @@ mod tests {
     }
 
     #[gpui::test]
+    fn returning_to_a_note_whose_updates_stopped_shows_its_latest_text(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace::navigation::Route;
+
+        let fixture = open_app_with_detached_note(cx);
+        flush_editor(&fixture.main_memo, cx);
+        for statement in [
+            "ALTER TABLE session_documents RENAME TO interrupted",
+            "CREATE TABLE session_documents (unreadable)",
+            "INSERT INTO session_documents VALUES (1)",
+        ] {
+            run_sql(&fixture.runtime, statement.into());
+        }
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.read(|cx| fixture.main_memo.read(cx).is_watch_stopped_message())
+        });
+        let body = json!({"type": "doc", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Written meanwhile"}]}
+        ]});
+        for statement in [
+            "DROP TABLE session_documents".into(),
+            "ALTER TABLE interrupted RENAME TO session_documents".into(),
+            format!(
+                "UPDATE session_documents SET body = '{body}', updated_at = '2099-01-01T00:00:00.000Z' WHERE kind = 'note'"
+            ),
+        ] {
+            run_sql(&fixture.runtime, statement);
+        }
+
+        move_to(&fixture, Route::Home, cx);
+        wait_until(cx, |cx| shown(&fixture, cx).0 == Route::Home);
+        move_to(&fixture, Route::Session(fixture.session_id.clone()), cx);
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.read(|cx| {
+                let memo = fixture.main_memo.read(cx);
+                !memo.is_watch_stopped_message()
+                    && memo.init.document.body.contains("Written meanwhile")
+            })
+        });
+        let reused =
+            cx.read(|cx| fixture.app_entity.read(cx).editor.as_ref() == Some(&fixture.main_memo));
+        close(fixture, cx);
+        assert!(reused);
+    }
+
+    #[gpui::test]
     fn a_save_failing_after_leaving_for_home_is_shown(cx: &mut gpui::TestAppContext) {
         fail_while_offscreen(crate::workspace::navigation::Route::Home, cx);
     }
@@ -7879,6 +7928,350 @@ mod tests {
         let _ = futures::executor::block_on(runtime.shutdown());
         assert!(waiting, "quit waits on the left memo save");
         assert!(drained && saved && stored.contains("saved at quit"));
+    }
+
+    #[gpui::test]
+    fn a_quit_refused_by_an_unsaved_stored_draft_hides_the_storage_error(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        const NOT_SAVED: &str =
+            "Quit paused: What you typed isn't saved yet. Copy it before you close Anarlog.";
+        const CHANGED: &str =
+            "Quit paused: The record changed or was removed. Reload before saving.";
+
+        for draft in ["memo", "summary", "window memo", "window summary"] {
+            let fixture = open_app_with_detached_note(cx);
+            let (window, editor) = match draft {
+                "memo" => (fixture.main_window, fixture.main_memo.clone()),
+                "summary" => (fixture.main_window, fixture.main_summary.clone()),
+                "window memo" => (fixture.detached_window, fixture.detached_memo.clone()),
+                _ => (fixture.detached_window, fixture.detached_summary.clone()),
+            };
+            run_sql(
+                &fixture.runtime,
+                "CREATE TRIGGER refuse_text BEFORE UPDATE ON session_documents
+                 BEGIN SELECT RAISE(ABORT, 'no such column'); END"
+                    .into(),
+            );
+            assert!(try_edit(window, &editor, "kept draft", cx));
+            assert!(!quit_outcome(&fixture, cx), "{draft}");
+            let showing = |text: &str, cx: &mut gpui::TestAppContext| {
+                cx.read(|cx| crate::application::toasts::is_showing(text, cx))
+            };
+            assert!(showing(NOT_SAVED, cx), "{draft}");
+            assert!(cx.read(|cx| editor.read(cx).is_dirty()), "{draft}");
+            if window == fixture.detached_window {
+                let view = window.downcast::<crate::note_window::NoteWindow>().unwrap();
+                let busy = cx.read(|cx| view.read(cx).unwrap().flush_error(ServiceError::Busy, cx));
+                assert!(matches!(busy, ServiceError::Busy), "{draft}");
+            }
+            run_sql(&fixture.runtime, "DROP TRIGGER refuse_text".into());
+            let id = cx.read(|cx| editor.read(cx).init.document.id.clone());
+            if draft == "memo" {
+                run_sql(
+                    &fixture.runtime,
+                    format!(
+                        "UPDATE session_documents SET body = '{{\"type\":\"doc\",\"content\":[{{\"type\":\"paragraph\"}}]}}',
+                           updated_at = '2099-01-01T00:00:00.000Z' WHERE id = '{}'",
+                        id.0
+                    ),
+                );
+                assert!(!quit_outcome(&fixture, cx));
+                assert!(showing(CHANGED, cx));
+                wait_until(cx, |cx| cx.read(|cx| editor.read(cx).save_conflict()));
+                cx.update(|cx| editor.update(cx, |editor, cx| editor.keep_draft(cx)));
+                wait_until(cx, |cx| !cx.read(|cx| editor.read(cx).is_dirty()));
+            }
+            assert!(quit_outcome(&fixture, cx), "{draft}");
+            let profile = close(fixture, cx);
+            let (runtime, ready) =
+                desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+                    database: profile.path().join("library.sqlite"),
+                })
+                .unwrap();
+            futures::executor::block_on(ready.receive()).unwrap();
+            let stored = run_sql(
+                &runtime,
+                format!("SELECT body FROM session_documents WHERE id = '{}'", id.0),
+            );
+            let _ = futures::executor::block_on(runtime.shutdown());
+            assert!(
+                stored[0]["body"].as_str().unwrap().contains("kept draft"),
+                "{draft}: {stored:?}"
+            );
+        }
+    }
+
+    fn quit_as_a_summary_heading_is_saved(
+        detached: bool,
+        saved_first: bool,
+        cx: &mut gpui::TestAppContext,
+    ) -> (
+        DetachedNoteFixture,
+        gpui::Entity<crate::workspace::NoteView>,
+        impl FnOnce() + use<>,
+    ) {
+        let fixture = open_app_with_detached_note(cx);
+        let (window, editor, note) = if detached {
+            (
+                fixture.detached_window,
+                fixture.detached_summary.clone(),
+                detached_note(&fixture, cx),
+            )
+        } else {
+            (
+                fixture.main_window,
+                fixture.main_summary.clone(),
+                cx.read(|cx| {
+                    fixture
+                        .app_entity
+                        .read(cx)
+                        .workspace
+                        .read(cx)
+                        .note()
+                        .clone()
+                }),
+            )
+        };
+        let quit = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                fixture
+                    .app_entity
+                    .update(cx, |app, cx| app.request_quit(cx))
+            })
+        };
+        let flush = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| editor.update(cx, |editor, _| editor.flush()))
+        };
+        let release = hold_queue(&fixture.runtime);
+        assert!(try_edit(window, &editor, "Renamed ", cx));
+        if !saved_first {
+            quit(cx);
+        }
+        let saved = flush(cx);
+        release();
+        futures::executor::block_on(saved).unwrap().unwrap();
+        let release = hold_queue(&fixture.runtime);
+        if saved_first {
+            quit(cx);
+        }
+        (fixture, note, release)
+    }
+
+    #[gpui::test]
+    fn quit_waits_for_the_title_from_a_summary_heading_to_be_stored(cx: &mut gpui::TestAppContext) {
+        for (detached, saved_first) in [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let (fixture, note, release) =
+                quit_as_a_summary_heading_is_saved(detached, saved_first, cx);
+            wait_until(cx, |cx| {
+                cx.read(|cx| {
+                    note.read(cx).has_unsaved_title(cx) || !fixture.app_entity.read(cx).closing
+                })
+            });
+            cx.run_until_parked();
+            let waiting = cx
+                .read(|cx| note.read(cx).is_renaming() && fixture.app_entity.read(cx).closing)
+                && fixture.runtime.submit(|_| async { Ok(()) }).is_ok();
+            release();
+            let drained = quit_outcome(&fixture, cx);
+            let session = fixture.session_id.clone();
+            drop(note);
+            let profile = close(fixture, cx);
+            let (runtime, ready) =
+                desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+                    database: profile.path().join("library.sqlite"),
+                })
+                .unwrap();
+            futures::executor::block_on(ready.receive()).unwrap();
+            let title = stored_title(&runtime, &session);
+            let _ = futures::executor::block_on(runtime.shutdown());
+            assert!(waiting, "detached: {detached}, saved first: {saved_first}");
+            assert_eq!(
+                (drained, title.as_str()),
+                (true, "Renamed Quit drain note"),
+                "detached: {detached}, saved first: {saved_first}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_heading_title_that_cannot_be_stored_pauses_quit_until_it_can(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for detached in [false, true] {
+            let (fixture, note, release) = quit_as_a_summary_heading_is_saved(detached, false, cx);
+            release();
+            run_sql(
+                &fixture.runtime,
+                "CREATE TRIGGER refuse_title BEFORE UPDATE OF title ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'no such column'); END"
+                    .into(),
+            );
+            let refused = !quit_outcome(&fixture, cx);
+            let notice = format!("Quit paused: {}", crate::application::TITLE_UNSAVED_AT_QUIT);
+            let noticed = cx.read(|cx| crate::application::toasts::is_showing(&notice, cx));
+            let kept = cx.read(|cx| note.read(cx).has_unsaved_title(cx));
+            run_sql(&fixture.runtime, "DROP TRIGGER refuse_title".into());
+            let before = stored_title(&fixture.runtime, &fixture.session_id);
+            let drained = quit_outcome(&fixture, cx);
+            let session = fixture.session_id.clone();
+            drop(note);
+            let profile = close(fixture, cx);
+            let (runtime, ready) =
+                desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+                    database: profile.path().join("library.sqlite"),
+                })
+                .unwrap();
+            futures::executor::block_on(ready.receive()).unwrap();
+            let after = stored_title(&runtime, &session);
+            let _ = futures::executor::block_on(runtime.shutdown());
+            assert!(
+                refused && noticed && kept,
+                "detached: {detached} {refused} {noticed} {kept}"
+            );
+            assert_eq!(before, "Quit drain note", "detached: {detached}");
+            assert_eq!(
+                (drained, after.as_str()),
+                (true, "Renamed Quit drain note"),
+                "detached: {detached}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn a_quit_refused_by_an_unsaved_title_hides_the_storage_error(cx: &mut gpui::TestAppContext) {
+        for (detached, locale, not_saved, changed) in [
+            (
+                false,
+                "en",
+                "Quit paused: What you typed isn't saved yet. Copy it before you close Anarlog.",
+                "Quit paused: The record changed or was removed. Reload before saving.",
+            ),
+            (
+                true,
+                "ko",
+                "종료를 중단했어요: 입력한 내용이 아직 저장되지 않았어요. Anarlog를 닫기 전에 복사해 두세요.",
+                "종료를 중단했어요: 항목이 변경되었거나 삭제되었어요. 저장하기 전에 다시 불러오세요.",
+            ),
+        ] {
+            let fixture = open_app_with_detached_note(cx);
+            cx.update(|cx| cx.set_global(crate::i18n::LocaleState::new(locale)));
+            let note = if detached {
+                detached_note(&fixture, cx)
+            } else {
+                cx.read(|cx| {
+                    let app = fixture.app_entity.read(cx);
+                    app.workspace.read(cx).note().clone()
+                })
+            };
+            run_sql(
+                &fixture.runtime,
+                "CREATE TRIGGER refuse_title BEFORE UPDATE OF title ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'no such column'); END"
+                    .into(),
+            );
+            cx.update(|cx| {
+                note.update(cx, |note, cx| {
+                    note.edit_title_draft("Kept draft".into(), cx)
+                })
+            });
+            let showing = |text: &str, cx: &mut gpui::TestAppContext| {
+                cx.read(|cx| crate::application::toasts::is_showing(text, cx))
+            };
+            assert!(!quit_outcome(&fixture, cx), "{locale}");
+            assert!(showing(not_saved, cx), "{locale}");
+            assert!(cx.read(|cx| note.read(cx).has_unsaved_title(cx)));
+            run_sql(&fixture.runtime, "DROP TRIGGER refuse_title".into());
+            change_title_elsewhere(&fixture, "Renamed elsewhere");
+            assert!(!quit_outcome(&fixture, cx), "{locale}");
+            assert!(showing(changed, cx), "{locale}");
+            change_title_elsewhere(&fixture, "Quit drain note");
+            assert!(quit_outcome(&fixture, cx), "{locale}");
+            let session_id = fixture.session_id.clone();
+            let profile = close(fixture, cx);
+            let (runtime, ready) =
+                desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+                    database: profile.path().join("library.sqlite"),
+                })
+                .unwrap();
+            futures::executor::block_on(ready.receive()).unwrap();
+            let stored = stored_title(&runtime, &session_id);
+            let _ = futures::executor::block_on(runtime.shutdown());
+            assert_eq!(stored, "Kept draft", "{locale}");
+        }
+    }
+
+    #[gpui::test]
+    fn text_typed_while_a_new_note_cannot_be_stored_saves_once_it_is(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace::navigation::Route;
+
+        for leaves in [false, true] {
+            let fixture = open_app_with_detached_note(cx);
+            run_sql(
+                &fixture.runtime,
+                "CREATE TRIGGER refuse_note BEFORE INSERT ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'disk is full'); END"
+                    .into(),
+            );
+            let release = hold_queue(&fixture.runtime);
+            cx.update(|cx| {
+                cx.update_window(fixture.main_window, |_, _, cx| {
+                    fixture.app_entity.update(cx, |app, cx| {
+                        app.workspace.update(cx, |workspace, cx| {
+                            workspace.create_note(false, None, "".into(), cx)
+                        })
+                    })
+                })
+                .unwrap()
+            });
+            wait_until(cx, |cx| {
+                shown(&fixture, cx)
+                    .1
+                    .is_some_and(|id| id != fixture.session_id)
+            });
+            let id = shown(&fixture, cx).1.unwrap();
+            let memo = cx.read(|cx| fixture.app_entity.read(cx).editor.clone().unwrap());
+            wait_until(cx, |cx| cx.read(|cx| memo.read(cx).is_loaded()));
+            assert!(try_edit(fixture.main_window, &memo, "typed first", cx));
+            release();
+            wait_until(cx, |cx| cx.read(|cx| memo.read(cx).shows_retry_save()));
+            assert!(try_edit(fixture.main_window, &memo, " then more", cx));
+            if leaves {
+                move_to(&fixture, Route::Home, cx);
+                wait_until(cx, |cx| shown(&fixture, cx).0 == Route::Home);
+            }
+            assert!(!quit_outcome(&fixture, cx), "leaves: {leaves}");
+            assert!(
+                cx.read(|cx| crate::application::toasts::is_showing(
+                    "Quit paused: What you typed isn't saved yet. Copy it before you close Anarlog.",
+                    cx
+                )),
+                "leaves: {leaves}"
+            );
+            run_sql(&fixture.runtime, "DROP TRIGGER refuse_note".into());
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_millis(100));
+                !cx.read(|cx| memo.read(cx).is_dirty())
+            });
+            let drained = quit_outcome(&fixture, cx);
+            let profile = close(fixture, cx);
+            let (runtime, ready) =
+                desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+                    database: profile.path().join("library.sqlite"),
+                })
+                .unwrap();
+            futures::executor::block_on(ready.receive()).unwrap();
+            let stored = stored_memo(&runtime, &id);
+            let _ = futures::executor::block_on(runtime.shutdown());
+            assert!(drained, "leaves: {leaves}");
+            assert!(
+                stored.contains("typed first then more"),
+                "leaves: {leaves}, stored: {stored}"
+            );
+        }
     }
 
     #[cfg(target_os = "macos")]

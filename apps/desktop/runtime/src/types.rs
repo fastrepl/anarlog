@@ -36,6 +36,8 @@ pub enum ServiceError {
     #[error("Unsupported: {0}")]
     Unsupported(Arc<str>),
     #[error("{0}")]
+    NotStarted(Arc<str>),
+    #[error("{0}")]
     Failed(Arc<str>),
 }
 
@@ -218,6 +220,10 @@ impl DocumentSnapshot {
 
     pub fn is_unsaved(&self) -> bool {
         self.updated_at.is_empty()
+    }
+
+    pub fn awaits_first_store(&self) -> bool {
+        !self.is_unsaved() && self.observed_seq == Some(0)
     }
 
     pub fn same_revision_content(&self, other: &Self) -> bool {

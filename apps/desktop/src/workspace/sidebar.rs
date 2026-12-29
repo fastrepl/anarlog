@@ -65,6 +65,7 @@ pub(crate) fn nav_item(
     div()
         .id(id)
         .h(px(28.))
+        .flex_shrink_0()
         .px_2()
         .flex()
         .items_center()
@@ -249,7 +250,6 @@ impl WorkspaceView {
         let draft = self.sidebar_folders.draft.as_ref()?;
         Some(
             nav_item("sidebar-folder-draft", true, colors)
-                .flex_shrink_0()
                 .px(px(7.))
                 .border_1()
                 .border_color(colors.ring)
@@ -508,8 +508,9 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         let reveal = self.sidebar_folders.reveal.clone();
+        let scroll = &self.sidebar_folders.scroll;
         let (rows, revealed) = self.folders.update(cx, |folders, cx| {
-            folders.render_outline("", Some(route), reveal.as_ref(), window, cx)
+            folders.render_outline("", Some(route), reveal.as_ref(), scroll, window, cx)
         });
         if let Some(index) = revealed {
             self.sidebar_folders.scroll.scroll_to_item(index);

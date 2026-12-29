@@ -8813,6 +8813,102 @@ msgid "Could not update templates: {error}"
 msgstr "无法更新模板：{error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "笔记已被更改或删除，因此标题未保存。“{restore}”会用已保存的标题替换你输入的内容。"
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "无法加载已保存的标题。“{restore}”会用已保存的标题替换你输入的内容。"
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "标题未保存：{error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "出了点问题。请重试。"
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "出了点问题。请重启 Anarlog 后重试。"
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "出了点问题。请复制未保存的文本，然后重启 Anarlog。"
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "此笔记已停止更新。请复制未保存的文本，然后重启 Anarlog。"
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "在此期间有内容被更改或删除。请查看后重试。"
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "磁盘已满。请释放一些空间，然后重试。"
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog 无法使用其数据文件夹。请检查该文件夹的权限，然后重试。"
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "此版本的 Anarlog 无法读取它。更新 Anarlog 也许能解决问题。"
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "这条笔记在此设备上没有文件夹。"
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "你输入的内容尚未保存。请在关闭 Anarlog 前将其复制。"
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "出了点问题。请关闭并重新打开这些详情，然后重试。"
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "模板已在你的笔记中，但摘要可能不会使用它。你可以在摘要中重新选择。"
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "无法打开你的笔记：{error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "另一个 Anarlog 正在使用你的笔记。请将其关闭，然后重新打开 Anarlog。"
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "无法移除摘要：{error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "无法显示另一个版本：{error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "无法解决冲突：{error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "文档为只读"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "请先完成输入，再恢复。"
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "恢复期间笔记已更改，请重试。"
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "笔记仍在加载。"
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "无法加载笔记的最新详细信息。重新打开此笔记重试。"
 
@@ -9923,6 +10019,18 @@ msgstr "锁定此笔记"
 #: src/application/lock.rs:22
 msgid "unlock this note"
 msgstr "解锁此笔记"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "打开 Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "打开此笔记"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "显示此笔记的文件夹"
 
 msgid "Begins in {time}"
 msgstr "{time} 后开始"

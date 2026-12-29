@@ -3,7 +3,7 @@ mod account_view;
 pub mod assets;
 pub mod catalog_remote;
 pub mod cloud;
-mod controls;
+pub(crate) mod controls;
 pub mod crm;
 pub(crate) mod dictation_shortcut;
 mod insights;
@@ -102,6 +102,7 @@ pub struct ProductPane {
     _search_subscription: Subscription,
     _shortcut_search_subscriptions: [Subscription; 2],
     _download_subscriptions: Vec<Subscription>,
+    onboarding_subscription: Option<Subscription>,
     service_subscription: Option<Subscription>,
     settings_subscription: Option<Subscription>,
     plan_subscription: Option<Subscription>,
@@ -248,6 +249,7 @@ impl ProductPane {
             _search_subscription: subscription,
             _shortcut_search_subscriptions: shortcut_search_subscriptions,
             _download_subscriptions: download_subscriptions,
+            onboarding_subscription: None,
             service_subscription: None,
             settings_subscription: None,
             plan_subscription: None,
@@ -334,7 +336,7 @@ impl ProductPane {
                         cx,
                     )
                 });
-                self.service_subscription =
+                self.onboarding_subscription =
                     Some(cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
                         cx.emit(event.clone())
                     }));
@@ -418,6 +420,9 @@ impl ProductPane {
                     self.scope.clone(),
                     cx,
                 )
+            });
+            view.update(cx, |view, cx| {
+                view.set_scroll(self.content_scroll.clone(), cx)
             });
             self.service_subscription =
                 Some(cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
@@ -523,8 +528,13 @@ impl ProductPane {
             || modifiers.platform
             || modifiers.function
             || self.add_model
-            || self.service.is_some()
+            || self.search.focus_handle(cx).is_focused(window)
+                && self.search.read(cx).buffer.marked.is_some()
         {
+            return;
+        }
+        if let Some(service) = self.service.clone() {
+            service.update(cx, |view, cx| view.tab(modifiers.shift, window, cx));
             return;
         }
         let providers = self.ai_providers().cloned();
@@ -978,7 +988,7 @@ impl ProductPane {
                                 .line_height(px(16.5))
                                 .font(crate::ui::theme::heading_font())
                                 .text_color(muted.opacity(0.6))
-                                .child(group_label.text.to_uppercase()),
+                                .child(group_label.to_uppercase()),
                         )
                     })
                     .children(identity)
@@ -1177,6 +1187,7 @@ impl ProductPane {
             (action, None)
         };
         let inset = crate::zoom::window_controls_top(cx);
+        let height = (inset + BUTTON_HEIGHT).max(px(48.));
         let header = div()
             .flex_shrink_0()
             .flex()
@@ -1184,8 +1195,12 @@ impl ProductPane {
             .child(
                 crate::platform::windows::title_area()
                     .flex_auto()
-                    .h(px(48.))
-                    .pt(inset)
+                    .h(height)
+                    .pt(if crate::ui::heading_script::needs_sans(title.text) {
+                        inset.max(px(2.))
+                    } else {
+                        inset
+                    })
                     .pl_5()
                     .child(
                         div().h(px(28.)).flex().items_center().child(
@@ -1198,7 +1213,7 @@ impl ProductPane {
             .children(action.map(|action| {
                 div()
                     .ml_auto()
-                    .h(px(48.))
+                    .h(height)
                     .pt((inset - px(2.)).max(px(0.)))
                     .pl_3()
                     .pr_5()
@@ -1720,6 +1735,78 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
+    struct Underlined(Entity<ProductPane>);
+
+    impl Render for Underlined {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().underline().child(self.0.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn a_settings_title_has_room_for_marks_at_every_size(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::ui::theme::UiFonts::init(cx);
+            crate::i18n::set_locale("th", cx);
+        });
+        let directory = tempfile::tempdir().unwrap();
+        cx.set_global(crate::zoom::Zoom::load(directory.path().join("zoom")));
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let pane = cx.new(|cx| {
+                ProductPane::new(
+                    LaneContext {
+                        runtime: runtime.clone(),
+                    },
+                    ProductRoute::Settings,
+                    window,
+                    cx,
+                )
+            });
+            pane.update(cx, |pane, cx| {
+                pane.select_page(navigation::page("notifications"), cx)
+            });
+            Underlined(pane)
+        });
+        cx.simulate_resize(gpui::size(px(900.), px(600.)));
+        for factor in crate::zoom::STEPS {
+            cx.update(|_, cx| crate::zoom::set(factor, cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let title = cx.debug_bounds("settings-title").unwrap();
+            let mask = cx.update(|window, _| {
+                let scale = window.scale_factor();
+                window
+                    .painted_underlines()
+                    .iter()
+                    .map(|line| (line.bounds, line.content_mask.bounds))
+                    .map(|(line, mask)| {
+                        (
+                            line.map(|length| px(length.as_f32() / scale)),
+                            mask.map(|length| px(length.as_f32() / scale)),
+                        )
+                    })
+                    .find(|(line, _)| title.contains(&line.origin))
+                    .expect("the title's text")
+                    .1
+            });
+            let content =
+                view.read_with(cx, |view, cx| view.0.read(cx).content_scroll.bounds().top());
+            assert!(
+                mask.top() <= title.top() - px(2.)
+                    && mask.bottom() >= title.bottom() + px(4.)
+                    && mask.right() >= title.right() + px(4.)
+                    && content >= title.bottom() + px(4.),
+                "{factor}: {title:?} in {mask:?} above {content:?}"
+            );
+        }
+    }
+
     #[gpui::test]
     fn privacy_and_data_shows_why_leaving_was_blocked(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
@@ -1999,7 +2086,7 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    struct LapsedCloud(RuntimeHandle);
+    struct LapsedCloud(RuntimeHandle, cloud::calls::SyncState);
 
     impl cloud::calls::CloudCalls for LapsedCloud {
         fn rpc(
@@ -2054,7 +2141,8 @@ mod tests {
             &self,
         ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<cloud::calls::SyncState>>
         {
-            Box::pin(async { Ok(cloud::calls::SyncState::default()) })
+            let state = self.1.clone();
+            Box::pin(async { Ok(state) })
         }
         fn sync(
             &self,
@@ -2125,7 +2213,7 @@ mod tests {
             .unwrap()
         };
         home(true);
-        let cloud = LapsedCloud(runtime.clone());
+        let cloud = LapsedCloud(runtime.clone(), Default::default());
         let pane_runtime = runtime.clone();
         let window = TestA11yWindow::open(
             gpui::size(px(900.), px(1600.)),
@@ -2250,7 +2338,7 @@ mod tests {
         })
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
-        let cloud = LapsedCloud(runtime.clone());
+        let cloud = LapsedCloud(runtime.clone(), Default::default());
         let pane_runtime = runtime.clone();
         let window = TestA11yWindow::open(
             gpui::size(px(427.), px(900.)),
@@ -2309,6 +2397,85 @@ mod tests {
     }
 
     #[test]
+    fn narrow_sync_settings_keep_the_recovery_action_in_view_during_device_approval() {
+        use crate::{i18n, test_support::block_until, ui::a11y::TestA11yWindow};
+        use gpui::Role;
+
+        let label = i18n::t_for("de", "Use recovery key instead");
+        for block in [
+            cloud::calls::SyncBlock::ApprovalPending,
+            cloud::calls::SyncBlock::ApprovalDenied,
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(Profile {
+                database: directory.path().join("library.sqlite"),
+            })
+            .unwrap();
+            futures::executor::block_on(ready.receive()).unwrap();
+            let cloud = LapsedCloud(
+                runtime.clone(),
+                cloud::calls::SyncState {
+                    enabled: true,
+                    block: Some(block.clone()),
+                    ..Default::default()
+                },
+            );
+            let pane_runtime = runtime.clone();
+            let window = TestA11yWindow::open(
+                gpui::size(px(500.), px(900.)),
+                move |cx| {
+                    cx.set_global(i18n::LocaleState::new("de"));
+                    cx.set_global(cloud::calls::AccountCloud(Arc::new(cloud)));
+                    account::set(
+                        account::Account {
+                            user: Some(account::User {
+                                id: "synthetic-user".into(),
+                                email: Some("alex@example.com".into()),
+                                created_at: None,
+                            }),
+                            claims: Some(account::Claims {
+                                entitlements: vec!["hyprnote_pro".into()],
+                                ..account::Claims::default()
+                            }),
+                            workspaces: Some(Arc::from([])),
+                            ..account::Account::default()
+                        },
+                        cx,
+                    );
+                },
+                move |window, cx| {
+                    ProductPane::new(
+                        LaneContext {
+                            runtime: pane_runtime,
+                        },
+                        ProductRoute::CloudSync,
+                        window,
+                        cx,
+                    )
+                },
+            );
+            let button = || {
+                window
+                    .draw_tree()
+                    .try_find(Role::Button, &label)
+                    .map(|node| (node.id, node.raw().bounds().unwrap()))
+            };
+            block_until("the recovery action", || button().is_some());
+            let (id, bounds) = button().unwrap();
+            assert!(
+                bounds.x1 <= 485.,
+                "{block:?} puts the recovery action's edge at {}",
+                bounds.x1
+            );
+            window.press(id);
+            block_until("the recovery dialog", || {
+                !window.draw_tree().root().items(Role::Dialog).is_empty()
+            });
+            futures::executor::block_on(runtime.shutdown()).unwrap();
+        }
+    }
+
+    #[test]
     fn signed_in_sync_settings_are_tagged_with_the_language_they_are_shown_in() {
         use crate::{i18n, test_support::block_until, ui::a11y::TestA11yWindow};
         use gpui::Role;
@@ -2332,7 +2499,7 @@ mod tests {
                 .receive(),
         )
         .unwrap();
-        let cloud = LapsedCloud(runtime.clone());
+        let cloud = LapsedCloud(runtime.clone(), Default::default());
         let pane_runtime = runtime.clone();
         let window = TestA11yWindow::open(
             gpui::size(px(900.), px(1600.)),

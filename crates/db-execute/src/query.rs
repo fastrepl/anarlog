@@ -1,7 +1,13 @@
+use std::time::Duration;
+
 use anlg_db_core::Db;
-use sqlx::{Column, Row, TypeInfo, ValueRef};
+use sqlx::{
+    Column, Connection, Row, Sqlite, Transaction, TypeInfo, ValueRef, pool::PoolConnection,
+};
 
 use crate::{Error, ProxyQueryMethod, ProxyQueryResult, TransactionStatement};
+
+const TRY_CONNECTION_WAIT: Duration = Duration::from_millis(250);
 
 pub async fn run_query(
     db: &Db,
@@ -9,7 +15,7 @@ pub async fn run_query(
     params: &[serde_json::Value],
 ) -> std::result::Result<Vec<serde_json::Value>, sqlx::Error> {
     let rows = fetch_rows(db, sql, params).await?;
-    Ok(rows.iter().map(row_to_json).collect())
+    rows.iter().map(row_to_json).collect()
 }
 
 pub async fn run_query_proxy(
@@ -30,15 +36,113 @@ pub async fn run_query_proxy(
         ProxyQueryMethod::Get => rows
             .first()
             .map(row_to_json_array)
-            .and_then(|value| value.as_array().cloned())
+            .transpose()?
             .unwrap_or_default(),
-        ProxyQueryMethod::All | ProxyQueryMethod::Values => {
-            rows.iter().map(row_to_json_array).collect()
-        }
+        ProxyQueryMethod::All | ProxyQueryMethod::Values => rows
+            .iter()
+            .map(|row| row_to_json_array(row).map(serde_json::Value::Array))
+            .collect::<std::result::Result<_, _>>()?,
         ProxyQueryMethod::Run => Vec::new(),
     };
 
     Ok(ProxyQueryResult { rows })
+}
+
+pub async fn run_write(
+    db: &Db,
+    sql: &str,
+    params: &[serde_json::Value],
+) -> crate::Result<Vec<serde_json::Value>> {
+    let transaction = db
+        .pool()
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(begin_error)?;
+    write(transaction, sql, params).await
+}
+
+pub async fn try_run_write(
+    db: &Db,
+    sql: &str,
+    params: &[serde_json::Value],
+) -> crate::Result<Vec<serde_json::Value>> {
+    let connection = tokio::time::timeout(TRY_CONNECTION_WAIT, db.pool().acquire())
+        .await
+        .unwrap_or(Err(sqlx::Error::PoolTimedOut))
+        .map_err(begin_error)?;
+    let mut held = HeldConnection {
+        connection,
+        restored: false,
+    };
+    let HeldConnection {
+        connection,
+        restored,
+    } = &mut held;
+    let wait: i64 = sqlx::query_scalar("PRAGMA busy_timeout")
+        .fetch_one(&mut **connection)
+        .await?;
+    let restore = sqlx::AssertSqlSafe(format!("PRAGMA busy_timeout = {wait}"));
+    let refused = match connection
+        .begin_with("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE")
+        .await
+    {
+        Ok(mut transaction) => {
+            sqlx::query(restore).execute(&mut *transaction).await?;
+            *restored = true;
+            return write(transaction, sql, params).await;
+        }
+        Err(error) => error,
+    };
+    *restored = sqlx::query(restore)
+        .execute(&mut **connection)
+        .await
+        .is_ok();
+    Err(begin_error(refused))
+}
+
+struct HeldConnection {
+    connection: PoolConnection<Sqlite>,
+    restored: bool,
+}
+
+impl Drop for HeldConnection {
+    fn drop(&mut self) {
+        if !self.restored {
+            self.connection.close_on_drop();
+        }
+    }
+}
+
+async fn write(
+    mut transaction: Transaction<'_, Sqlite>,
+    sql: &str,
+    params: &[serde_json::Value],
+) -> crate::Result<Vec<serde_json::Value>> {
+    let rows = bind_params(sqlx::query(sqlx::AssertSqlSafe(sql)), params)
+        .fetch_all(&mut *transaction)
+        .await?
+        .iter()
+        .map(row_to_json)
+        .collect::<std::result::Result<_, _>>()?;
+    transaction.commit().await?;
+    Ok(rows)
+}
+
+fn begin_error(error: sqlx::Error) -> Error {
+    const SQLITE_BUSY: i32 = 5;
+    let refused = match &error {
+        sqlx::Error::PoolTimedOut => true,
+        sqlx::Error::Database(error) => error
+            .code()
+            .and_then(|code| code.parse::<i32>().ok())
+            .is_some_and(|code| code & 0xff == SQLITE_BUSY),
+        _ => false,
+    };
+    if refused {
+        Error::NotStarted(error)
+    } else {
+        Error::Sqlx(error)
+    }
 }
 
 pub async fn run_transaction(
@@ -83,52 +187,55 @@ async fn fetch_rows(
         .await
 }
 
-fn row_to_json(row: &sqlx::sqlite::SqliteRow) -> serde_json::Value {
+fn row_to_json(
+    row: &sqlx::sqlite::SqliteRow,
+) -> std::result::Result<serde_json::Value, sqlx::Error> {
     let mut map = serde_json::Map::new();
     for (index, column) in row.columns().iter().enumerate() {
-        let value = json_value_at(row, index);
+        let value = json_value_at(row, index)?;
         map.insert(column.name().to_string(), value);
     }
 
-    serde_json::Value::Object(map)
+    Ok(serde_json::Value::Object(map))
 }
 
-fn row_to_json_array(row: &sqlx::sqlite::SqliteRow) -> serde_json::Value {
-    serde_json::Value::Array(
-        row.columns()
-            .iter()
-            .enumerate()
-            .map(|(index, _)| json_value_at(row, index))
-            .collect(),
-    )
+fn row_to_json_array(
+    row: &sqlx::sqlite::SqliteRow,
+) -> std::result::Result<Vec<serde_json::Value>, sqlx::Error> {
+    (0..row.columns().len())
+        .map(|index| json_value_at(row, index))
+        .collect()
 }
 
-fn json_value_at(row: &sqlx::sqlite::SqliteRow, index: usize) -> serde_json::Value {
-    match row.try_get_raw(index) {
+fn json_value_at(
+    row: &sqlx::sqlite::SqliteRow,
+    index: usize,
+) -> std::result::Result<serde_json::Value, sqlx::Error> {
+    Ok(match row.try_get_raw(index) {
         Ok(raw) if !raw.is_null() => match raw.type_info().name() {
             "BOOLEAN" => row
-                .get::<Option<bool>, _>(index)
+                .try_get::<Option<bool>, _>(index)?
                 .map(serde_json::Value::from)
                 .unwrap_or(serde_json::Value::Null),
             "INTEGER" | "INT" => row
-                .get::<Option<i64>, _>(index)
+                .try_get::<Option<i64>, _>(index)?
                 .map(serde_json::Value::from)
                 .unwrap_or(serde_json::Value::Null),
             "REAL" => row
-                .get::<Option<f64>, _>(index)
+                .try_get::<Option<f64>, _>(index)?
                 .map(serde_json::Value::from)
                 .unwrap_or(serde_json::Value::Null),
             "BLOB" => row
-                .get::<Option<Vec<u8>>, _>(index)
+                .try_get::<Option<Vec<u8>>, _>(index)?
                 .map(serde_json::Value::from)
                 .unwrap_or(serde_json::Value::Null),
             _ => row
-                .get::<Option<String>, _>(index)
+                .try_get::<Option<String>, _>(index)?
                 .map(serde_json::Value::String)
                 .unwrap_or(serde_json::Value::Null),
         },
         _ => serde_json::Value::Null,
-    }
+    })
 }
 
 fn bind_params<'q>(
@@ -375,5 +482,23 @@ mod tests {
             .await
             .unwrap();
         assert!(rows.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_write_that_gets_no_connection_never_started() {
+        let db = std::sync::Arc::new(test_db().await);
+        let executor = DbExecutor::new(db.clone());
+        let held = db.pool().acquire().await.unwrap();
+        tokio::time::pause();
+
+        let refused = executor
+            .execute_write("CREATE TABLE written (id TEXT)".to_string(), vec![])
+            .await;
+
+        assert!(matches!(
+            refused,
+            Err(crate::Error::NotStarted(sqlx::Error::PoolTimedOut))
+        ));
+        drop(held);
     }
 }

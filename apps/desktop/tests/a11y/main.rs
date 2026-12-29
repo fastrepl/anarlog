@@ -37,6 +37,31 @@ impl Harness {
         Self::start_with_fixtures(true)
     }
 
+    pub fn start_with_star_prompt() -> Self {
+        desktop_gpui::platform::os::go_headless();
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_gpui::runtime_bridge::start(Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        prepare(&runtime, true);
+        let reply = runtime
+            .submit(|services| async move {
+                sqlx::query("DELETE FROM app_settings WHERE id = 'github_star_prompt_answered'")
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+        let app = Self::open_main(profile, runtime, ready, |_| {});
+        app.until("the star prompt", |tree| {
+            tree.try_find(gpui::Role::Button, "Dismiss").map(|_| ())
+        });
+        app
+    }
+
     fn start_with_fixtures(fixtures: bool) -> Self {
         desktop_gpui::platform::os::go_headless();
         let profile = tempfile::tempdir().unwrap();
@@ -120,11 +145,28 @@ impl Harness {
     pub fn unopenable() -> Self {
         desktop_gpui::platform::os::go_headless();
         let profile = tempfile::tempdir().unwrap();
+        let database = profile.path().join("library.sqlite");
+        std::fs::create_dir(&database).unwrap();
+        let (runtime, ready) = desktop_gpui::runtime_bridge::start(Profile { database }).unwrap();
+        Self::open_main(profile, runtime, ready, |_| {})
+    }
+
+    pub fn in_use(locale: &str) -> Self {
+        desktop_gpui::platform::os::go_headless();
+        let profile = tempfile::tempdir().unwrap();
+        let held = std::fs::File::create(profile.path().join("library.sqlite.gpui.lock")).unwrap();
+        held.try_lock().unwrap();
         let (runtime, ready) = desktop_gpui::runtime_bridge::start(Profile {
-            database: profile.path().to_path_buf(),
+            database: profile.path().join("library.sqlite"),
         })
         .unwrap();
-        Self::open_main(profile, runtime, ready, |_| {})
+        let mut state = runtime.state();
+        while matches!(*state.borrow_and_update(), RuntimeState::Starting) {
+            futures::executor::block_on(state.changed()).unwrap();
+        }
+        Self::open_main(profile, runtime, ready, |cx| {
+            desktop_gpui::i18n::set_locale(locale, cx);
+        })
     }
 
     fn open_main(
@@ -411,23 +453,41 @@ impl Harness {
     }
 
     pub fn key_press(&self, key: &'static str) {
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        self.key_events([
+            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            }),
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+        ]);
+    }
+
+    pub fn key_down(&self, key: &'static str, held: &[bool]) {
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        self.key_events(held.iter().map(|is_held| {
+            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: *is_held,
+                prefer_character_input: false,
+            })
+        }));
+    }
+
+    pub fn key_up(&self, key: &'static str) {
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        self.key_events([gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke })]);
+    }
+
+    fn key_events(&self, events: impl IntoIterator<Item = gpui::PlatformInput>) {
         let window: AnyWindowHandle = self.window.into();
-        let stroke = gpui::Keystroke::parse(key).unwrap();
         self.app.update(|cx| {
             cx.update_window(window, |_, window, cx| {
                 window.draw(cx).clear(cx);
-                window.dispatch_event(
-                    gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
-                        keystroke: stroke.clone(),
-                        is_held: false,
-                        prefer_character_input: false,
-                    }),
-                    cx,
-                );
-                window.dispatch_event(
-                    gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: stroke }),
-                    cx,
-                );
+                for event in events {
+                    window.dispatch_event(event, cx);
+                }
             })
             .unwrap()
         });

@@ -6396,6 +6396,18 @@ msgstr "да закључа ову белешку"
 msgid "unlock this note"
 msgstr "да откључа ову белешку"
 
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "да отвори апликацију Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "да отвори ову белешку"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "да прикаже фасциклу ове белешке"
+
 #: src/application/meeting_schedule.rs
 #: src/meeting/schedule/capture.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
@@ -7409,6 +7421,10 @@ msgstr "Формат аутоматског резимеа"
 #: src/workspace/templates_view.rs
 msgid "Choose template icon"
 msgstr "Изабери икону шаблона"
+
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Изабери икону фасцикле"
 
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
@@ -9263,6 +9279,102 @@ msgstr "Подразумевани шаблон није могао да се а
 
 msgid "Could not update templates: {error}"
 msgstr "Шаблони нису могли да се ажурирају: {error}"
+
+#: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Белешка је промењена или избрисана, па наслов није сачуван. „{restore}“ ће заменити оно што сте унели сачуваним насловом."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Сачувани наслов није могао да се учита. „{restore}“ ће заменити оно што сте унели сачуваним насловом."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Наслов није сачуван: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Нешто није у реду. Покушајте поново."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Нешто није у реду. Поново покрените Anarlog да бисте покушали поново."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Нешто није у реду. Копирајте несачувани текст, а затим поново покрените Anarlog."
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Ова белешка је престала да се ажурира. Копирајте несачувани текст, а затим поново покрените Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "У међувремену је нешто промењено или избрисано. Проверите, па покушајте поново."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Диск вам је пун. Ослободите мало простора, па покушајте поново."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog не може да користи своју фасциклу са подацима. Проверите дозволе фасцикле, па покушајте поново."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Ова верзија Anarlog-а не може да је прочита. Можда ће помоћи ажурирање Anarlog-а."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Ова белешка нема фасциклу на овом уређају."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Оно што сте унели још није сачувано. Копирајте то пре него што затворите Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Нешто није у реду. Затворите и поново отворите ове детаље, па покушајте поново."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Шаблон је у вашој белешци, али га резиме можда неће користити. Можете га поново изабрати у резимеу."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Ваше белешке нису могле да се отворе: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Друга копија Anarlog-а користи ваше белешке. Затворите је, па поново отворите Anarlog."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Резиме није могао да се уклони: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Друга верзија није могла да се прикаже: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Сукоб није могао да се реши: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Документ је само за читање"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Завршите унос знака пре враћања."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Белешка се променила током враћања. Покушајте поново."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Белешка се још учитава."
 
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."

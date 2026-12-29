@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, Context, Entity, EntityId, Focusable, KeyDownEvent, Pixels, SharedString,
-    Subscription, Window, div, prelude::*, px, svg,
+    AnyElement, Context, Entity, EntityId, Focusable, KeyDownEvent, MouseButton, Pixels,
+    SharedString, Subscription, Window, div, prelude::*, px, svg,
 };
 
 use super::{
@@ -15,6 +15,7 @@ use crate::ui::{
     components::{BUTTON_HEIGHT, Button, ButtonVariant, floating},
     input::{InputEvent, TextInput},
     theme::{Theme, radius, theme},
+    wrapped_text::wrapped_text,
 };
 
 const FIELDS: [(Field, &str, &str); 6] = [
@@ -30,6 +31,7 @@ const FIELDS: [(Field, &str, &str); 6] = [
     (Field::Memo, "Notes", "Add notes about this contact..."),
 ];
 
+const FIELD_MIN_WIDTH: Pixels = px(140.);
 const PICKER_PADDING: Pixels = px(12.);
 const SUMMARY_PLACEHOLDER: &str = "AI-generated summary of all interactions and notes with this contact will appear here. This will synthesize key discussion points, action items, and relationship context across all meetings and notes.";
 
@@ -54,7 +56,7 @@ pub(super) struct PersonPage {
     pub notes: Option<Vec<RelatedNote>>,
     notes_search: Entity<TextInput>,
     notes_newest: bool,
-    notes_menu: bool,
+    pub notes_menu: bool,
     notes_dismissal: Dismissal,
     picker: Option<OrganizationPicker>,
     picker_dismissal: Dismissal,
@@ -468,8 +470,10 @@ impl Contacts {
                 .into_any_element();
             let enrich = (!own_card).then(|| self.enrich(&human, colors, cx).into_any_element());
             div()
+                .mb_2()
+                .min_w_0()
                 .flex()
-                .items_center()
+                .flex_wrap()
                 .gap_1()
                 .child(self_toggle)
                 .children(enrich)
@@ -557,10 +561,11 @@ impl Contacts {
                 field_row(None, colors).child(
                     div()
                         .flex_1()
+                        .min_w(FIELD_MIN_WIDTH)
                         .flex()
                         .items_center()
                         .gap_1()
-                        .child(input_box(row.input.clone()))
+                        .child(input_box(row.input.clone()).min_w_0())
                         .child(
                             icon_button(
                                 SharedString::from(format!("remove-email-{index}")),
@@ -580,11 +585,19 @@ impl Contacts {
             .child(match &page.new_email {
                 Some(row) => field_row(None, colors).child(input_box(row.input.clone())),
                 None => field_row(None, colors).child(
-                    div().flex_1().flex().child(
+                    div().flex_auto().min_w(FIELD_MIN_WIDTH).flex().child(
                         Button::new("add-email", ButtonVariant::Muted, &colors)
-                            .label(add_email.text)
+                            .debug_selector(|| "add-email".into())
+                            .a11y_button(add_email.text)
                             .a11y_language(add_email.locale)
                             .ml(px(-12.))
+                            .h_auto()
+                            .min_h(BUTTON_HEIGHT)
+                            .min_w_0()
+                            .flex_shrink_1()
+                            .py_1()
+                            .whitespace_normal()
+                            .child(div().min_w_0().child(wrapped_text(add_email.text)))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.add_email(window, cx)),
                             ),
@@ -596,6 +609,7 @@ impl Contacts {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .border_b_1()
                     .border_color(colors.border)
                     .px_4()
@@ -611,7 +625,7 @@ impl Contacts {
                     .child(
                         text_sm(div())
                             .flex_1()
-                            .min_w_0()
+                            .min_w(FIELD_MIN_WIDTH)
                             .h(px(80.))
                             .py_2()
                             .child(input(Field::Memo)),
@@ -627,6 +641,7 @@ impl Contacts {
         let company_label = crate::i18n::t_resolved("Company", cx);
         let trigger = div()
             .id("company-trigger")
+            .debug_selector(|| "company-trigger".into())
             .role(gpui::Role::ComboBox)
             .aria_label(company_label.text)
             .a11y_language(company_label.locale)
@@ -636,7 +651,7 @@ impl Contacts {
                     .map(|o| o.name.clone())
                     .unwrap_or_else(|| "Select company".into()),
             )
-            .ml(px(-12.))
+            .mx(px(-12.))
             .px_3()
             .py_1()
             .rounded(radius::FULL)
@@ -655,12 +670,18 @@ impl Contacts {
             .map(
                 |trigger| match organization.filter(|o| !o.name.is_empty()) {
                     Some(organization) => trigger
-                        .child(text_sm(div()).child(organization.name.clone()))
+                        .child(
+                            text_sm(div())
+                                .min_w_0()
+                                .truncate()
+                                .child(organization.name.clone()),
+                        )
                         .child(
                             div()
                                 .id("remove-company")
                                 .a11y_button("Remove company")
                                 .ml_2()
+                                .flex_shrink_0()
                                 .group("remove-company")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     cx.stop_propagation();
@@ -678,6 +699,7 @@ impl Contacts {
                         ),
                     None => trigger.child(
                         text_sm(div())
+                            .min_w_0()
                             .flex()
                             .items_center()
                             .gap_1()
@@ -686,15 +708,21 @@ impl Contacts {
                                 svg()
                                     .path("workspace/PlusIcon.svg")
                                     .size(px(16.))
+                                    .flex_shrink_0()
                                     .text_color(colors.muted_foreground),
                             )
-                            .child(crate::i18n::t("Add organization", cx)),
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .child(crate::i18n::t("Add organization", cx)),
+                            ),
                     ),
                 },
             );
-        div().flex_1().flex().child(
+        div().flex_auto().min_w(FIELD_MIN_WIDTH).flex().child(
             div()
                 .relative()
+                .min_w_0()
                 .child(trigger)
                 .when_some(page.picker.as_ref(), |view, picker| {
                     view.child(dropdown(false, 32., self.picker(picker, colors, cx)))
@@ -941,21 +969,26 @@ impl Contacts {
                     .p_2()
                     .rounded(radius::LG)
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .justify_between()
+                    .gap_2()
                     .border_1()
                     .border_color(colors.border)
                     .bg(colors.muted)
                     .child(
                         div()
+                            .flex_auto()
+                            .min_w_0()
                             .flex()
                             .items_center()
                             .gap_2()
                             .child(avatar::person(duplicate.avatar.as_ref(), &duplicate.avatar_name(), 32.))
                             .child(
                                 div()
+                                    .min_w_0()
                                     .child(
                                         text_sm(div())
+                                            .truncate()
                                             .font_weight(crate::ui::theme::MEDIUM)
                                             .text_color(colors.foreground)
                                             .child(if duplicate.name.is_empty() {
@@ -966,6 +999,7 @@ impl Contacts {
                                     )
                                     .child(
                                         text_xs(div())
+                                            .truncate()
                                             .text_color(colors.muted_foreground)
                                             .child(duplicate.email.clone()),
                                     ),
@@ -1209,7 +1243,9 @@ ButtonVariant::Primary,
         let human = human.clone();
         div()
             .id("enrich-contact")
+            .debug_selector(|| "enrich-contact".into())
             .relative()
+            .min_w_0()
             .flex()
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 this.prompt = *hovered && prompt;
@@ -1221,7 +1257,9 @@ ButtonVariant::Primary,
                     .a11y_button(crate::i18n::t("Enrich contact from CRM", cx))
                     .a11y_disabled(!enabled)
                     .group("enrich-contact-button")
-.h(BUTTON_HEIGHT)
+.min_h(BUTTON_HEIGHT)
+                    .min_w_0()
+                    .py_1()
                     .px_3()
                     .rounded(radius::FULL)
                     .flex()
@@ -1248,13 +1286,14 @@ ButtonVariant::Primary,
                         svg()
                             .path("chat/SparkleIcon.svg")
                             .size(px(16.))
+                            .flex_shrink_0()
                             .text_color(colors.muted_foreground)
                             .group_hover("enrich-contact-button", |style| {
                                 style.text_color(foreground)
                             })
                             .into_any_element()
                     })
-                    .child(crate::i18n::t("Enrich", cx)),
+                    .child(div().min_w_0().child(wrapped_text(crate::i18n::t("Enrich", cx)))),
             )
             .when(self.prompt, |view| {
                 view.child(dropdown(
@@ -1343,6 +1382,7 @@ text_sm(div())
                     )
                     .when(notes.len() > 1, |view| {
                         let newest = page.notes_newest;
+                        let sort_options = crate::i18n::t_resolved("Sort options", cx);
                         view.child(
                             div()
                                 .relative()
@@ -1354,12 +1394,26 @@ text_sm(div())
                                         page.notes_menu,
                                         colors,
                                     )
+                                    .a11y_button(sort_options.text)
+                                    .a11y_language(sort_options.locale)
+                                    .aria_expanded(page.notes_menu)
+                                    .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                        window.prevent_default()
+                                    })
                                     .on_click(cx.listener(
-                                        |this, event, _, cx| {
-                                            if let Some(page) = this.person_page()
-                                                && !page.notes_dismissal.closed_by(event)
-                                            {
-                                                page.notes_menu = !page.notes_menu;
+                                        |this, event, window, cx| {
+                                            let Some(page) = this.person_page() else {
+                                                return;
+                                            };
+                                            if page.notes_menu {
+                                                this.dismiss_menu(window, cx);
+                                            } else if !page.notes_dismissal.closed_by(event) {
+                                                page.notes_menu = true;
+                                                this.menu_focus.open(
+                                                    Self::dismiss_menu,
+                                                    window,
+                                                    cx,
+                                                );
                                             }
                                             cx.notify();
                                         },
@@ -1370,16 +1424,22 @@ text_sm(div())
                                         false,
                                         32.,
                                         floating::ring(colors)
-                                            .w(px(128.))
-                                            .id("related-sort-menu")
+                                            .min_w(px(128.))
+                                            .id(&self.menu_focus.handle)
+                                            .debug_selector(|| "related-sort-menu".into())
+                                            .a11y_group(gpui::Role::Menu, sort_options.text)
+                                            .a11y_language(sort_options.locale)
+                                            .track_focus(&self.menu_focus.handle)
+                                            .on_key_down(cx.listener(Self::menu_key))
                                             .occlude()
-                                            .on_mouse_down_out(cx.listener(|this, event, _, cx| {
-                                                if let Some(page) = this.person_page() {
-                                                    page.notes_menu = false;
-                                                    page.notes_dismissal.record(event);
-                                                }
-                                                cx.notify();
-                                            }))
+                                            .on_mouse_down_out(cx.listener(
+                                                |this, event, window, cx| {
+                                                    this.dismiss_menu(window, cx);
+                                                    if let Some(page) = this.person_page() {
+                                                        page.notes_dismissal.record(event);
+                                                    }
+                                                },
+                                            ))
                                             .child(
                                                 floating::menu(colors).children(
                                                     [(true, "Newest"), (false, "Oldest")]
@@ -1395,14 +1455,13 @@ text_sm(div())
                                                                 colors,
                                                             )
                                                             .on_click(cx.listener(
-                                                                move |this, _, _, cx| {
+                                                                move |this, _, window, cx| {
                                                                     if let Some(page) =
                                                                         this.person_page()
                                                                     {
                                                                         page.notes_newest = value;
-                                                                        page.notes_menu = false;
                                                                     }
-                                                                    cx.notify();
+                                                                    this.dismiss_menu(window, cx);
                                                                 },
                                                             ))
                                                         }),
@@ -1548,6 +1607,7 @@ text_sm(div())
 fn field_row(label: Option<&'static str>, colors: Theme) -> gpui::Div {
     div()
         .flex()
+        .flex_wrap()
         .items_center()
         .border_b_1()
         .border_color(colors.border)
@@ -1565,7 +1625,7 @@ fn field_row(label: Option<&'static str>, colors: Theme) -> gpui::Div {
 fn input_box(input: Entity<TextInput>) -> gpui::Div {
     div()
         .flex_1()
-        .min_w_0()
+        .min_w(FIELD_MIN_WIDTH)
         .h(px(28.))
         .flex()
         .items_center()
@@ -1636,7 +1696,10 @@ mod tests {
 
     use desktop_runtime::{Profile, RuntimeHandle};
 
-    use super::{super::data::ContactsData, super::data::Selection, *};
+    use super::{
+        super::data::{ContactsData, Organization, Selection},
+        *,
+    };
 
     #[gpui::test]
     fn a_refreshed_contact_replaces_untouched_inputs_and_keeps_edits(
@@ -1791,6 +1854,112 @@ mod tests {
             }
             let search = cx.debug_bounds("related-notes-search").unwrap();
             assert!(search.size.width >= px(136.), "{width}: {search:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn narrow_contacts_keep_actions_clear_of_the_name_and_sort_labels_whole(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::new("el")));
+        let (view, cx) = cx.add_window_view(|_, cx| Contacts::new(runtime.clone(), cx));
+        cx.update(|window, cx| {
+            view.update(cx, |contacts, cx| {
+                contacts.data = Arc::new(ContactsData {
+                    humans: vec![Human {
+                        id: "ada".into(),
+                        name: "Ada".into(),
+                        organization_id: "northwind".into(),
+                        ..Human::default()
+                    }],
+                    organizations: vec![Organization {
+                        id: "northwind".into(),
+                        name: "Northwind Traders".into(),
+                        ..Organization::default()
+                    }],
+                    ..ContactsData::default()
+                });
+                contacts.selected = Some(Selection::Person("ada".into()));
+                contacts.sync_page(window, cx);
+                let Page::Person(page) = &mut contacts.page else {
+                    panic!("the person page is shown");
+                };
+                page.notes = Some(
+                    ["first", "second"]
+                        .map(|id| RelatedNote {
+                            id: id.into(),
+                            title: id.into(),
+                            created_at: "2026-12-01T09:00:00Z".into(),
+                        })
+                        .into(),
+                );
+                page.notes_menu = true;
+            })
+        });
+        for (locale, width) in [
+            ("el", 218.),
+            ("el", 291.),
+            ("el", 500.),
+            ("is", 200.),
+            ("ru", 190.),
+        ] {
+            cx.update(|_, cx| crate::i18n::set_locale(locale, cx));
+            cx.simulate_resize(gpui::size(px(width), px(1200.)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let identity = cx.debug_bounds("contact-identity").unwrap();
+            for part in [
+                "contact-this-is-me",
+                "enrich-contact",
+                "contact-options",
+                "company-trigger",
+                "add-email",
+                "related-sort-menu",
+            ] {
+                let bounds = cx.debug_bounds(part).unwrap();
+                assert!(
+                    bounds.left() >= px(0.) && bounds.right() <= px(width),
+                    "{part} in {locale} at {width}: {bounds:?}"
+                );
+                assert!(
+                    !bounds.intersects(&identity),
+                    "{part} in {locale} at {width}: {bounds:?} covers {identity:?}"
+                );
+            }
+            let mut label_width = |label: &'static str, size: f32| {
+                cx.update(|window, cx| {
+                    let label = crate::i18n::t(label, cx);
+                    let run = window.text_style().to_run(label.len());
+                    window
+                        .text_system()
+                        .shape_line(label.into(), px(size), &[run], None)
+                        .width
+                })
+            };
+            let newest = label_width("Newest", 14.);
+            let actions = [
+                ("add-email", label_width("Add email", 12.) + px(24.)),
+                ("enrich-contact", label_width("Enrich", 12.) + px(48.)),
+            ];
+            for (part, needed) in actions {
+                let bounds = cx.debug_bounds(part).unwrap();
+                assert!(
+                    bounds.size.width >= needed || bounds.size.height > BUTTON_HEIGHT,
+                    "{part} in {locale} at {width}: {bounds:?} cuts a label needing {needed:?}"
+                );
+            }
+            let menu = cx.debug_bounds("related-sort-menu").unwrap();
+            assert!(
+                menu.size.width >= newest + px(44.),
+                "{locale} at {width}: {menu:?} cuts a {newest:?} label"
+            );
         }
     }
 }

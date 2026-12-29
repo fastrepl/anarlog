@@ -7575,6 +7575,102 @@ msgid "Could not update templates: {error}"
 msgstr "Shabllonet nuk u përditësuan dot: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Shënimi u ndryshua ose u fshi, ndaj titulli nuk u ruajt. “{restore}” do ta zëvendësojë atë që shkrove me titullin e ruajtur."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Titulli i ruajtur nuk u ngarkua dot. “{restore}” do ta zëvendësojë atë që shkrove me titullin e ruajtur."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Titulli nuk u ruajt: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Diçka shkoi keq. Provo përsëri."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Diçka shkoi keq. Rinise Anarlog për të provuar përsëri."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Diçka shkoi keq. Kopjo tekstin e paruajtur, pastaj rinise Anarlog."
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Ky shënim nuk po përditësohet më. Kopjo tekstin e paruajtur, pastaj rinise Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Ndërkohë diçka u ndryshua ose u fshi. Kontrolloje, pastaj provo përsëri."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Disku yt është plot. Liro pak hapësirë, pastaj provo përsëri."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog nuk mund ta përdorë dosjen e tij të të dhënave. Kontrollo lejet e dosjes, pastaj provo përsëri."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Ky version i Anarlog nuk mund ta lexojë. Përditësimi i Anarlog mund të ndihmojë."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Ky shënim nuk ka dosje në këtë pajisje."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Ajo që shkrove nuk është ruajtur ende. Kopjoje para se të mbyllësh Anarlog."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Diçka shkoi keq. Mbylli dhe hapi përsëri këto hollësi, pastaj provo sërish."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Shablloni është në shënimin tënd, por përmbledhja mund të mos e përdorë. Mund ta zgjedhësh përsëri te përmbledhja."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Shënimet e tua nuk u hapën dot: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Një kopje tjetër e Anarlog po i përdor shënimet e tua. Mbylle atë, pastaj hape Anarlog përsëri."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Përmbledhja nuk u hoq dot: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Versioni tjetër nuk u shfaq dot: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Konflikti nuk u zgjidh dot: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Dokumenti është vetëm për lexim"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Përfundo shkrimin e karakterit para se të rikthesh."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Shënimi ndryshoi gjatë rikthimit. Provo përsëri."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Shënimi po ngarkohet ende."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Hollësitë më të fundit të shënimit nuk u ngarkuan dot. Rihape këtë shënim për të provuar përsëri."
 
@@ -10218,6 +10314,10 @@ msgstr "Formati i përmbledhjes automatike"
 msgid "Choose template icon"
 msgstr "Zgjidh ikonën e shabllonit"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Zgjidh ikonën e dosjes"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "Shto shabllonin te të preferuarat"
@@ -11469,6 +11569,18 @@ msgstr "Modelet GGUF të transcribe.cpp nuk mbështeten ende. Zgjidh një model 
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "të shkyçë këtë shënim"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "të hapë Anarlog"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "të hapë këtë shënim"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "të shfaqë dosjen e këtij shënimi"
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"

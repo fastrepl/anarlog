@@ -37,6 +37,19 @@ impl Rect {
     pub fn bottom(self) -> i32 {
         self.y + self.height
     }
+
+    pub fn pill_alpha(self, x: i32, y: i32) -> u32 {
+        let radius = f64::from(self.width.min(self.height)) / 2.0;
+        let past_center = |offset: i32, length: i32| {
+            let offset = f64::from(offset) + 0.5;
+            (radius - offset)
+                .max(offset + radius - f64::from(length))
+                .max(0.0)
+        };
+        let distance =
+            past_center(x - self.x, self.width).hypot(past_center(y - self.y, self.height));
+        ((radius - distance + 0.5).clamp(0.0, 1.0) * 255.0).round() as u32
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

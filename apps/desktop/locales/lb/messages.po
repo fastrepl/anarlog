@@ -6068,6 +6068,102 @@ msgid "Could not update templates: {error}"
 msgstr "D'Virlage konnten net aktualiséiert ginn: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "D'Notiz gouf geännert oder geläscht, dofir gouf den Titel net gespäichert. „{restore}“ ersetzt dat, wat Dir getippt hutt, duerch de gespäicherten Titel."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "De gespäicherten Titel konnt net geluede ginn. „{restore}“ ersetzt dat, wat Dir getippt hutt, duerch de gespäicherten Titel."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Den Titel gouf net gespäichert: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Eppes ass schifgaangen. Probéiert nach eng Kéier."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Eppes ass schifgaangen. Start Anarlog nei, fir et nach eng Kéier ze probéieren."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Eppes ass schifgaangen. Kopéiert Text, deen net gespäichert ass, a start Anarlog duerno nei."
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Dës Notiz gëtt net méi aktualiséiert. Kopéiert Text, deen net gespäichert ass, a start Anarlog duerno nei."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "An der Tëschenzäit gouf eppes geännert oder geläscht. Kuckt no a probéiert et dann nach eng Kéier."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Är Disk ass voll. Maacht Plaz fräi a probéiert et dann nach eng Kéier."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog kann säin Datendossier net benotzen. Kuckt d'Rechter vum Dossier no a probéiert et dann nach eng Kéier."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Dës Versioun vun Anarlog kann se net liesen. Et kann hëllefen, Anarlog ze aktualiséieren."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Dës Notiz huet op dësem Apparat keen Dossier."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Dat, wat Dir getippt hutt, ass nach net gespäichert. Kopéiert et, ier Dir Anarlog zoumaacht."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Eppes ass schifgaangen. Maacht dës Detailer zou an nees op a probéiert et dann nach eng Kéier."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "D'Virlag ass an Ärer Notiz, mee Äre Resumé benotzt se vläicht net. Dir kënnt se am Resumé nach eng Kéier auswielen."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Är Notize konnten net opgemaach ginn: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Eng aner Kopie vun Anarlog benotzt Är Notizen. Maacht se zou a maacht Anarlog dann nees op."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "De Resumé konnt net ewechgeholl ginn: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Déi aner Versioun konnt net gewise ginn: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "De Konflikt konnt net geléist ginn: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "D'Dokument ass schreifgeschützt"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Schléisst d'Zeechenagab of, ier Dir restauréiert."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "D'Notiz gouf beim Restauréiere geännert. Probéiert nach eng Kéier."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "D'Notiz gëtt nach gelueden."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Déi neist Detailer vun der Notiz konnten net geluede ginn. Maacht dës Notiz nach eng Kéier op, fir et nei ze probéieren."
 
@@ -6489,6 +6585,18 @@ msgstr "dës Notiz ze spären"
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "dës Notiz ze entspären"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlog opzemaachen"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "dës Notiz opzemaachen"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "den Dossier vun dëser Notiz ze weisen"
 
 #: src/application/meeting_schedule.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
@@ -7577,6 +7685,10 @@ msgstr "Format vum automatesche Resumé"
 #: src/workspace/templates_view.rs
 msgid "Choose template icon"
 msgstr "Ikon vun der Virlag auswielen"
+
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Ikon vum Dossier auswielen"
 
 #: src/workspace/templates_view.rs
 msgid "Favorite template"

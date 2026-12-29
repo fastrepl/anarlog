@@ -7567,6 +7567,102 @@ msgid "Could not update templates: {error}"
 msgstr "შაბლონები ვერ განახლდა: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "ჩანიშვნა შეიცვალა ან წაიშალა, ამიტომ სათაური არ შენახულა. „{restore}“ თქვენს აკრეფილ ტექსტს შენახული სათაურით ჩაანაცვლებს."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "შენახული სათაური ვერ ჩაიტვირთა. „{restore}“ თქვენს აკრეფილ ტექსტს შენახული სათაურით ჩაანაცვლებს."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "სათაური არ შენახულა: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "რაღაც შეცდომა მოხდა. სცადეთ ხელახლა."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "რაღაც შეცდომა მოხდა. ხელახლა საცდელად გადატვირთეთ Anarlog."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "რაღაც შეცდომა მოხდა. დააკოპირეთ შეუნახავი ტექსტი, შემდეგ გადატვირთეთ Anarlog."
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "ეს ჩანიშვნა აღარ ახლდება. დააკოპირეთ შეუნახავი ტექსტი, შემდეგ გადატვირთეთ Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "ამასობაში რაღაც შეიცვალა ან წაიშალა. შეამოწმეთ და სცადეთ ხელახლა."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "თქვენი დისკი სავსეა. გაათავისუფლეთ ადგილი და სცადეთ ხელახლა."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlog ვერ იყენებს თავის მონაცემთა საქაღალდეს. შეამოწმეთ საქაღალდის ნებართვები და სცადეთ ხელახლა."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Anarlog-ის ეს ვერსია მას ვერ კითხულობს. შეიძლება Anarlog-ის განახლება დაგეხმაროთ."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "ამ ჩანიშვნას ამ მოწყობილობაზე საქაღალდე არ აქვს."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "თქვენი აკრეფილი ტექსტი ჯერ არ შენახულა. დააკოპირეთ, სანამ Anarlog-ს დახურავთ."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "რაღაც შეცდომა მოხდა. დახურეთ და ხელახლა გახსენით ეს დეტალები, შემდეგ კი სცადეთ ხელახლა."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "შაბლონი თქვენს ჩანიშვნაშია, მაგრამ შეჯამებამ შეიძლება არ გამოიყენოს. მისი ხელახლა არჩევა შეჯამებაში შეგიძლიათ."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "თქვენი ჩანიშვნები ვერ გაიხსნა: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "თქვენს ჩანიშვნებს Anarlog-ის სხვა ასლი იყენებს. დახურეთ ის და ხელახლა გახსენით Anarlog."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "შეჯამება ვერ ამოიშალა: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "მეორე ვერსია ვერ გამოჩნდა: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "კონფლიქტი ვერ მოგვარდა: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "დოკუმენტი მხოლოდ წასაკითხია"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "აღდგენამდე დაასრულეთ სიმბოლოების შეყვანა."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "აღდგენისას ჩანიშვნა შეიცვალა. სცადეთ ხელახლა."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "ჩანიშვნა ჯერ იტვირთება."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "ჩანიშვნის უახლესი დეტალები ვერ ჩაიტვირთა. ხელახლა საცდელად ისევ გახსენით ეს ჩანიშვნა."
 
@@ -10210,6 +10306,10 @@ msgstr "ავტომატური შეჯამების ფორმ�
 msgid "Choose template icon"
 msgstr "შაბლონის ხატულის არჩევა"
 
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "საქაღალდის ხატულის არჩევა"
+
 #: src/workspace/templates_view.rs
 msgid "Favorite template"
 msgstr "შაბლონის რჩეულებში დამატება"
@@ -11461,6 +11561,18 @@ msgstr "transcribe.cpp-ის GGUF მოდელები ჯერ მხა�
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "ამ ჩანიშვნის განბლოკვა"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlog-ის გახსნა"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "ამ ჩანიშვნის გახსნა"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "ამ ჩანიშვნის საქაღალდის ჩვენება"
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "voice recording failed: {error}"

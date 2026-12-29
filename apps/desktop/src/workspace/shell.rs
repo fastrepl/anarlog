@@ -45,11 +45,50 @@ pub enum WorkspaceAction {
     PinnedChanged(Arc<[Route]>),
     OpenFloatingPanel,
     RetryStartup,
+    LibraryNotOpened,
 }
 
 pub(crate) const KEY_CONTEXT: &str = "Workspace";
 const STORE_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
 pub(crate) const RECORDING_MISSED: &str = "Recording didn't start. The new note wasn't ready yet.";
+
+pub(crate) fn library_not_opened(
+    runtime: &RuntimeHandle,
+    cx: &App,
+) -> Option<(String, &'static str)> {
+    let RuntimeState::Closed(Err(error)) = runtime.state().borrow().clone() else {
+        return None;
+    };
+    let refusal = match &error {
+        ServiceError::Unsupported(_) => Some("Anarlog can't open your notes yet"),
+        ServiceError::Failed(message)
+            if message.contains("created by a newer version of Anarlog") =>
+        {
+            Some("Anarlog needs an update")
+        }
+        ServiceError::Failed(message)
+            if desktop_runtime::PROFILE_IN_USE
+                .split_once('{')
+                .is_some_and(|(start, _)| message.starts_with(start)) =>
+        {
+            Some("Another copy of Anarlog is using your notes. Close it, then open Anarlog again.")
+        }
+        _ => None,
+    };
+    if let Some(refusal) = refusal {
+        return Some(crate::i18n::tf_resolved(refusal, &[], cx));
+    }
+    let (reason, _) = crate::i18n::action_error_or(
+        &error,
+        "Something went wrong. Restart Anarlog to try again.",
+        cx,
+    );
+    Some(crate::i18n::tf_resolved(
+        "Couldn't open your notes: {error}",
+        &[("error", &reason)],
+        cx,
+    ))
+}
 
 pub(crate) fn shortcut_hint(action: &dyn gpui::Action, window: &Window) -> Option<String> {
     let mut context = gpui::KeyContext::default();
@@ -134,6 +173,7 @@ pub struct WorkspaceView {
     pub(super) title_bar: Option<AnyView>,
     pub(super) native_startup: Option<Result<(), SharedString>>,
     pub(crate) startup_retry: FocusHandle,
+    pub(crate) library_failure_focus: FocusHandle,
     pub(super) pin_persistence: bool,
     pub(super) deletions: Vec<super::undo_delete::Pending>,
     pub(super) abandoned: HashMap<SessionId, super::undo_delete::Abandoned>,
@@ -588,17 +628,7 @@ impl WorkspaceView {
                     this.watch_star_prompt(cx);
                     this.tick(cx);
                 }
-                Err(error) => {
-                    crate::application::lock::library_failed(cx);
-                    this.set_status(
-                        crate::i18n::tf_resolved(
-                            "Could not open the isolated library: {error}",
-                            &[("error", &crate::i18n::service_error(&error, cx).0)],
-                            cx,
-                        ),
-                        cx,
-                    )
-                }
+                Err(_) => crate::application::lock::library_failed(cx),
             });
         })
         .detach();
@@ -649,6 +679,7 @@ impl WorkspaceView {
             title_bar,
             native_startup: None,
             startup_retry: cx.focus_handle().tab_stop(true),
+            library_failure_focus: cx.focus_handle(),
             pin_persistence: false,
             deletions: Vec::new(),
             abandoned: HashMap::new(),
@@ -728,7 +759,7 @@ impl WorkspaceView {
                             Err(error) => this.set_status(
                                 crate::i18n::tf_resolved(
                                     "Could not open event: {error}",
-                                    &[("error", &crate::i18n::service_error(&error, cx).0)],
+                                    &[("error", &crate::i18n::action_error(&error, cx).0)],
                                     cx,
                                 ),
                                 cx,
@@ -751,7 +782,7 @@ impl WorkspaceView {
                             this.set_status(
                                 crate::i18n::tf_resolved(
                                     "Could not delete event: {error}",
-                                    &[("error", &crate::i18n::service_error(&error, cx).0)],
+                                    &[("error", &crate::i18n::action_error(&error, cx).0)],
                                     cx,
                                 ),
                                 cx,
@@ -773,7 +804,7 @@ impl WorkspaceView {
                             this.set_status(
                                 crate::i18n::tf_resolved(
                                     "Could not show note folder: {error}",
-                                    &[("error", &crate::i18n::service_error(&error, cx).0)],
+                                    &[("error", &crate::i18n::action_error(&error, cx).0)],
                                     cx,
                                 ),
                                 cx,
@@ -856,7 +887,7 @@ impl WorkspaceView {
                     Err(error) => this.set_status(
                         crate::i18n::tf_resolved(
                             "Could not move the note: {error}",
-                            &[("error", &crate::i18n::service_error(&error, cx).0)],
+                            &[("error", &crate::i18n::action_error(&error, cx).0)],
                             cx,
                         ),
                         cx,
@@ -1269,6 +1300,9 @@ impl WorkspaceView {
                 cx,
             )
         });
+        if !matches!(route, Route::Session(_)) {
+            self.note.update(cx, |note, _| note.drop_meeting_info());
+        }
         self.route_content = None;
         if !matches!(&route, Route::Edit(id) if self.edit_review.as_ref().is_some_and(|review| review.read(cx).id == *id))
         {
@@ -1647,7 +1681,18 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    pub(crate) fn library_failure(&self, cx: &App) -> Option<(String, &'static str)> {
+        if self.ready {
+            return None;
+        }
+        library_not_opened(&self.runtime, cx)
+    }
+
     pub fn new_recording(&mut self, cx: &mut Context<Self>) {
+        if self.library_failure(cx).is_some() {
+            cx.emit(WorkspaceAction::LibraryNotOpened);
+            return;
+        }
         self.create_note(true, None, "".into(), cx);
     }
 
@@ -1715,7 +1760,7 @@ impl WorkspaceView {
         let session = desktop_runtime::OpenSession::unstored(title.into(), folder);
         let stored = match self.runtime.store_note(session.clone()) {
             Ok(stored) => stored,
-            Err(error) => return self.note_not_created(&error, cx),
+            Err(error) => return self.note_not_created(&error, false, cx),
         };
         let id = session.summary.id.clone();
         self.creating = Some(id.clone());
@@ -1742,10 +1787,11 @@ impl WorkspaceView {
                     Ok(()) => this.note_stored(id.clone(), created, cx),
                     Err(error) => {
                         this.start_answered(&id, cx);
-                        if !this.has_draft(&id, cx) {
+                        let kept = this.has_draft(&id, cx);
+                        if !kept {
                             this.forget_sessions(&Arc::from([id.clone()]), cx);
                         }
-                        this.note_not_created(&error, cx);
+                        this.note_not_created(&error, kept, cx);
                     }
                 }
                 cx.notify();
@@ -1807,13 +1853,19 @@ impl WorkspaceView {
         }
     }
 
-    fn note_not_created(&mut self, error: &desktop_runtime::ServiceError, cx: &mut Context<Self>) {
+    fn note_not_created(
+        &mut self,
+        error: &desktop_runtime::ServiceError,
+        kept: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let reason = if kept {
+            crate::i18n::unsaved_text_error(error, cx).0
+        } else {
+            crate::i18n::action_error(error, cx).0
+        };
         self.set_status(
-            crate::i18n::tf_resolved(
-                "Note not created: {error}",
-                &[("error", &crate::i18n::service_error(error, cx).0)],
-                cx,
-            ),
+            crate::i18n::tf_resolved("Note not created: {error}", &[("error", &reason)], cx),
             cx,
         );
     }
@@ -1900,20 +1952,8 @@ impl WorkspaceView {
             && !modifiers.platform
             && !modifiers.alt
             && !modifiers.function
-            && !self.shows_star_prompt()
-            && self.new_folder_focus.is_rendered(window)
+            && self.step_tab(modifiers.shift, window, cx)
         {
-            if self.focus.is_focused(window) {
-                self.new_folder_focus.focus(window, cx);
-            } else if self.new_folder_focus.is_focused(window) {
-                if modifiers.shift {
-                    self.focus.focus(window, cx);
-                } else {
-                    window.focus_next(cx);
-                }
-            } else {
-                return;
-            }
             cx.stop_propagation();
             cx.notify();
             return;
@@ -1986,9 +2026,12 @@ impl WorkspaceView {
             Route::Templates => self
                 .templates
                 .update(cx, |templates, cx| templates.tab(event, window, cx)),
-            Route::Folders => self
+            Route::Folders | Route::Folder(_) => self
                 .folders
                 .update(cx, |folders, cx| folders.tab(event, window, cx)),
+            Route::Automations => self
+                .automations
+                .update(cx, |automations, cx| automations.tab(event, window, cx)),
             _ => {}
         }
     }

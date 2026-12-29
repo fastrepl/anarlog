@@ -72,7 +72,11 @@ impl TagNames {
 }
 
 impl Services {
-    pub async fn session_tag_lines(&self, ids: &[&str]) -> Result<HashMap<String, Arc<str>>> {
+    pub async fn session_tag_lines(
+        &self,
+        ids: &[&str],
+        lossy: bool,
+    ) -> Result<HashMap<String, Arc<str>>> {
         if ids.len() > CACHE_ROWS as usize {
             return Err(ServiceError::Unsupported(
                 "Too many sessions for tag projection".into(),
@@ -81,7 +85,7 @@ impl Services {
         let locale = tag_locale(sys_locale::get_locale().as_deref());
         let collator =
             Collator::try_new(locale.into(), CollatorOptions::default()).map_err(failure)?;
-        let mut rows = sqlx::query_as::<_, (String, String)>(
+        let mut rows = sqlx::query_as::<_, (String, Vec<u8>)>(
             "SELECT st.session_id, substr(ltrim(t.name, ?2), 1, 4096)
              FROM session_tags st JOIN tags t ON t.id=st.tag_id AND t.deleted_at IS NULL
              WHERE st.session_id IN (SELECT value FROM json_each(?1)) AND st.deleted_at IS NULL",
@@ -91,6 +95,11 @@ impl Services {
         .fetch(self.db.pool());
         let mut tags: HashMap<String, TagNames> = HashMap::new();
         while let Some((session, name)) = rows.try_next().await.map_err(failure)? {
+            let name = match String::from_utf8(name) {
+                Ok(name) => name,
+                Err(error) if lossy => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+                Err(error) => return Err(failure(error)),
+            };
             tags.entry(session).or_default().insert(&name, &collator);
         }
         Ok(tags
@@ -380,7 +389,7 @@ const SEARCH_FILTER: &str =
 #[derive(sqlx::FromRow)]
 struct LibraryRow {
     id: String,
-    title: String,
+    title: Vec<u8>,
     created_at: String,
     updated_at: String,
     folder_path: String,
@@ -391,13 +400,15 @@ struct LibraryRow {
     has_event: i64,
     has_related_content: i64,
     meeting_kind: String,
-    note_body: String,
+    note_body: Vec<u8>,
     note_format: String,
 }
 
 impl LibraryRow {
     fn has_content(&self) -> bool {
-        self.has_related_content != 0 || has_note_body_content(&self.note_body, &self.note_format)
+        self.has_related_content != 0
+            || std::str::from_utf8(&self.note_body)
+                .map_or(true, |body| has_note_body_content(body, &self.note_format))
     }
 }
 
@@ -421,7 +432,7 @@ async fn read_rows(
     let mut tags = HashMap::new();
     for chunk in rows.chunks(CACHE_ROWS as usize) {
         let ids = chunk.iter().map(|row| row.id.as_str()).collect::<Vec<_>>();
-        tags.extend(services.session_tag_lines(&ids).await?);
+        tags.extend(services.session_tag_lines(&ids, true).await?);
     }
     let items = rows
         .into_iter()
@@ -430,7 +441,7 @@ async fn read_rows(
             SessionSummary {
                 tag_line: tags.remove(&row.id).unwrap_or_default(),
                 id: row.id.into(),
-                title: row.title.into(),
+                title: String::from_utf8_lossy(&row.title).into(),
                 updated_at: row.updated_at.into(),
                 created_at: row.created_at.into(),
                 folder_path: row.folder_path.into(),
@@ -624,6 +635,14 @@ impl RuntimeHandle {
     }
 
     pub fn save_document(&self, input: SaveDocument) -> Result<Reply<DocumentSnapshot>> {
+        self.submit_document(input, true)
+    }
+
+    pub fn try_save_document(&self, input: SaveDocument) -> Result<Reply<DocumentSnapshot>> {
+        self.submit_document(input, false)
+    }
+
+    fn submit_document(&self, input: SaveDocument, wait: bool) -> Result<Reply<DocumentSnapshot>> {
         if input.body.len() > MAX_DOCUMENT_BYTES {
             return Err(ServiceError::Unsupported(
                 "Document exceeds the 16 MiB save limit; original preserved.".into(),
@@ -638,20 +657,24 @@ impl RuntimeHandle {
                 return Err(ServiceError::Unsupported("Expected a ProseMirror doc root.".into()));
             }
             if input.base.is_unsaved() {
-                let row = services.executor.execute(
+                let row = write_document(
+                    &services,
+                    wait,
                     "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, created_by, updated_by) SELECT ?, workspace_id, id, 'note', 'prosemirror_json', ?, owner_user_id, owner_user_id FROM sessions WHERE id = ? AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind = 'note' AND deleted_at IS NULL) ON CONFLICT(id) DO UPDATE SET kind = 'note', body_format = excluded.body_format, body = excluded.body, updated_by = excluded.updated_by, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), deleted_at = NULL WHERE session_documents.deleted_at IS NOT NULL AND session_documents.session_id = excluded.session_id RETURNING id, session_id, body_format, body, updated_at".into(),
                     vec![json!(input.base.id), json!(input.body), json!(input.base.session_id)],
-                ).await.map_err(failure)?.into_iter().next().ok_or(ServiceError::Conflict)?;
+                ).await?.into_iter().next().ok_or(ServiceError::Conflict)?;
                 let mut snapshot: DocumentSnapshot =
                     serde_json::from_value(row).map_err(failure)?;
                 snapshot.observed_seq =
                     Some(services.observe_document(&snapshot.id, &snapshot.session_id));
                 return Ok(snapshot);
             }
-            let row = services.executor.execute(
+            let row = write_document(
+                &services,
+                wait,
                 "UPDATE session_documents SET body = ?, body_format = 'prosemirror_json', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND session_id = ? AND body = ? AND body_format = ? AND updated_at = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM sessions WHERE id = session_documents.session_id AND deleted_at IS NULL) RETURNING id, session_id, body_format, body, updated_at".into(),
                 vec![json!(input.body), json!(input.base.id), json!(input.base.session_id), json!(input.base.body), json!(input.base.body_format), json!(input.base.updated_at)],
-            ).await.map_err(failure)?.into_iter().next().ok_or(ServiceError::Conflict)?;
+            ).await?.into_iter().next().ok_or(ServiceError::Conflict)?;
             let mut snapshot: DocumentSnapshot = serde_json::from_value(row).map_err(failure)?;
             snapshot.observed_seq =
                 Some(services.observe_document(&snapshot.id, &snapshot.session_id));
@@ -773,9 +796,26 @@ async fn load_document_observation_inner(
     }
 }
 
+async fn write_document(
+    services: &Services,
+    wait: bool,
+    sql: String,
+    params: Vec<serde_json::Value>,
+) -> Result<Vec<serde_json::Value>> {
+    if wait {
+        services.executor.execute_write(sql, params).await
+    } else {
+        services.executor.try_execute_write(sql, params).await
+    }
+    .map_err(map_write_error)
+}
+
 fn map_write_error(error: anlg_db_execute::Error) -> ServiceError {
     match error {
         anlg_db_execute::Error::UnexpectedRowsAffected { .. } => ServiceError::Conflict,
+        anlg_db_execute::Error::NotStarted(error) => {
+            ServiceError::NotStarted(error.to_string().into())
+        }
         error => failure(error),
     }
 }
@@ -838,7 +878,7 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
             has_content,
             meeting_kind,
             tag_line: services
-                .session_tag_lines(&[&id.0])
+                .session_tag_lines(&[&id.0], false)
                 .await?
                 .remove(id.0.as_ref())
                 .unwrap_or_default(),

@@ -24,6 +24,7 @@ pub struct WindowState {
     pub input_handler: Option<PlatformInputHandler>,
     #[cfg(target_os = "macos")]
     pub title_bar_double_clicks: usize,
+    pub title: String,
     pub tree: Option<accesskit::TreeUpdate>,
     pub callbacks: Option<A11yCallbacks>,
     pub decorations: Decorations,
@@ -32,6 +33,7 @@ pub struct WindowState {
     pub maximized: bool,
     pub window_menu: Option<Point<Pixels>>,
     pub appearance_changed: Option<Box<dyn FnMut()>>,
+    pub active_changed: Option<Box<dyn FnMut(bool)>>,
     pub frame_wakes: Rc<Cell<usize>>,
 }
 
@@ -43,6 +45,8 @@ pub struct A11yPlatform {
     pub windows: RefCell<Vec<(AnyWindowHandle, Rc<RefCell<WindowState>>)>>,
     clipboard: RefCell<Option<ClipboardItem>>,
     pub opened_urls: RefCell<Vec<String>>,
+    pub file_prompts: Cell<usize>,
+    pub picked_files: RefCell<Option<Vec<PathBuf>>>,
     pub quit: std::cell::Cell<bool>,
     pub button_layout: Cell<Option<WindowButtonLayout>>,
     appearance: Rc<Cell<WindowAppearance>>,
@@ -66,6 +70,8 @@ impl A11yPlatform {
             windows: RefCell::default(),
             clipboard: RefCell::default(),
             opened_urls: RefCell::default(),
+            file_prompts: Cell::default(),
+            picked_files: RefCell::default(),
             quit: Default::default(),
             button_layout: Cell::new(None),
             appearance: Rc::default(),
@@ -81,6 +87,13 @@ impl A11yPlatform {
             .find(|(window, _)| *window == handle)
             .map(|(_, state)| state.clone())
             .expect("window opened on this platform")
+    }
+
+    pub fn deactivate(&self, handle: AnyWindowHandle) {
+        let state = self.window(handle);
+        let mut callback = state.borrow_mut().active_changed.take().unwrap();
+        callback(false);
+        state.borrow_mut().active_changed = Some(callback);
     }
 
     pub fn set_appearance(&self, appearance: WindowAppearance) {
@@ -228,8 +241,9 @@ impl Platform for A11yPlatform {
         &self,
         _: PathPromptOptions,
     ) -> oneshot::Receiver<anyhow::Result<Option<Vec<PathBuf>>>> {
+        self.file_prompts.set(self.file_prompts.get() + 1);
         let (tx, rx) = oneshot::channel();
-        tx.send(Ok(None)).ok();
+        tx.send(Ok(self.picked_files.borrow_mut().take())).ok();
         rx
     }
 
@@ -464,7 +478,9 @@ impl PlatformWindow for Window {
         WindowBackgroundAppearance::Opaque
     }
 
-    fn set_title(&mut self, _: &str) {}
+    fn set_title(&mut self, title: &str) {
+        self.state.borrow_mut().title = title.to_owned();
+    }
 
     fn set_background_appearance(&self, _: WindowBackgroundAppearance) {}
 
@@ -490,7 +506,9 @@ impl PlatformWindow for Window {
 
     fn on_input(&self, _: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {}
 
-    fn on_active_status_change(&self, _: Box<dyn FnMut(bool)>) {}
+    fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>) {
+        self.state.borrow_mut().active_changed = Some(callback);
+    }
 
     fn on_visibility_change(&self, _: Box<dyn FnMut(WindowVisibility)>) {}
 

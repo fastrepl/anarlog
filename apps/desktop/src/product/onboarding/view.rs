@@ -2,8 +2,9 @@ use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
 use gpui::{
-    Context, EventEmitter, FocusHandle, Global, IntoElement, ParentElement, ScrollHandle,
-    SharedString, Styled, Subscription, Task, Window, div, px,
+    Context, ElementId, EventEmitter, FocusHandle, Global, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, ScrollHandle, SharedString, Styled, Subscription, Task, Window,
+    div, px,
 };
 
 use super::{
@@ -19,6 +20,7 @@ use crate::{
             Action, Mutation, Operation, Outcome, ProductServices, Request, Scope, Surface,
         },
     },
+    ui::theme::Theme,
     workspace::{
         calendar_sidebar::{self, CalendarRow},
         resource_list as list,
@@ -68,6 +70,18 @@ pub struct OnboardingPreview {
 
 impl Global for OnboardingPreview {}
 
+struct Stop {
+    focus: FocusHandle,
+    visible: bool,
+}
+
+impl Stop {
+    fn new(focus: FocusHandle, window: &Window) -> Self {
+        let visible = focus.is_focused(window) && window.last_input_was_keyboard();
+        Self { focus, visible }
+    }
+}
+
 pub struct OnboardingView {
     services: Arc<dyn ProductServices>,
     cloud: Option<CloudServices>,
@@ -88,8 +102,17 @@ pub struct OnboardingView {
     import_menu: bool,
     troubleshooting_actions: bool,
     bgm: Option<Bgm>,
+    steps_focus: FocusHandle,
+    heading_focus: FocusHandle,
+    trouble_focus: FocusHandle,
+    import_more_focus: FocusHandle,
+    import_menu_focus: FocusHandle,
+    import_files_focus: FocusHandle,
     social_focus: [FocusHandle; 3],
     finish_focus: FocusHandle,
+    on_device_failures: usize,
+    switch_failures: usize,
+    finish_failures: usize,
     pub(crate) reveal: Option<FocusHandle>,
     scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -127,12 +150,37 @@ impl OnboardingView {
             import_menu: false,
             troubleshooting_actions: false,
             bgm: None,
+            steps_focus: cx.focus_handle(),
+            heading_focus: cx.focus_handle(),
+            trouble_focus: cx.focus_handle(),
+            import_more_focus: cx.focus_handle().tab_stop(true),
+            import_menu_focus: cx.focus_handle(),
+            import_files_focus: cx.focus_handle(),
             social_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             finish_focus: cx.focus_handle().tab_stop(true),
+            on_device_failures: 0,
+            switch_failures: 0,
+            finish_failures: 0,
             reveal: None,
             scroll: ScrollHandle::new(),
             _subscriptions: Vec::new(),
         };
+        this._subscriptions
+            .push(cx.on_focus_lost(window, |this, window, cx| {
+                let survivor = window.focus_lost_restore_target(cx);
+                if survivor
+                    .is_some_and(|focus| focus == this.steps_focus || focus == this.heading_focus)
+                {
+                    cx.defer_in(window, |this, window, cx| {
+                        if window
+                            .focused(cx)
+                            .is_none_or(|focused| !focused.is_rendered(window))
+                        {
+                            this.heading_focus.focus(window, cx);
+                        }
+                    });
+                }
+            }));
         if live {
             Self::track_step_event("onboarding_step_viewed", this.current);
             this.bgm = Some(Bgm::play());
@@ -402,6 +450,7 @@ impl OnboardingView {
                     Err(error) => {
                         tracing::warn!(%error, "on-device AI setup failed");
                         this.state.on_device = Some(OnDevice::Failed);
+                        this.on_device_failures += 1;
                     }
                 }
                 cx.notify();
@@ -425,6 +474,46 @@ impl OnboardingView {
             });
         });
         Some(div().absolute().inset(px(-5.)).child(scroll))
+    }
+
+    fn tracked<E: InteractiveElement + ParentElement + Styled>(
+        &self,
+        element: E,
+        stop: &Stop,
+        colors: &Theme,
+        cx: &Context<Self>,
+    ) -> E {
+        let element = element
+            .track_focus(&stop.focus)
+            .children(self.revealed(&stop.focus, cx));
+        if stop.visible {
+            element.shadow(sections::focus_ring(colors))
+        } else {
+            element
+        }
+    }
+
+    fn stop(id: impl Into<ElementId>, window: &mut Window, cx: &mut Context<Self>) -> Stop {
+        let focus = window
+            .use_keyed_state(id, cx, |_, cx| cx.focus_handle().tab_stop(true))
+            .read(cx)
+            .clone();
+        Stop::new(focus, window)
+    }
+
+    fn menu_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "tab" => {
+                self.import_menu = false;
+                self.import_more_focus.focus(window, cx);
+                cx.notify();
+            }
+            "up" | "down" if !event.keystroke.modifiers.modified() => {
+                self.import_files_focus.focus(window, cx);
+                cx.stop_propagation();
+            }
+            _ => {}
+        }
     }
 
     fn set_muted(&mut self, cx: &mut Context<Self>) {
@@ -853,6 +942,7 @@ impl OnboardingView {
                         );
                     }
                     this.state.switch_failed = true;
+                    this.switch_failures += 1;
                 }
                 cx.notify();
             });
@@ -1086,7 +1176,10 @@ impl OnboardingView {
                         crate::telemetry::track("onboarding_completed", &[]);
                         cx.emit(ProductEvent::OpenSession(session))
                     }
-                    _ => this.state.finish_failed = true,
+                    _ => {
+                        this.state.finish_failed = true;
+                        this.finish_failures += 1;
+                    }
                 }
                 cx.notify();
             });

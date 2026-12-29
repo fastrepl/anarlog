@@ -6060,6 +6060,102 @@ msgid "Could not update templates: {error}"
 msgstr "Ezin izan dira txantiloiak eguneratu: {error}"
 
 #: src/workspace/open_note.rs
+msgid "The note was changed or deleted, so the title wasn't saved. {restore} will replace what you typed with the saved title."
+msgstr "Oharra aldatu edo ezabatu egin da, eta horregatik ez da izenburua gorde. «{restore}» aukerak idatzi duzunaren ordez gordetako izenburua jarriko du."
+
+#: src/workspace/open_note.rs
+msgid "Couldn't load the saved title. {restore} will replace what you typed with the saved title."
+msgstr "Ezin izan da gordetako izenburua kargatu. «{restore}» aukerak idatzi duzunaren ordez gordetako izenburua jarriko du."
+
+#: src/workspace/open_note.rs
+msgid "Title not saved: {error}"
+msgstr "Izenburua ez da gorde: {error}"
+
+#: src/i18n.rs
+msgid "Something went wrong. Try again."
+msgstr "Zerbait gaizki joan da. Saiatu berriro."
+
+#: src/i18n.rs
+msgid "Something went wrong. Restart Anarlog to try again."
+msgstr "Zerbait gaizki joan da. Berrabiarazi Anarlog berriro saiatzeko."
+
+#: src/i18n.rs
+msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
+msgstr "Zerbait gaizki joan da. Kopiatu gorde gabeko testua eta, ondoren, berrabiarazi Anarlog."
+
+#: src/editor/pane.rs
+msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgstr "Ohar hau ez da gehiago eguneratzen. Kopiatu gorde gabeko testua eta, ondoren, berrabiarazi Anarlog."
+
+#: src/i18n.rs
+msgid "Something was changed or deleted in the meantime. Check it, then try again."
+msgstr "Bitartean zerbait aldatu edo ezabatu da. Begiratu eta saiatu berriro."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space, then try again."
+msgstr "Diskoa beteta duzu. Egin tokia eta saiatu berriro."
+
+#: src/i18n.rs
+msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
+msgstr "Anarlogek ezin du bere datu-karpeta erabili. Egiaztatu karpetaren baimenak eta saiatu berriro."
+
+#: src/workspace/open_note/versions.rs
+msgid "This version of Anarlog can't read it. Updating Anarlog may help."
+msgstr "Anarlogen bertsio honek ezin du irakurri. Anarlog eguneratzeak lagun dezake."
+
+#: src/workspace/notes.rs
+msgid "This note has no folder on this device."
+msgstr "Ohar honek ez du karpetarik gailu honetan."
+
+#: src/workspace/shell.rs
+msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
+msgstr "Idatzi duzuna ez da oraindik gorde. Kopiatu Anarlog itxi aurretik."
+
+#: src/workspace/open_note/meeting_info.rs
+msgid "Something went wrong. Close and reopen these details, then try again."
+msgstr "Zerbait gaizki joan da. Itxi xehetasun hauek, ireki berriro eta saiatu berriz."
+
+#: src/workspace/open_note/memo.rs
+msgid "The template is in your note, but your summary may not use it. You can choose it again on the summary."
+msgstr "Txantiloia zure oharrean dago, baina baliteke laburpenak ez erabiltzea. Laburpenean berriro aukera dezakezu."
+
+#: src/workspace/shell.rs
+msgid "Couldn't open your notes: {error}"
+msgstr "Ezin izan dira zure oharrak ireki: {error}"
+
+#: src/workspace/shell.rs
+msgid "Another copy of Anarlog is using your notes. Close it, then open Anarlog again."
+msgstr "Anarlogen beste kopia bat zure oharrak erabiltzen ari da. Itxi eta ireki Anarlog berriro."
+
+#: src/workspace/open_note.rs
+msgid "Could not remove the summary: {error}"
+msgstr "Ezin izan da laburpena kendu: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not show the other version: {error}"
+msgstr "Ezin izan da beste bertsioa erakutsi: {error}"
+
+#: src/workspace/open_note/versions.rs
+msgid "Could not resolve the conflict: {error}"
+msgstr "Ezin izan da gatazka ebatzi: {error}"
+
+#: src/i18n.rs
+msgid "Document is read-only"
+msgstr "Dokumentua irakurtzeko soilik da"
+
+#: src/i18n.rs
+msgid "Finish composition before restoring."
+msgstr "Amaitu konposizioa leheneratu aurretik."
+
+#: src/i18n.rs
+msgid "The note changed while restoring. Try again."
+msgstr "Oharra aldatu egin da leheneratu bitartean. Saiatu berriro."
+
+#: src/i18n.rs
+msgid "The note is still loading."
+msgstr "Oharra kargatzen ari da oraindik."
+
+#: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Ezin izan dira oharraren azken xehetasunak kargatu. Ireki ohar hau berriz saiatzeko."
 
@@ -6481,6 +6577,18 @@ msgstr "ohar hau blokeatzen"
 #: src/application/lock.rs
 msgid "unlock this note"
 msgstr "ohar hau desblokeatzen"
+
+#: src/application/lock.rs
+msgid "open Anarlog"
+msgstr "Anarlog irekitzen"
+
+#: src/application/lock.rs
+msgid "open this note"
+msgstr "ohar hau irekitzen"
+
+#: src/application/lock.rs
+msgid "show this note's folder"
+msgstr "ohar honen karpeta erakusten"
 
 #: src/application/meeting_schedule.rs
 msgid "Meeting chat capture needs the desktop accessibility bus"
@@ -7569,6 +7677,10 @@ msgstr "Laburpen automatikoaren formatua"
 #: src/workspace/templates_view.rs
 msgid "Choose template icon"
 msgstr "Aukeratu txantiloiaren ikonoa"
+
+#: src/workspace/folders_view.rs
+msgid "Choose folder icon"
+msgstr "Aukeratu karpetaren ikonoa"
 
 #: src/workspace/templates_view.rs
 msgid "Favorite template"

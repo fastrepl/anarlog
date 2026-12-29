@@ -2430,12 +2430,12 @@ impl PreferencesView {
         let colors = theme(window);
         let pro = super::account::is_pro(cx);
         let section = |title, group| div().child(section_title(title).mb_4()).child(group);
-        let query = self.shortcut_query.trim().to_lowercase();
+        let query = self.shortcut_query.trim();
         let capture = self.shortcut_capture;
         let dictation = capture == Some(ShortcutCapture::Dictation)
-            || shortcut_matches(&query, "Dictation shortcut", &self.dictation_keys(cx), cx);
+            || shortcut_matches(query, "Dictation shortcut", &self.dictation_keys(cx), cx);
         let recording = capture == Some(ShortcutCapture::Recording)
-            || shortcut_matches(&query, "Recording shortcut", &self.recording_keys(cx), cx);
+            || shortcut_matches(query, "Recording shortcut", &self.recording_keys(cx), cx);
         let mut global = Vec::new();
         if dictation {
             global.push((
@@ -2455,7 +2455,7 @@ impl PreferencesView {
                     .iter()
                     .filter_map(|(label, modifiers, key)| {
                         let keys = fixed_keys(*modifiers, key);
-                        if !shortcut_matches(&query, label, &keys, cx) {
+                        if !shortcut_matches(query, label, &keys, cx) {
                             return None;
                         }
                         let row = setting_row(
@@ -3197,16 +3197,14 @@ pub(crate) fn binding_label(binding: &gpui::KeyBinding) -> Option<String> {
 }
 
 fn shortcut_matches(query: &str, label: &'static str, keys: &[String], cx: &gpui::App) -> bool {
-    query.is_empty()
-        || [
-            label,
-            i18n::t_resolved(label, cx).text,
-            &shortcut_label(keys),
-            &keys.join(" "),
-        ]
-        .join(" ")
-        .to_lowercase()
-        .contains(query)
+    let text = [
+        label,
+        i18n::t_resolved(label, cx).text,
+        &shortcut_label(keys),
+        &keys.join(" "),
+    ]
+    .join(" ");
+    i18n::label_contains(&text, query, i18n::current_locale(cx))
 }
 
 fn shortcut_label(keys: &[String]) -> String {
