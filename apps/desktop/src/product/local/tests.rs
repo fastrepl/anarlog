@@ -3128,18 +3128,25 @@ fn exports_with_many_blank_lines_in_formatted_text_do_not_stall() {
         .to_string()
     );
 
-    for format in [Format::Markdown, Format::Pdf] {
-        let options = ExportOptions {
-            format,
-            memo: true,
-            summary: false,
-            ..Default::default()
-        };
-        let started = std::time::Instant::now();
-        let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
-        let expected = vec!["**[a](https://example.invalid/a_b)**"; 2_001].join("\n\n");
-        assert_eq!(input.memo_md.unwrap().trim_end(), expected);
+    let (done, outputs) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for format in [Format::Markdown, Format::Pdf] {
+            let options = ExportOptions {
+                format,
+                memo: true,
+                summary: false,
+                ..Default::default()
+            };
+            let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
+            done.send(input.memo_md.unwrap()).unwrap();
+        }
+    });
+    let expected = vec!["**[a](https://example.invalid/a_b)**"; 2_001].join("\n\n");
+    for _ in [Format::Markdown, Format::Pdf] {
+        let output = outputs
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("export finishes within the limit");
+        assert_eq!(output.trim_end(), expected);
     }
 }
 
