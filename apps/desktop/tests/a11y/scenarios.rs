@@ -1766,6 +1766,11 @@ fn automation_edits_from_the_keyboard_keep_focus_in_view() {
             app.key_press("escape");
             app.tree().find(Role::Button, to);
         }
+        reach("shift-tab", button("Disable"));
+        let toggle = app.tree().focus;
+        app.click(center(app.tree().focused().raw().bounds().unwrap()));
+        assert_eq!(app.tree().focus, toggle, "a click keeps focus");
+        assert_eq!(app.tree().focused().label(), "Save & enable");
     }
 
     open("Archive client calls");

@@ -1745,7 +1745,7 @@ impl AutomationsView {
             )
             .child(if enabled {
                 button(
-                    "automation-disable",
+                    "automation-toggle",
                     None,
                     crate::i18n::t("Disable", cx),
                     Variant::Outline,
@@ -1762,7 +1762,7 @@ impl AutomationsView {
                 }))
             } else {
                 button(
-                    "automation-enable",
+                    "automation-toggle",
                     Some(catalog_icons::path("ZapIcon")),
                     crate::i18n::t("Save & enable", cx),
                     Variant::Primary,
@@ -3529,7 +3529,7 @@ impl AutomationsView {
                     )
                     .child(if enabled {
                         self.button(
-                            "starter-disable",
+                            "starter-toggle",
                             None,
                             crate::i18n::t("Disable", cx),
                             Variant::Outline,
@@ -3547,7 +3547,7 @@ impl AutomationsView {
                         ))
                     } else {
                         self.button(
-                            "starter-enable",
+                            "starter-toggle",
                             Some(catalog_icons::path("ZapIcon")),
                             crate::i18n::t("Save & enable", cx),
                             Variant::Primary,
