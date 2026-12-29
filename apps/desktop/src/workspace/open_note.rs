@@ -2150,7 +2150,7 @@ impl NoteView {
                 let retryable = matches!(
                     error,
                     desktop_runtime::ServiceError::Busy | desktop_runtime::ServiceError::Failed(_)
-                );
+                ) && !desktop_runtime::QueryWatch::opened_oversized(&error);
                 let delay = delays.next().filter(|_| retryable);
                 let updated = this.update(cx, |this, cx| {
                     this.details_pending = false;
@@ -8119,6 +8119,25 @@ mod tests {
                 !note.details_notice && note.tabs().contains(&NoteTab::Summary("second".into()))
             })
         });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_note_opened_with_oversized_details_is_not_read_again(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        note.update(cx, |note, _| note.details_task = None);
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET body = printf('%.*c', 9000000, 'x')
+             WHERE id IN ('first', 'second')",
+            vec![],
+        );
+        note.update(cx, |note, cx| {
+            note.open(fixture.open.summary.id.clone(), cx)
+        });
+        settle(cx, |cx| note.read_with(cx, |note, _| note.details_failed));
+        note.read_with(cx, |note, _| assert!(note.details_notice));
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 
