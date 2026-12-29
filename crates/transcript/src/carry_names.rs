@@ -224,8 +224,6 @@ impl Known {
                     return (false, false);
                 }
                 let length = word.end - word.start;
-                let mut covered = 0.0;
-                let mut until = word.start;
                 let mut again = false;
                 let mut extra = same[index].is_none();
                 for (at, overlap) in times.over(word.start, word.end) {
@@ -233,22 +231,26 @@ impl Known {
                     if !compatible(word.channel, old.channel) {
                         continue;
                     }
-                    covered += (old.end.min(word.end) - old.start.max(until)).max(0.0);
-                    until = until.max(old.end);
                     if substantial(overlap, length, old.end - old.start) {
                         again |= same[index] == Some(at);
                         extra &= repeated[at];
                     }
                 }
-                let talked_over = extra
-                    && heard.over(word.start, word.end).any(|(at, overlap)| {
-                        at != index
-                            && same[at].is_some()
-                            && compatible(word.channel, next[at].channel)
-                            && overlap >= length * MIN_HEARD_RATIO
-                    });
+                let spoken_before = times
+                    .over(word.start, word.end)
+                    .map(|(at, _)| &words[at])
+                    .filter(|old| compatible(word.channel, old.channel))
+                    .map(|old| (old.start, old.end));
+                let spoken_now = heard
+                    .over(word.start, word.end)
+                    .filter(|(at, _)| *at != index && same[*at].is_some())
+                    .map(|(at, _)| &next[at])
+                    .filter(|other| compatible(word.channel, other.channel))
+                    .map(|other| (other.start, other.end));
+                let half = length * MIN_HEARD_RATIO;
+                let talked_over = extra && covered(spoken_now, word.start, word.end) >= half;
                 (
-                    again || covered >= length * MIN_HEARD_RATIO && !talked_over,
+                    again || covered(spoken_before, word.start, word.end) >= half && !talked_over,
                     extra,
                 )
             })
@@ -257,13 +259,15 @@ impl Known {
             .iter()
             .zip(&repeated)
             .map(|(old, repeated)| {
+                let reworded = heard
+                    .over(old.start, old.end)
+                    .filter(|(index, _)| is_heard[*index] && same[*index].is_none())
+                    .map(|(index, _)| &next[index])
+                    .filter(|word| compatible(word.channel, old.channel))
+                    .map(|word| (word.start, word.end));
                 !repeated
-                    && !heard.over(old.start, old.end).any(|(index, overlap)| {
-                        is_heard[index]
-                            && same[index].is_none()
-                            && compatible(next[index].channel, old.channel)
-                            && overlap >= (old.end - old.start) * MIN_HEARD_RATIO
-                    })
+                    && covered(reworded, old.start, old.end)
+                        < (old.end - old.start) * MIN_HEARD_RATIO
             })
             .collect();
         Self {
@@ -297,6 +301,8 @@ struct Carried<'a> {
     single_turn: bool,
 }
 
+const SPANS_PER_CHUNK: usize = 128;
+
 struct Timeline {
     spans: Vec<(f64, f64, usize)>,
     reach: Vec<f64>,
@@ -307,20 +313,23 @@ impl Timeline {
         let mut spans: Vec<_> = spans.collect();
         spans.sort_by(|left, right| left.0.total_cmp(&right.0));
         let reach = spans
-            .iter()
-            .scan(f64::NEG_INFINITY, |reach, span| {
-                *reach = reach.max(span.1);
-                Some(*reach)
+            .chunks(SPANS_PER_CHUNK)
+            .map(|chunk| {
+                chunk
+                    .iter()
+                    .fold(f64::NEG_INFINITY, |reach, span| reach.max(span.1))
             })
             .collect();
         Self { spans, reach }
     }
 
     fn over(&self, start: f64, end: f64) -> impl Iterator<Item = (usize, f64)> {
-        let first = self.reach.partition_point(|reach| *reach <= start);
-        self.spans[first..]
-            .iter()
-            .take_while(move |span| span.0 < end)
+        let last = self.spans.partition_point(|span| span.0 < end);
+        self.spans[..last]
+            .chunks(SPANS_PER_CHUNK)
+            .zip(&self.reach)
+            .filter(move |(_, reach)| **reach > start)
+            .flat_map(|(chunk, _)| chunk)
             .filter(move |span| span.1 > start)
             .map(move |span| (span.2, end.min(span.1) - start.max(span.0)))
     }
@@ -334,6 +343,17 @@ fn lose(unmatched: &mut Vec<String>, human_id: &str) {
 
 fn compatible(left: i64, right: i64) -> bool {
     left == right || left == MIXED_CHANNEL || right == MIXED_CHANNEL
+}
+
+fn covered(parts: impl Iterator<Item = (f64, f64)>, start: f64, end: f64) -> f64 {
+    let mut until = start;
+    parts
+        .map(|(from, to)| {
+            let added = (to.min(end) - from.max(until)).max(0.0);
+            until = until.max(to);
+            added
+        })
+        .sum()
 }
 
 fn repeats(word: &Speech<'_>, old: &Old) -> bool {
@@ -677,13 +697,8 @@ fn gather(
             .iter()
             .all(|piece| human(piece) == human(first))
     {
-        let mut covered = 0.0;
-        let mut until = word.start;
-        for piece in &evidence.pieces {
-            covered += (piece.end - piece.start.max(until)).max(0.0);
-            until = until.max(piece.end);
-        }
-        if covered >= length * MIN_REFINED_ASSIGNMENT_COVERAGE_RATIO {
+        let parts = evidence.pieces.iter().map(|piece| (piece.start, piece.end));
+        if covered(parts, word.start, word.end) >= length * MIN_REFINED_ASSIGNMENT_COVERAGE_RATIO {
             let single = evidence
                 .pieces
                 .iter()
@@ -797,6 +812,7 @@ fn write_hints(next: &[Speech<'_>], carried: &[Option<Carried<'_>>]) -> Vec<Stor
     for (word, name) in next.iter().zip(carried) {
         if word.speaker.is_some() {
             numbered.insert(word.channel);
+            numbered.extend(word.provider_channel);
         }
         let name = name
             .as_ref()
@@ -1293,6 +1309,67 @@ mod tests {
             let (shown, unmatched, _) = carry(&[old], &transcript("n", &next));
             assert_eq!((shown.as_str(), unmatched.len()), ("- ana ana -", 0));
         }
+    }
+
+    #[test]
+    fn a_newly_heard_word_over_several_repeated_words_stays_unnamed() {
+        let said = [
+            ("I", 0, 200, REMOTE, Some(0)),
+            ("think", 200, 400, REMOTE, Some(0)),
+            ("so", 400, 600, REMOTE, Some(0)),
+        ];
+        let old = named(transcript("o", &said), &[voice("ana", REMOTE, Some(0))]);
+        let mut next = said.to_vec();
+        next.push(("yeah", 100, 550, REMOTE, Some(0)));
+        let (shown, unmatched, _) = carry(&[old], &transcript("n", &next));
+        assert_eq!((shown.as_str(), unmatched.len()), ("ana ana ana -", 0));
+    }
+
+    #[test]
+    fn a_name_for_a_whole_channel_never_reaches_a_word_whose_channel_is_disputed() {
+        let old = named(
+            transcript(
+                "o",
+                &[
+                    ("hello", 0, 500, REMOTE, None),
+                    ("world", 1_000, 1_500, MIC, None),
+                ],
+            ),
+            &[voice("ana", REMOTE, None)],
+        );
+        let mut next = transcript(
+            "n",
+            &[
+                ("hello", 0, 500, REMOTE, None),
+                ("world", 1_000, 1_500, MIC, Some(0)),
+            ],
+        );
+        next.speaker_hints[0].value = json!({"channel": REMOTE, "speaker_index": 0});
+        let (shown, unmatched, _) = carry(&[old], &next);
+        assert_eq!((shown.as_str(), unmatched.len()), ("ana -", 0));
+    }
+
+    #[test]
+    fn a_word_split_into_three_keeps_its_name_without_a_question() {
+        let old = [
+            ("eighty-one-year", 0, 600, REMOTE, Some(0)),
+            ("anniversary", 2_000, 2_600, REMOTE, Some(0)),
+            ("celebration", 2_600, 3_200, REMOTE, Some(0)),
+        ];
+        let next = [
+            ("81", 0, 200, REMOTE, Some(0)),
+            ("a", 200, 400, REMOTE, Some(0)),
+            ("year", 400, 600, REMOTE, Some(0)),
+            ("um", 580, 900, REMOTE, Some(0)),
+            old[1],
+            old[2],
+        ];
+        let old = named(transcript("o", &old), &[voice("ana", REMOTE, Some(0))]);
+        let (shown, unmatched, _) = carry(&[old], &transcript("n", &next));
+        assert_eq!(
+            (shown.as_str(), unmatched.len()),
+            ("ana ana ana - ana ana", 0)
+        );
     }
 
     #[test]
