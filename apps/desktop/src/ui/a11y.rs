@@ -169,7 +169,50 @@ pub trait Accessible: StatefulInteractiveElement {
         })
     }
 
+    fn a11y_run_when_uncovered<T: 'static>(
+        self,
+        cx: &gpui::Context<T>,
+        press: impl Fn(&mut T, &mut gpui::Window, &mut gpui::Context<T>) + 'static,
+    ) -> Self
+    where
+        Self: gpui::ParentElement,
+    {
+        let entity = cx.weak_entity();
+        self.a11y_click_when_uncovered(move |_, window, cx| {
+            let _ = entity.update(cx, |this, cx| press(this, window, cx));
+        })
+    }
+
     fn a11y_press_when_uncovered(self) -> Self
+    where
+        Self: gpui::ParentElement,
+    {
+        self.a11y_click_when_uncovered(|position, window, cx| {
+            window.dispatch_event(
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Left,
+                    position,
+                    click_count: 1,
+                    ..MouseDownEvent::default()
+                }),
+                cx,
+            );
+            window.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Left,
+                    position,
+                    click_count: 1,
+                    ..MouseUpEvent::default()
+                }),
+                cx,
+            );
+        })
+    }
+
+    fn a11y_click_when_uncovered(
+        self,
+        press: impl Fn(gpui::Point<gpui::Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self
     where
         Self: gpui::ParentElement,
     {
@@ -193,24 +236,7 @@ pub trait Accessible: StatefulInteractiveElement {
             if is_window_input_blocked(window, cx) || !hitbox.is_hovered_at(position, window) {
                 return;
             }
-            window.dispatch_event(
-                PlatformInput::MouseDown(MouseDownEvent {
-                    button: MouseButton::Left,
-                    position,
-                    click_count: 1,
-                    ..MouseDownEvent::default()
-                }),
-                cx,
-            );
-            window.dispatch_event(
-                PlatformInput::MouseUp(MouseUpEvent {
-                    button: MouseButton::Left,
-                    position,
-                    click_count: 1,
-                    ..MouseUpEvent::default()
-                }),
-                cx,
-            );
+            press(position, window, cx);
         })
     }
 

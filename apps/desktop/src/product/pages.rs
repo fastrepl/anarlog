@@ -188,6 +188,7 @@ impl PreferencesView {
                     ),
                     &colors,
                 )
+                .id("setting:language")
                 .into_any_element(),
                 None,
             ),

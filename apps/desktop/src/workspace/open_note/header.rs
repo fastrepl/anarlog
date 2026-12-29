@@ -90,6 +90,7 @@ impl NoteView {
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_meeting_info(window, cx);
                 }))
+                .a11y_run_when_uncovered(cx, |this, window, cx| this.open_meeting_info(window, cx))
         };
         let calendar = |name: SharedString| {
             info("note-calendar", name.clone())
@@ -150,6 +151,7 @@ impl NoteView {
                                     .gap_1()
                                     .text_color(colors.foreground)
                                     .when(!human.is_empty(), |v| {
+                                        let pressed = human.clone();
                                         v.a11y_link(name.clone())
                                             .cursor_pointer()
                                             .hover(|s| s.underline())
@@ -158,6 +160,11 @@ impl NoteView {
                                                     human.clone(),
                                                 )))
                                             }))
+                                            .a11y_run_when_uncovered(cx, move |_, _, cx| {
+                                                cx.emit(NoteEvent::Open(Route::Human(
+                                                    pressed.clone(),
+                                                )))
+                                            })
                                             .child(facehash(&name, 14.))
                                     })
                                     .child(div().min_w_0().truncate().child(
@@ -215,6 +222,9 @@ impl NoteView {
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.emit(NoteEvent::Open(this.folder_route()))
                         }))
+                        .a11y_run_when_uncovered(cx, |this, _, cx| {
+                            cx.emit(NoteEvent::Open(this.folder_route()))
+                        })
                         .child(folder),
                 )
             })
