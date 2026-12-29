@@ -200,9 +200,15 @@ impl FolderPicker {
     }
 
     fn rows(&self, cx: &gpui::App) -> (Vec<Row>, &'static str) {
-        let typed = self.search.read(cx).buffer.text.trim().to_owned();
+        let typed = self.search.read(cx).buffer.text.trim();
+        let bare = typed.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '/' | '\\'));
+        let typed = if !bare.is_empty() && typed[bare.len()..].contains(char::is_whitespace) {
+            bare
+        } else {
+            typed
+        };
         let query = typed.to_lowercase();
-        let name = anlg_fs_sync_core::normalize_folder_path(&typed).ok();
+        let name = anlg_fs_sync_core::normalize_folder_path(typed).ok();
         let list = self.folders.clone().unwrap_or_default();
         let mut paths = list.paths.clone();
         if !self.current.is_empty() && !paths.contains(&self.current) {
@@ -507,6 +513,52 @@ mod tests {
             picker.read_with(cx, |picker, cx| picker.search.read(cx).buffer.text.clone()),
             "Research"
         );
+        drop(picker);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_slash_after_a_trailing_space_does_not_create_a_near_duplicate(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, _ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let (picker, cx) = cx.add_window_view(|_, cx| {
+            let mut picker = FolderPicker::new(runtime.clone(), floating::panel_radius(), cx);
+            picker.folders = Some(Arc::new(FolderList::new([(
+                "Clients/New".to_owned(),
+                true,
+                None,
+            )])));
+            picker
+        });
+        let chosen = std::rc::Rc::new(std::cell::RefCell::new(None));
+        cx.update(|_, cx| {
+            let chosen = chosen.clone();
+            cx.subscribe(&picker, move |_, event, _| {
+                if let FolderPickerEvent::Choose { path, create } = event {
+                    *chosen.borrow_mut() = Some((path.to_string(), *create));
+                }
+            })
+            .detach();
+        });
+        for (typed, folder, new) in [
+            ("Clients/New /", "Clients/New", false),
+            ("Clients/Old / /", "Clients/Old", true),
+        ] {
+            picker.update_in(cx, |picker, window, cx| {
+                picker
+                    .search
+                    .update(cx, |input, cx| input.set_text(String::new(), cx));
+                cx.focus_view(&picker.search, window);
+            });
+            cx.simulate_input(typed);
+            cx.simulate_keystrokes("enter");
+            assert_eq!(chosen.take(), Some((folder.to_owned(), new)), "{typed:?}");
+        }
         drop(picker);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
