@@ -13,7 +13,7 @@ pub fn parse(html: &str) -> EditResult<(Document, bool)> {
         budget: 50_000,
         omitted: 0,
     };
-    let content = blocks(convert(&dom.document, &[], false, 0, &mut state)?)?;
+    let content = blocks(convert(&dom.document, &[], 0, &mut state)?)?;
     if state.omitted > 0 && !has_content(&content) {
         return Err("HTML has no supported content; paste as plain text".into());
     }
@@ -128,7 +128,7 @@ fn mail_link(href: &str) -> bool {
     })
 }
 
-fn style_marks(tag: &str, style: &str, linked: bool, marks: &mut Vec<Value>) {
+fn style_marks(tag: &str, style: &str, marks: &mut Vec<Value>) {
     let mut bold = matches!(tag, "b" | "strong").then_some(true);
     let mut italic = matches!(tag, "i" | "em").then_some(true);
     let mut strike = matches!(tag, "s" | "del" | "strike");
@@ -154,8 +154,8 @@ fn style_marks(tag: &str, style: &str, linked: bool, marks: &mut Vec<Value>) {
             "text-decoration" | "text-decoration-line" => {
                 let has = |line| value.split_ascii_whitespace().any(|part| part == line);
                 if has("none") || has("underline") || has("line-through") {
-                    underline = has("underline") && (underline || !linked);
-                    strike = has("line-through");
+                    underline &= has("underline");
+                    strike &= has("line-through");
                 }
             }
             _ => {}
@@ -180,6 +180,18 @@ fn style_marks(tag: &str, style: &str, linked: bool, marks: &mut Vec<Value>) {
             _ => {}
         }
     }
+}
+
+fn append(nodes: &mut Vec<Value>, node: Value) {
+    if let Some(last) = nodes.last_mut()
+        && last["marks"] == node["marks"]
+        && let Some(text) = node["text"].as_str()
+        && let Some(Value::String(current)) = last.get_mut("text")
+    {
+        current.push_str(text);
+        return;
+    }
+    nodes.push(node);
 }
 
 fn blocks(content: Vec<Value>) -> EditResult<Vec<Value>> {
@@ -208,18 +220,25 @@ fn blocks(content: Vec<Value>) -> EditResult<Vec<Value>> {
 fn convert(
     handle: &Handle,
     marks: &[Value],
-    linked: bool,
     depth: usize,
     state: &mut State,
 ) -> EditResult<Vec<Value>> {
     state.enter(depth)?;
     if let NodeData::Text { contents } = &handle.data {
-        let text = contents.borrow().to_string();
-        return Ok(if text.is_empty() {
-            vec![]
-        } else {
-            vec![json!({"type":"text","text":text,"marks":marks})]
-        });
+        let text = contents.borrow();
+        let (before, rest) = text.split_at(text.len() - text.trim_start().len());
+        let (words, after) = rest.split_at(rest.trim_end().len());
+        let mut spacing = marks.to_vec();
+        spacing.retain(|mark| mark["type"] != "bold" && mark["type"] != "italic");
+        return Ok([
+            (before, &spacing[..]),
+            (words, marks),
+            (after, &spacing[..]),
+        ]
+        .into_iter()
+        .filter(|(text, _)| !text.is_empty())
+        .map(|(text, marks)| json!({"type":"text","text":text,"marks":marks}))
+        .collect());
     }
     let (tag, attrs) = if let NodeData::Element { name, attrs, .. } = &handle.data {
         (
@@ -261,9 +280,8 @@ fn convert(
     if matches!(tag, "iframe" | "object" | "embed" | "video" | "audio") {
         return Err(unsupported(tag));
     }
-    let linked = linked || tag == "a";
     let mut marks = marks.to_vec();
-    style_marks(tag, attr("style").unwrap_or_default(), linked, &mut marks);
+    style_marks(tag, attr("style").unwrap_or_default(), &mut marks);
     if tag == "a"
         && let Some(href) = attr("href")
     {
@@ -278,7 +296,9 @@ fn convert(
     let omitted = state.omitted;
     let mut children = Vec::new();
     for child in handle.children.borrow().iter() {
-        children.extend(convert(child, &marks, linked, depth + 1, state)?);
+        for node in convert(child, &marks, depth + 1, state)? {
+            append(&mut children, node);
+        }
     }
     let kind = match tag {
         "p" => "paragraph",

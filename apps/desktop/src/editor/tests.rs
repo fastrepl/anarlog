@@ -744,7 +744,7 @@ fn pasted_icons_and_mail_links_leave_the_text_around_them() {
     let pasted = editor.document.root.value();
     assert_eq!(
         marked_runs(&pasted),
-        ["one ", "안녕 ", "site <link>", ", ", "Avery ", "🎉<bold>"]
+        ["one ", "안녕 ", "site <link>", ", Avery ", "🎉<bold>"]
     );
     editor.undo().unwrap();
     assert_eq!(editor.document.root.value(), original);
@@ -787,7 +787,7 @@ fn pasted_styles_set_and_reset_marks() {
         (
             "<b style='font-weight:normal'><p><span style='font-weight:400'>a</span>\
              <span style='font-weight:700'>b</span><b>c</b>d</p></b>",
-            vec!["a", "b<bold>", "c<bold>", "d"],
+            vec!["a", "bc<bold>", "d"],
         ),
         (
             "<strong>a<span style='FONT-WEIGHT: 400 !important'>b</span>\
@@ -805,11 +805,19 @@ fn pasted_styles_set_and_reset_marks() {
         (
             "<span style='text-decoration:underline line-through'>a\
              <span style='text-decoration:none'>b</span></span><u style='text-decoration:none'>c</u>",
-            vec!["a<strike,underline>", "b<strike,underline>", "c"],
+            vec!["abc"],
         ),
         (
-            "<a href='https://example.com'><span style='text-decoration:underline'>a</span></a>",
-            vec!["a<link>"],
+            "<p style='font-weight:700'>a <i>b </i><span>c</span><span>d</span></p>",
+            vec!["a<bold>", " ", "b<bold,italic>", " ", "cd<bold>"],
+        ),
+        (
+            "<s>a<span style='text-decoration:none'>b</span></s><s style='text-decoration:none'>c</s>",
+            vec!["ab<strike>", "c"],
+        ),
+        (
+            "<u style='text-decoration:underline'>a</u>",
+            vec!["a<underline>"],
         ),
         (
             "<h2 style='font-weight:600'>a <i>b</i></h2>",
