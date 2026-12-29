@@ -47,7 +47,7 @@ use crate::{
 };
 
 enum EditProblem {
-    Changed(&'static str),
+    Changed,
     NotSaved(ServiceError),
 }
 
@@ -780,9 +780,7 @@ impl TranscriptView {
             _ => {}
         }
         if editor.source_conflict.is_some() {
-            editor.problem = Some(EditProblem::Changed(
-                "This segment changed elsewhere. Reconcile or discard your draft before saving.",
-            ));
+            editor.problem = Some(EditProblem::Changed);
             cx.notify();
             return want_flush.then(|| {
                 let (tx, rx) = futures::channel::oneshot::channel();
@@ -889,9 +887,7 @@ impl TranscriptView {
             return;
         };
         if editor.source_conflict.is_some() {
-            editor.problem = Some(EditProblem::Changed(
-                "This segment changed elsewhere. Reconcile or reload your draft before splitting.",
-            ));
+            editor.problem = Some(EditProblem::Changed);
             cx.notify();
             return;
         }
@@ -2429,15 +2425,16 @@ impl TranscriptView {
         let mut problems: Vec<_> = self
             .editors
             .values()
-            .filter_map(|editor| match editor.problem.as_ref()? {
-                EditProblem::Changed(message) => editor
-                    .source_conflict
-                    .is_some()
-                    .then(|| crate::i18n::message_resolved(message, cx)),
-                EditProblem::NotSaved(error) => editor.unsaved(cx).then(|| {
-                    let typed = !editor.input.read(cx).buffer.text.trim().is_empty();
-                    crate::i18n::save_error(error, typed, cx)
-                }),
+            .filter_map(|editor| {
+                let error = match editor.problem.as_ref()? {
+                    EditProblem::Changed => editor
+                        .source_conflict
+                        .is_some()
+                        .then_some(&ServiceError::Conflict),
+                    EditProblem::NotSaved(error) => editor.unsaved(cx).then_some(error),
+                }?;
+                let typed = !editor.input.read(cx).buffer.text.trim().is_empty();
+                Some(crate::i18n::save_error(error, typed, cx))
             })
             .collect();
         problems.sort_unstable();
@@ -4767,6 +4764,55 @@ mod tests {
         save(&rows[0], "One saved", cx);
         assert!(warnings(cx).is_empty());
         assert!(stored_words(&runtime).contains("One"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_draft_changed_or_removed_elsewhere_warns_in_the_app_language(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_directory, runtime, view, cx, id) = editing(cx);
+        cx.update(|_, cx| crate::i18n::set_locale("ko", cx));
+        let warning = [
+            "Something was changed or deleted in the meantime. Check it, then try again.",
+            crate::i18n::UNSAVED_TEXT,
+        ]
+        .map(|message| crate::i18n::t_static("ko", message))
+        .join(" ");
+        let expected = [(warning, "ko")];
+        view.update(cx, |view, cx| {
+            let input = view.editors[&id].input.clone();
+            input.update(cx, |input, cx| input.set_text("Hello draft".into(), cx));
+        });
+        for (change, conflict) in [
+            (
+                "UPDATE transcripts SET content_revision = content_revision + 1,
+                 words_json = replace(words_json, 'Hello', 'Welcome')",
+                SourceConflict::Changed,
+            ),
+            (
+                "UPDATE transcripts SET deleted_at = '2026-01-01T00:00:00.000Z'",
+                SourceConflict::Removed,
+            ),
+        ] {
+            sql(&runtime, change);
+            settle(cx, &|cx| {
+                view.read_with(cx, |view, _| {
+                    view.editors[&id].source_conflict == Some(conflict)
+                })
+            });
+            for split in [false, true] {
+                view.update_in(cx, |view, window, cx| {
+                    view.editors.get_mut(&id).unwrap().problem = None;
+                    if split {
+                        view.begin_split(&id, window, cx);
+                    } else {
+                        view.commit(&id, cx);
+                    }
+                    assert_eq!(view.unsaved_problems(cx), expected);
+                });
+            }
+        }
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
