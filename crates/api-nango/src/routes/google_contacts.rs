@@ -271,7 +271,8 @@ mod tests {
             .and(query_param("integration_id", "eq.google-contacts"))
             .and(query_param("connection_id", "eq.contacts-1"))
             .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!([{"status": "connected"}])),
+                ResponseTemplate::new(200)
+                    .set_body_json(json!([{"connection_id": "contacts-1", "status": "connected"}])),
             )
             .mount(&server)
             .await;
@@ -298,36 +299,46 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn connecting_requests_only_the_read_only_contacts_scope() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/connect/sessions"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({"data": {"token": "session", "expires_at": "2026-12-31T00:00:00Z"}}),
-            ))
-            .mount(&server)
-            .await;
-        let state = AppState::new(NangoConfig::for_test(&server.uri(), &server.uri()));
-        let _ = connect::create_session(
-            State(state),
-            Extension(auth()),
-            Json(connect::CreateSessionRequest {
-                integration_id: "google-contacts".into(),
-                mode: connect::SessionMode::Connect,
-                connection_id: None,
-            }),
-        )
-        .await
-        .unwrap();
-        let requests = server.received_requests().await.unwrap();
-        let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
-        assert_eq!(body["allowed_integrations"], json!(["google-contacts"]));
-        assert_eq!(
-            body["integrations_config_defaults"],
-            json!({"google-contacts": {"connection_config": {
-                "oauth_scopes_override": "https://www.googleapis.com/auth/contacts.readonly"
-            }}})
-        );
+    async fn connecting_and_reconnecting_request_only_the_read_only_contacts_scope() {
+        for (mode, route) in [
+            (connect::SessionMode::Connect, "/connect/sessions"),
+            (
+                connect::SessionMode::Reconnect,
+                "/connect/sessions/reconnect",
+            ),
+        ] {
+            let (server, state) = connected().await;
+            Mock::given(method("POST"))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_json(
+                    json!({"data": {"token": "session", "expires_at": "2026-12-31T00:00:00Z"}}),
+                ))
+                .mount(&server)
+                .await;
+            let _ = connect::create_session(
+                State(state),
+                Extension(auth()),
+                Json(connect::CreateSessionRequest {
+                    integration_id: "google-contacts".into(),
+                    mode,
+                    connection_id: Some("contacts-1".into()),
+                }),
+            )
+            .await
+            .unwrap();
+            let requests = server.received_requests().await.unwrap();
+            let request = requests
+                .iter()
+                .find(|request| request.url.path() == route)
+                .unwrap();
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            assert_eq!(
+                body["integrations_config_defaults"],
+                json!({"google-contacts": {"connection_config": {
+                    "oauth_scopes_override": "https://www.googleapis.com/auth/contacts.readonly"
+                }}})
+            );
+        }
     }
 
     #[tokio::test]

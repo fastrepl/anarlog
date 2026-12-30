@@ -81,31 +81,31 @@ pub async fn finish_google_contacts_import(
 pub async fn delete_google_contacts(
     pool: &SqlitePool,
     account_id: &str,
-) -> Result<(), sqlx::Error> {
-    delete_where(pool, "account_id = ?1", account_id, None).await
+    connection_id: Option<&str>,
+    still_applies: impl Fn() -> bool,
+) -> Result<bool, sqlx::Error> {
+    delete_where(
+        pool,
+        "account_id = ?1 AND (?2 IS NULL OR account_id IN (
+           SELECT account_id FROM local_google_contact_sources WHERE connection_id = ?2))",
+        account_id,
+        connection_id,
+        still_applies,
+    )
+    .await
 }
 
 pub async fn retain_google_contacts(
     pool: &SqlitePool,
     account_id: &str,
-    connection_ids: Option<&[String]>,
-) -> Result<bool, sqlx::Error> {
-    let connection_ids =
-        connection_ids.map(|ids| serde_json::Value::from(ids.to_vec()).to_string());
-    delete_where(
-        pool,
-        "account_id <> ?1 OR (?2 IS NOT NULL AND account_id NOT IN (
-           SELECT account_id FROM local_google_contact_sources
-           WHERE connection_id IN (SELECT value FROM json_each(?2))))",
-        account_id,
-        connection_ids.as_deref(),
-    )
-    .await?;
+    still_applies: impl Fn() -> bool,
+) -> Result<Option<String>, sqlx::Error> {
+    delete_where(pool, "account_id <> ?1", account_id, None, still_applies).await?;
     sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM local_google_contact_sources WHERE account_id = ?)",
+        "SELECT connection_id FROM local_google_contact_sources WHERE account_id = ?",
     )
     .bind(account_id)
-    .fetch_one(pool)
+    .fetch_optional(pool)
     .await
 }
 
@@ -113,28 +113,34 @@ async fn delete_where(
     pool: &SqlitePool,
     condition: &'static str,
     account_id: &str,
-    connection_ids: Option<&str>,
-) -> Result<(), sqlx::Error> {
+    connection_id: Option<&str>,
+    still_applies: impl Fn() -> bool,
+) -> Result<bool, sqlx::Error> {
     let mut conn = pool.acquire().await?;
     let found: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS(SELECT 1 FROM local_google_contacts WHERE {condition})
            OR EXISTS(SELECT 1 FROM local_google_contact_sources WHERE {condition})"
     )))
     .bind(account_id)
-    .bind(connection_ids)
+    .bind(connection_id)
     .fetch_one(&mut *conn)
     .await?;
     if !found {
-        return Ok(());
+        return Ok(true);
     }
     secure_delete(&mut conn, true).await?;
     let mut tx = sqlx::Connection::begin_with(&mut *conn, "BEGIN IMMEDIATE").await?;
+    if !still_applies() {
+        tx.rollback().await?;
+        secure_delete(&mut conn, false).await?;
+        return Ok(false);
+    }
     for table in ["local_google_contacts", "local_google_contact_sources"] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE {condition}"
         )))
         .bind(account_id)
-        .bind(connection_ids)
+        .bind(connection_id)
         .execute(&mut *tx)
         .await?;
     }
@@ -143,7 +149,7 @@ async fn delete_where(
     sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
         .execute(&mut *conn)
         .await?;
-    Ok(())
+    Ok(true)
 }
 
 async fn secure_delete(conn: &mut SqliteConnection, on: bool) -> Result<(), sqlx::Error> {

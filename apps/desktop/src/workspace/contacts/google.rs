@@ -3,9 +3,10 @@ use std::{
     io::Cursor,
     ops::Range,
     sync::Arc,
+    time::Duration,
 };
 
-use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError};
+use desktop_runtime::{CancellationToken, Reply, Result, RuntimeHandle, ServiceError};
 use gpui::{
     AnyElement, App, AsyncApp, Bounds, Context, Pixels, RenderImage, ScrollHandle, SharedString,
     Task, WeakEntity, div, prelude::*, px, svg,
@@ -42,6 +43,7 @@ const ROW_GAP: f32 = 2.;
 const OVERDRAW: usize = 8;
 const PHOTO_SIDE: u32 = 128;
 const MAX_PHOTO_SIDE: u32 = 2048;
+const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 
 const CHANGES_SQL: &str = "SELECT EXISTS(SELECT 1 FROM local_google_contacts) AS contacts,
     EXISTS(SELECT 1 FROM local_google_contact_sources) AS sources";
@@ -211,28 +213,12 @@ fn database_error(error: sqlx::Error) -> ServiceError {
 async fn retain(
     runtime: &RuntimeHandle,
     account: &Arc<str>,
-    connections: Option<Vec<String>>,
-) -> Result<bool> {
+    still_applies: impl Fn() -> bool + Send + 'static,
+) -> Result<Option<String>> {
     let account = account.clone();
     runtime
         .submit(move |services| async move {
-            anlg_db_app::retain_google_contacts(
-                services.db.pool(),
-                &account,
-                connections.as_deref(),
-            )
-            .await
-            .map_err(database_error)
-        })?
-        .receive()
-        .await
-}
-
-async fn delete(runtime: &RuntimeHandle, account: &Arc<str>) -> Result<()> {
-    let account = account.clone();
-    runtime
-        .submit(move |services| async move {
-            anlg_db_app::delete_google_contacts(services.db.pool(), &account)
+            anlg_db_app::retain_google_contacts(services.db.pool(), &account, still_applies)
                 .await
                 .map_err(database_error)
         })?
@@ -240,38 +226,94 @@ async fn delete(runtime: &RuntimeHandle, account: &Arc<str>) -> Result<()> {
         .await
 }
 
+fn delete(
+    runtime: &RuntimeHandle,
+    account: Arc<str>,
+    connection: Option<String>,
+    still_applies: impl Fn() -> bool + Send + 'static,
+) -> Result<Reply<bool>> {
+    runtime.submit(move |services| async move {
+        anlg_db_app::delete_google_contacts(
+            services.db.pool(),
+            &account,
+            connection.as_deref(),
+            still_applies,
+        )
+        .await
+        .map_err(database_error)
+    })
+}
+
 async fn reconcile(
-    service: &dyn Integrations,
+    service: &Arc<dyn Integrations>,
     runtime: &RuntimeHandle,
     account: &Arc<str>,
 ) -> Result<Option<Connection>> {
+    let signed_in = service.signed_in();
+    if signed_in.1.as_ref() != Some(account) {
+        return Err(ServiceError::Conflict);
+    }
+    let same_session = {
+        let service = service.clone();
+        move || service.signed_in() == signed_in
+    };
+    let stored = retain(runtime, account, same_session.clone()).await?;
     let connections = service.connections().await?;
-    let ids = connections
-        .iter()
-        .filter(|connection| connection.integration_id == INTEGRATION)
-        .map(|connection| connection.connection_id.clone())
-        .collect();
-    retain(runtime, account, Some(ids)).await?;
+    if let Some(stored) = stored
+        && !connections.iter().any(|connection| {
+            connection.integration_id == INTEGRATION && connection.connection_id == stored
+        })
+    {
+        delete(runtime, account.clone(), Some(stored), same_session)?
+            .receive()
+            .await?;
+    }
     Ok(integrations::find(&connections, INTEGRATION).cloned())
 }
 
-pub(crate) fn clean_up(runtime: &RuntimeHandle, account: Arc<str>, cx: &mut App) -> Task<()> {
+pub(crate) fn clean_up(
+    runtime: &RuntimeHandle,
+    account: Option<Arc<str>>,
+    cx: &mut App,
+) -> Option<Task<()>> {
+    let (account, service) = (account?, integrations::installed(cx)?);
     let runtime = runtime.clone();
-    let service = integrations::installed(cx);
-    cx.spawn(async move |_| {
-        let result = async {
-            if retain(&runtime, &account, None).await?
-                && let Some(service) = service
-            {
-                reconcile(service.as_ref(), &runtime, &account).await?;
+    Some(cx.spawn(async move |cx| {
+        loop {
+            let viewer = {
+                let (account, service) = (account.clone(), service.clone());
+                move || service.signed_in().1.as_ref() == Some(&account)
+            };
+            let result = async {
+                let stored = retain(&runtime, &account, viewer).await?.is_some();
+                if stored {
+                    reconcile(&service, &runtime, &account).await?;
+                }
+                Ok::<_, ServiceError>(stored)
             }
-            Ok::<_, ServiceError>(())
+            .await;
+            match result {
+                Ok(false) => return,
+                Ok(true) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "could not check imported Google contacts")
+                }
+            }
+            cx.background_executor().timer(CHECK_EVERY).await;
         }
-        .await;
-        if let Err(error) = result {
-            tracing::warn!(%error, "could not check imported Google contacts");
+    }))
+}
+
+pub(crate) fn forget(runtime: &RuntimeHandle, account: Arc<str>, cx: &mut App) -> Option<Task<()>> {
+    let service = integrations::installed(cx)?;
+    let deleted = delete(runtime, account.clone(), None, move || {
+        service.signed_in().1.as_ref() != Some(&account)
+    });
+    Some(cx.spawn(async move |_| {
+        if let Err(error) = async { deleted?.receive().await }.await {
+            tracing::warn!(%error, "could not delete imported Google contacts after sign-out");
         }
-    })
+    }))
 }
 
 async fn authorize(service: Arc<dyn Integrations>, cx: &mut AsyncApp) -> Result<Connection> {
@@ -539,19 +581,20 @@ impl Contacts {
             return;
         }
         let runtime = self.runtime.clone();
-        self.google.status = Some(cx.spawn(async move |this, cx| {
-            match reconcile(service.as_ref(), &runtime, &account).await {
-                Ok(connection) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.google.connection = connection;
-                        this.google_changed(cx);
-                    });
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "could not check the Google Contacts connection")
-                }
-            }
-        }));
+        self.google.status =
+            Some(cx.spawn(
+                async move |this, cx| match reconcile(&service, &runtime, &account).await {
+                    Ok(connection) => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.google.connection = connection;
+                            this.google_changed(cx);
+                        });
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "could not check the Google Contacts connection")
+                    }
+                },
+            ));
     }
 
     pub(super) fn import_google(&mut self, cx: &mut Context<Self>) {
@@ -587,9 +630,12 @@ impl Contacts {
             .await;
             let _ = this.update(cx, |this, cx| {
                 this.google.activity = Activity::Idle;
-                if let Err(error) = &result {
-                    report(error, cx);
-                    this.load_google(cx);
+                match &result {
+                    Ok(()) => cx.emit(ContactsEvent::GoogleImported),
+                    Err(error) => {
+                        report(error, cx);
+                        this.load_google(cx);
+                    }
                 }
                 this.google_changed(cx);
             });
@@ -614,7 +660,13 @@ impl Contacts {
         self.google.activity = Activity::Disconnecting;
         self.google.task = Some(cx.spawn(async move |this, cx| {
             let result = async {
-                delete(&runtime, &account).await?;
+                let viewer = {
+                    let (account, service) = (account.clone(), service.clone());
+                    move || service.signed_in().1.as_ref() == Some(&account)
+                };
+                if !delete(&runtime, account, None, viewer)?.receive().await? {
+                    return Err(ServiceError::Cancelled);
+                }
                 for connection in service.connections().await? {
                     if connection.integration_id == INTEGRATION {
                         service
@@ -1103,13 +1155,19 @@ pub(super) fn card(contacts: &WeakEntity<Contacts>, colors: Theme, cx: &App) -> 
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
+    use std::sync::{Mutex, atomic::Ordering};
 
     use futures::{channel::oneshot, executor::block_on, future::BoxFuture};
     use gpui::{Entity, TestAppContext};
 
     use super::{super::tests::start_library, *};
-    use crate::{product::integrations::fake::FakeIntegrations, test_support::wait_until};
+    use crate::{
+        product::{
+            cloud::SESSION_EXPIRED,
+            integrations::{SignedIn, fake::FakeIntegrations},
+        },
+        test_support::{run_queued, wait_until},
+    };
 
     const LIST: &str = "/nango/google-contacts/list";
 
@@ -1123,6 +1181,17 @@ mod tests {
             LIST.into(),
             Ok(json!({"contacts": contacts, "next_page_token": next})),
         )
+    }
+
+    fn sign_in(fake: &FakeIntegrations, account: Option<&str>) {
+        let mut signed_in = fake.signed_in.lock().unwrap();
+        *signed_in = (signed_in.0 + 1, account.map(Arc::from));
+    }
+
+    fn signed_in_fake() -> FakeIntegrations {
+        let fake = FakeIntegrations::default();
+        sign_in(&fake, Some("account-a"));
+        fake
     }
 
     struct Fixture {
@@ -1183,6 +1252,11 @@ mod tests {
                 .iter()
                 .map(|row| row["name"].as_str().unwrap().to_owned())
                 .collect()
+        }
+
+        fn check(&self, account: &str, cx: &mut TestAppContext) {
+            let _checks = cx.update(|cx| clean_up(&self.runtime, Some(account.into()), cx));
+            run_queued(cx.executor(), &self.runtime);
         }
 
         fn close(self) {
@@ -1257,7 +1331,7 @@ mod tests {
     fn importing_syncing_and_disconnecting_never_touch_other_contacts_or_connections(
         cx: &mut TestAppContext,
     ) {
-        let fake = Arc::new(FakeIntegrations::default());
+        let fake = Arc::new(signed_in_fake());
         fake.connections
             .lock()
             .unwrap()
@@ -1374,7 +1448,7 @@ mod tests {
 
     #[gpui::test]
     fn a_failed_disconnect_still_deletes_the_contacts_and_can_be_retried(cx: &mut TestAppContext) {
-        let fake = Arc::new(FakeIntegrations::default());
+        let fake = Arc::new(signed_in_fake());
         fake.connections
             .lock()
             .unwrap()
@@ -1417,7 +1491,7 @@ mod tests {
     fn cancelling_authorization_imports_nothing_when_google_connects_later(
         cx: &mut TestAppContext,
     ) {
-        let fake = Arc::new(FakeIntegrations::default());
+        let fake = Arc::new(signed_in_fake());
         let fixture = Fixture::new(fake.clone(), cx);
         fixture.view.update(cx, |view, cx| view.import_google(cx));
         wait_until(cx.executor(), "the browser", || {
@@ -1440,7 +1514,7 @@ mod tests {
 
     #[gpui::test]
     fn access_that_google_ended_keeps_contacts_and_asks_to_reconnect(cx: &mut TestAppContext) {
-        let fake = Arc::new(FakeIntegrations::default());
+        let fake = Arc::new(signed_in_fake());
         let connection = |status| FakeIntegrations::connection(INTEGRATION, "contacts-1", status);
         *fake.connections.lock().unwrap() = vec![connection(None)];
         fake.responses
@@ -1475,7 +1549,7 @@ mod tests {
     fn contacts_leave_with_their_account_and_with_a_connection_removed_elsewhere(
         cx: &mut TestAppContext,
     ) {
-        let fake = Arc::new(FakeIntegrations::default());
+        let fake = Arc::new(signed_in_fake());
         fake.connections
             .lock()
             .unwrap()
@@ -1485,6 +1559,7 @@ mod tests {
                 None,
             ));
         fake.responses.lock().unwrap().extend([
+            page(vec![person("people/1", "Ada", &[])], None),
             page(vec![person("people/1", "Ada", &[])], None),
             page(vec![person("people/1", "Ada", &[])], None),
         ]);
@@ -1499,33 +1574,90 @@ mod tests {
             .view
             .read_with(cx, |view, _| assert!(names(view).is_empty()));
         assert_eq!(fixture.stored(), ["Ada"]);
-        let clean_up = |account: &'static str, cx: &mut TestAppContext| {
-            let task = cx.update(|cx| clean_up(&fixture.runtime, account.into(), cx));
-            wait_until(cx.executor(), "the clean-up", || task.is_ready());
-        };
-        clean_up("account-a", cx);
+        fixture.check("account-a", cx);
         assert_eq!(fixture.stored(), ["Ada"]);
-        clean_up("account-b", cx);
+        fixture.check("account-b", cx);
+        assert_eq!(fixture.stored(), ["Ada"]);
+        sign_in(&fake, Some("account-b"));
+        fixture.check("account-a", cx);
+        assert_eq!(fixture.stored(), ["Ada"]);
+        fixture.check("account-b", cx);
         assert!(fixture.stored().is_empty());
 
+        sign_in(&fake, Some("account-a"));
         fixture
             .view
             .update(cx, |view, cx| view.set_viewer(Some("account-a".into()), cx));
         fixture.sync(cx);
         assert_eq!(fixture.stored(), ["Ada"]);
         fake.connections.lock().unwrap()[0].connection_id = "contacts-2".into();
-        clean_up("account-a", cx);
+        fixture.check("account-a", cx);
+        assert!(fixture.stored().is_empty());
+
+        fixture.sync(cx);
+        assert_eq!(fixture.stored(), ["Ada"]);
+        let sign_out = |cx: &mut TestAppContext| {
+            let _deletion = cx.update(|cx| forget(&fixture.runtime, "account-a".into(), cx));
+            run_queued(cx.executor(), &fixture.runtime);
+        };
+        sign_out(cx);
+        assert_eq!(fixture.stored(), ["Ada"]);
+        sign_in(&fake, None);
+        sign_out(cx);
         assert!(fixture.stored().is_empty());
         fixture.close();
     }
 
-    #[derive(Default)]
+    #[gpui::test]
+    fn an_app_left_open_keeps_contacts_until_their_connection_is_known_to_be_gone(
+        cx: &mut TestAppContext,
+    ) {
+        let fake = Arc::new(signed_in_fake());
+        *fake.connections.lock().unwrap() = vec![FakeIntegrations::connection(
+            INTEGRATION,
+            "contacts-1",
+            None,
+        )];
+        fake.responses
+            .lock()
+            .unwrap()
+            .push(page(vec![person("people/1", "Ada", &[])], None));
+        let fixture = Fixture::new(fake.clone(), cx);
+        fixture.sync(cx);
+        fixture.wait(cx, "the contact", |view| names(view) == ["Ada"]);
+        fixture.view.update(cx, |view, _| view.suspend());
+        fake.connections.lock().unwrap().clear();
+
+        for error in ["offline", SESSION_EXPIRED] {
+            *fake.connections_error.lock().unwrap() = Some(ServiceError::Failed(error.into()));
+            fixture.check("account-a", cx);
+            assert_eq!(fixture.stored(), ["Ada"], "{error}");
+        }
+        *fake.connections_error.lock().unwrap() = None;
+        fake.signs_in_during_check.store(true, Ordering::SeqCst);
+        let _checks = cx.update(|cx| clean_up(&fixture.runtime, Some("account-a".into()), cx));
+        run_queued(cx.executor(), &fixture.runtime);
+        assert_eq!(fixture.stored(), ["Ada"], "a list from before a sign-in");
+
+        fake.signs_in_during_check.store(false, Ordering::SeqCst);
+        cx.executor().advance_clock(CHECK_EVERY);
+        fixture.wait(cx, "the contacts leave the hidden page", |view| {
+            names(view).is_empty()
+        });
+        assert!(fixture.stored().is_empty());
+        fixture.close();
+    }
+
     struct HeldPages {
         fake: FakeIntegrations,
         pages: Mutex<Vec<oneshot::Sender<Result<Value>>>>,
     }
 
     impl Integrations for HeldPages {
+        fn signed_in(&self) -> SignedIn {
+            self.fake.signed_in()
+        }
+
         fn connections(&self) -> BoxFuture<'static, Result<Vec<Connection>>> {
             self.fake.connections()
         }
@@ -1561,7 +1693,10 @@ mod tests {
 
     #[gpui::test]
     fn contacts_that_arrive_after_a_disconnect_are_not_saved(cx: &mut TestAppContext) {
-        let held = Arc::new(HeldPages::default());
+        let held = Arc::new(HeldPages {
+            fake: signed_in_fake(),
+            pages: Mutex::default(),
+        });
         held.fake
             .connections
             .lock()

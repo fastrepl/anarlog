@@ -102,6 +102,51 @@ async fn shared_note_links_refresh_the_cache_or_claim_an_anonymous_preview() {
 }
 
 #[tokio::test]
+async fn only_a_real_sign_out_ends_the_identity_and_an_unreadable_connection_list_is_an_error() {
+    use crate::product::integrations::Integrations;
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("signed-in.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let restored = cloud.signed_in();
+    assert_eq!(restored.1.as_deref(), Some(ACCOUNT));
+
+    for body in ["", "{}"] {
+        let _list = Mock::given(method("GET"))
+            .and(path("/nango/connections"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        assert!(Integrations::connections(&cloud).await.is_err(), "{body:?}");
+    }
+    for status in [503, 401] {
+        let _refresh = Mock::given(method("POST"))
+            .and(path("/auth/v1/token"))
+            .respond_with(ResponseTemplate::new(status))
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        assert!(cloud.core.auth.lease(ACCOUNT, true).await.is_err());
+        assert_eq!(cloud.signed_in(), restored, "{status}");
+    }
+
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/logout"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    cloud.core.auth.sign_out().await.unwrap();
+    assert_eq!(cloud.signed_in(), (restored.0 + 1, None));
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn calendar_disconnect_requires_confirmed_authenticated_api_response() {
     let server = MockServer::start().await;
     let directory = tempfile::tempdir().unwrap();

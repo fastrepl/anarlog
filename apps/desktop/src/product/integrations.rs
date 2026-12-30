@@ -89,7 +89,10 @@ pub fn find<'a>(connections: &'a [Connection], integration: &str) -> Option<&'a 
     matches.find(|connection| connection.ready()).or(first)
 }
 
+pub type SignedIn = (u64, Option<Arc<str>>);
+
 pub trait Integrations: Send + Sync {
+    fn signed_in(&self) -> SignedIn;
     fn connections(&self) -> BoxFuture<'static, Result<Vec<Connection>>>;
     fn open(
         &self,
@@ -157,7 +160,10 @@ pub fn failure(message: impl Into<Arc<str>>) -> ServiceError {
 }
 
 pub mod fake {
-    use std::sync::Mutex;
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
 
     use super::*;
 
@@ -172,6 +178,10 @@ pub mod fake {
         pub on_connect: Mutex<Vec<Connection>>,
         pub open_error: Mutex<Option<ServiceError>>,
         pub disconnect_error: Mutex<Option<ServiceError>>,
+        pub connections_error: Mutex<Option<ServiceError>>,
+        pub connection_checks: AtomicUsize,
+        pub signed_in: Mutex<SignedIn>,
+        pub signs_in_during_check: AtomicBool,
         pub photos: Mutex<Vec<(String, Vec<u8>)>>,
     }
 
@@ -186,9 +196,20 @@ pub mod fake {
     }
 
     impl Integrations for FakeIntegrations {
+        fn signed_in(&self) -> SignedIn {
+            self.signed_in.lock().unwrap().clone()
+        }
+
         fn connections(&self) -> BoxFuture<'static, Result<Vec<Connection>>> {
-            let connections = self.connections.lock().unwrap().clone();
-            Box::pin(async move { Ok(connections) })
+            self.connection_checks.fetch_add(1, Ordering::SeqCst);
+            if self.signs_in_during_check.load(Ordering::SeqCst) {
+                self.signed_in.lock().unwrap().0 += 1;
+            }
+            let connections = match self.connections_error.lock().unwrap().clone() {
+                Some(error) => Err(error),
+                None => Ok(self.connections.lock().unwrap().clone()),
+            };
+            Box::pin(async move { connections })
         }
 
         fn open(

@@ -40,6 +40,7 @@ use crate::{
 
 pub enum ContactsEvent {
     Back,
+    GoogleImported,
     OpenNote(SessionId),
     OpenSettings(&'static str),
 }
@@ -303,7 +304,6 @@ impl Contacts {
         self.watching = false;
         self.watch_cancel.cancel();
         self.notes_cancel.cancel();
-        self.google.suspend();
     }
 
     pub fn select(&mut self, selection: Option<Selection>, cx: &mut Context<Self>) {

@@ -67,7 +67,7 @@ async fn google_contacts_never_enter_synced_or_encrypted_tables() {
 async fn an_import_that_a_disconnect_or_newer_import_overtook_writes_nothing() {
     let db = test_db().await;
     begin(&db, "account-a", "connection-a", "late").await;
-    delete_google_contacts(db.pool(), "account-a")
+    delete_google_contacts(db.pool(), "account-a", None, || true)
         .await
         .unwrap();
     assert!(!finish(&db, "account-a", "late", &["Ada"]).await);
@@ -87,15 +87,25 @@ async fn contacts_are_dropped_for_other_accounts_and_closed_connections() {
     let db = test_db().await;
     import(&db, "account-a", "connection-a", &["Ada"]).await;
     import(&db, "account-b", "connection-b", &["Grace"]).await;
-    retain_google_contacts(db.pool(), "account-b", Some(&["connection-b".into()]))
+    let stored = retain_google_contacts(db.pool(), "account-b", || false)
+        .await
+        .unwrap();
+    assert_eq!(stored.as_deref(), Some("connection-b"));
+    assert_eq!(shown(&db, "account-a").await, ["Ada"]);
+    retain_google_contacts(db.pool(), "account-b", || true)
         .await
         .unwrap();
     assert!(shown(&db, "account-a").await.is_empty());
-    assert_eq!(shown(&db, "account-b").await, ["Grace"]);
-    retain_google_contacts(db.pool(), "account-b", Some(&["another".into()]))
-        .await
-        .unwrap();
-    assert!(shown(&db, "account-b").await.is_empty());
+    for (connection, applies, left) in [
+        ("replaced", true, vec!["Grace"]),
+        ("connection-b", false, vec!["Grace"]),
+        ("connection-b", true, vec![]),
+    ] {
+        delete_google_contacts(db.pool(), "account-b", Some(connection), || applies)
+            .await
+            .unwrap();
+        assert_eq!(shown(&db, "account-b").await, left);
+    }
 }
 
 #[tokio::test]
@@ -113,7 +123,7 @@ async fn deleted_google_contacts_leave_no_text_in_the_database_file() {
     .unwrap();
     prepare_schema(&db).await.unwrap();
     import(&db, "account-a", "connection-a", &["Zyxwvut Qponmlk"]).await;
-    delete_google_contacts(db.pool(), "account-a")
+    delete_google_contacts(db.pool(), "account-a", None, || true)
         .await
         .unwrap();
     for file in std::fs::read_dir(directory.path()).unwrap() {

@@ -74,11 +74,13 @@ Calendar API responses pass through Nango's encrypted API proxy before reaching 
 
 If you choose `Import from Google Contacts` in the desktop app, we ask Google for read-only access to your contacts and use the People API to read each contact's name, email addresses, organization and job title, and photo link. We request this access only when you choose to import, separately from Google sign-in and Google Calendar.
 
-**We use Google contacts data only to fill your contacts in Anarlog. We never use it to train AI models, for advertising, or for any other purpose, and we never sell it or share it with anyone.**
+**We use Google contacts data only to fill your contacts in Anarlog. We never use it for advertising or to train AI models, we never sell it, and we never share it with anyone for their own use.**
 
-- **Where it's stored:** the imported contacts are saved only in Anarlog's local database on your device, and we keep no copy on our servers. To reach your device, they pass through our API and Nango, our integration provider, which handle them only to complete the import. Nango also stores the encrypted sign-in tokens that keep the connection working (see Section 7). Contact photos are loaded from Google's image servers when they're shown and aren't saved.
+To bring your contacts to your device, they pass through our API and through Nango, our integration provider. Nango processes them only on our behalf, to run the Google connection and complete the import.
+
+- **Where it's stored:** the imported contacts are saved only in Anarlog's local database on your device, and we keep no copy on our servers. Nango stores the encrypted sign-in tokens that keep the connection working (see Section 7). Contact photos are loaded from Google's image servers when they're shown and aren't saved.
 - **What it isn't used for:** imported contacts appear only on the Contacts page. Anarlog doesn't send them to AI features, Cloud Sync, shared notes, or the Cloud API, and doesn't match them to meeting participants.
-- **When it's deleted:** choosing `Disconnect` deletes the imported contacts from that device and then removes the connection. Contacts you added to Anarlog yourself stay. See Section 9.3 for other devices and connection records.
+- **When it's deleted:** choosing `Disconnect` deletes the imported contacts from that device and then removes the connection. Signing out of Anarlog also deletes them from that device. Contacts you added to Anarlog yourself stay. See Section 9.3 for other devices and connection records.
 
 The use of information received from Google Workspace APIs adheres to the [Google Workspace API User Data and Developer Policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy), including the Limited Use requirements.
 
@@ -199,7 +201,7 @@ Delete your account yourself from the Account page in the web app (`anarlog.so/a
 - **Shared notes** stay available until you stop sharing them or delete your account.
 - **Trial check hashes** (Section 3.2) are unlinked from your account when you delete it, kept for 12 months to prevent repeated trials, then deleted.
 - **Connected calendar data** is retained locally on your device. Disconnecting stops future access and removes the data from active calendar views after Anarlog refreshes, but underlying local records and event context already associated with notes may remain until you remove local Anarlog app data. When a connection is deleted, our integration provider makes it inaccessible immediately and permanently deletes its credentials and associated metadata after its default 31-day retention period. Before requesting account deletion, disconnect each connected calendar account and Google Contacts. If you cannot access the app, contact us so we can delete the connection for you.
-- **Imported Google contacts** stay on your device until you disconnect Google Contacts. Disconnecting deletes them from that device right away. Other devices where you imported them delete their copy the next time Anarlog is online there and checks the connection. Signing out hides them, and signing in with a different Anarlog account deletes them. The connection's credentials and metadata are deleted on the same schedule as calendar connections.
+- **Imported Google contacts** stay on your device until you disconnect Google Contacts, sign out of Anarlog, or sign in with a different Anarlog account there. If you disconnect on another device, Anarlog deletes them from this one the next time it confirms the connection is gone: it checks when it starts, when you open Contacts, and about once an hour while it's open, signed in, and online. Being offline or having an expired session doesn't delete them. Deleting your Anarlog account doesn't remove the Google connection or the sign-in tokens Nango stores for it, and may leave imported contacts on devices where you haven't signed out. Before you delete your account, disconnect Google Contacts and sign out on each device. After you disconnect, the connection's credentials and metadata are deleted on the same schedule as calendar connections.
 
 ### 9.4 Analytics controls
 
@@ -211,7 +213,7 @@ Delete your account yourself from the Account page in the web app (`anarlog.so/a
 
 You can choose which calendars Anarlog displays or disconnect an account from the Calendar sidebar. Disconnecting stops future access and syncs; it does not delete personal notes or memos you created. Follow our [connected calendar data instructions](https://docs.anarlog.so/calendar#manage-or-delete-connected-calendar-data) to manage calendars, disconnect an account, revoke provider access, or permanently remove locally retained calendar data. Permanently removing local calendar data currently requires removing all local Anarlog app data from that device.
 
-To disconnect Google Contacts, choose `Disconnect` under **Google Contacts** in the Contacts sidebar. You can also remove Anarlog's access from your [Google Account connections](https://myaccount.google.com/connections); Google may remove every permission you gave Anarlog there, including Google Calendar.
+To disconnect Google Contacts, choose `Disconnect` under **Google Contacts** in the Contacts sidebar. You can also remove Anarlog's access from your [Google Account connections](https://myaccount.google.com/connections); Google may remove every permission you gave Anarlog there, including Google Calendar. The two do different things. `Disconnect` deletes the imported contacts and Anarlog's connection, but Anarlog stays listed in your Google Account until you remove it there. Removing it there stops future syncs, but doesn't delete contacts already on your devices.
 
 ### 9.6 Third-party AI data-sharing controls
 

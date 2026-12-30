@@ -144,13 +144,27 @@ impl CloudServices {
     }
 
     pub fn integration_connections(&self) -> BoxFuture<'static, Result<Vec<serde_json::Value>>> {
-        let connections = self.integration_connections_with_account();
-        Box::pin(async move { Ok(connections.await?.1) })
+        let response = self.connections_response();
+        Box::pin(async move {
+            match response.await?.1["connections"].take() {
+                serde_json::Value::Array(connections) => Ok(connections),
+                _ => Err(failure("Malformed cloud response")),
+            }
+        })
     }
 
     pub fn integration_connections_with_account(
         &self,
     ) -> BoxFuture<'static, Result<(Arc<str>, Vec<serde_json::Value>)>> {
+        let response = self.connections_response();
+        Box::pin(async move {
+            let (account, response) = response.await?;
+            let connections = response["connections"].as_array().cloned();
+            Ok((account, connections.unwrap_or_default()))
+        })
+    }
+
+    fn connections_response(&self) -> BoxFuture<'static, Result<(Arc<str>, serde_json::Value)>> {
         let this = self.clone();
         Box::pin(async move {
             this.runtime
@@ -165,13 +179,7 @@ impl CloudServices {
                         .core
                         .api(&lease, Method::GET, "/nango/connections", None)
                         .await?;
-                    Ok((
-                        account,
-                        response["connections"]
-                            .as_array()
-                            .cloned()
-                            .unwrap_or_default(),
-                    ))
+                    Ok((account, response))
                 })?
                 .receive()
                 .await
@@ -447,6 +455,11 @@ impl CalendarAuth for CloudServices {
 }
 
 impl crate::product::integrations::Integrations for CloudServices {
+    fn signed_in(&self) -> crate::product::integrations::SignedIn {
+        let identity = self.identity();
+        (identity.generation, identity.account_id)
+    }
+
     fn connections(
         &self,
     ) -> BoxFuture<'static, Result<Vec<crate::product::integrations::Connection>>> {

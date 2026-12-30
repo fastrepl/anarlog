@@ -1347,6 +1347,10 @@ mod tests {
             Box::pin(async { Err(ServiceError::Closed) })
         }
 
+        fn signed_in(&self) -> crate::product::integrations::SignedIn {
+            Default::default()
+        }
+
         fn disconnect(
             &self,
             _: &'static str,

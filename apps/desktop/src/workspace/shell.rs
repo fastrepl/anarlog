@@ -1027,7 +1027,11 @@ impl WorkspaceView {
         if self.viewer == viewer {
             return;
         }
-        self.viewer = viewer.clone();
+        let previous = std::mem::replace(&mut self.viewer, viewer.clone());
+        self.google_contacts_cleanup = match (&viewer, previous) {
+            (None, Some(account)) => super::contacts::google::forget(&self.runtime, account, cx),
+            _ => super::contacts::google::clean_up(&self.runtime, viewer.clone(), cx),
+        };
         self.set_automation_client(None, cx);
         self.picker
             .update(cx, |picker, cx| picker.set_viewer(viewer.clone(), cx));
@@ -1044,8 +1048,6 @@ impl WorkspaceView {
         if let Some(contacts) = &self.contacts {
             contacts.update(cx, |contacts, cx| contacts.set_viewer(viewer.clone(), cx));
         }
-        self.google_contacts_cleanup =
-            viewer.map(|account| super::contacts::google::clean_up(&self.runtime, account, cx));
     }
 
     pub fn set_calendar_week_start(&mut self, week_start: u8, cx: &mut Context<Self>) {
@@ -1399,6 +1401,13 @@ impl WorkspaceView {
                     &contacts,
                     |this, _, event: &ContactsEvent, cx| match event {
                         ContactsEvent::Back => this.leave_overlay(cx),
+                        ContactsEvent::GoogleImported => {
+                            this.google_contacts_cleanup = super::contacts::google::clean_up(
+                                &this.runtime,
+                                this.viewer.clone(),
+                                cx,
+                            );
+                        }
                         ContactsEvent::OpenNote(id) => this.open_session(id.clone(), cx),
                         ContactsEvent::OpenSettings(page) => {
                             this.navigate(Navigate::Open(Route::settings(page), false), cx)
@@ -2280,6 +2289,88 @@ pub(super) mod tests {
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         (runtime, workspace, started, cx)
+    }
+
+    #[gpui::test]
+    fn imported_google_contacts_outlast_startup_and_leave_on_sign_out(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::Ordering;
+
+        use futures::executor::block_on;
+
+        use crate::{product::integrations::fake::FakeIntegrations, test_support::run_queued};
+
+        let fake = Arc::new(FakeIntegrations::default());
+        *fake.connections_error.lock().unwrap() =
+            Some(desktop_runtime::ServiceError::Failed("offline".into()));
+        cx.update(|cx| {
+            cx.set_global(crate::product::integrations::Installed(fake.clone()));
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        let set_viewer = |account: Option<&str>, window: &mut gpui::VisualTestContext| {
+            let account: Option<Arc<str>> = account.map(Arc::from);
+            {
+                let mut signed_in = fake.signed_in.lock().unwrap();
+                *signed_in = (signed_in.0 + 1, account.clone());
+            }
+            workspace.update(window, |view, cx| view.set_viewer(account, cx));
+            run_queued(window.executor(), &runtime);
+        };
+        let checks = || fake.connection_checks.load(Ordering::SeqCst);
+
+        set_viewer(Some("account-a"), window);
+        let idle = checks();
+        window
+            .executor()
+            .advance_clock(std::time::Duration::from_secs(24 * 60 * 60));
+        run_queued(window.executor(), &runtime);
+        assert_eq!((idle, checks()), (0, 0));
+        set_viewer(None, window);
+
+        block_on(
+            runtime
+                .submit(|services| async move {
+                    sqlx::raw_sql(
+                        "INSERT INTO local_google_contact_sources (account_id, connection_id, import_id)
+                           VALUES ('account-a', 'contacts-1', 'import');
+                         INSERT INTO local_google_contacts (id, account_id, name)
+                           VALUES ('1', 'account-a', 'Ada');
+                         INSERT INTO humans (id, name) VALUES ('grace', 'Grace');",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let count = |table: &str| {
+            block_on(
+                runtime
+                    .read_rows(format!("SELECT COUNT(*) AS n FROM {table}"), vec![])
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()[0]["n"]
+                .as_i64()
+                .unwrap()
+        };
+
+        set_viewer(None, window);
+        assert_eq!(count("local_google_contacts"), 1);
+        set_viewer(Some("account-a"), window);
+        assert!(checks() > 0);
+        assert_eq!(count("local_google_contacts"), 1);
+        set_viewer(None, window);
+        assert_eq!(count("local_google_contacts"), 0);
+        assert_eq!(count("humans WHERE id = 'grace'"), 1);
+        block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
