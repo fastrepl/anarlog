@@ -66,7 +66,7 @@ const REMOTELY_DELETED_MESSAGE: &str =
 const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your draft and composition are retained; resolve before saving.";
 const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
 const WATCH_STOPPED_MESSAGE: &str =
-    "This note stopped updating. Copy any unsaved text, then restart Anarlog.";
+    "This note stopped updating. Copy all its text to another app before you leave.";
 pub(crate) const FLUSH_NOT_READY: &str =
     "Finish composition and loading before flushing the editor";
 static SAVE_CONFLICTS: AtomicU64 = AtomicU64::new(1);
@@ -318,6 +318,7 @@ pub struct EditorPane {
     in_flight_external_reload: Option<ExternalRevision>,
     pub(super) watch_cancel: CancellationToken,
     watch_resume: Arc<tokio::sync::Notify>,
+    watch_stopped: bool,
     pub(super) link_input: Option<LinkEditor>,
     link_entered: Option<(std::time::Instant, std::time::Duration)>,
     toolbar: toolbar::FormatToolbar,
@@ -664,6 +665,7 @@ impl EditorPane {
             in_flight_external_reload: None,
             watch_cancel: CancellationToken::new(),
             watch_resume: Arc::default(),
+            watch_stopped: false,
             link_input: None,
             link_entered: None,
             toolbar: Default::default(),
@@ -1064,6 +1066,7 @@ impl EditorPane {
             in_flight_external_reload: None,
             watch_cancel,
             watch_resume,
+            watch_stopped: false,
             link_input: None,
             link_entered: None,
             toolbar: Default::default(),
@@ -2303,29 +2306,32 @@ impl EditorPane {
             Ok(DocumentWatchEvent::Absent { observed_seq }) => {
                 self.mark_remotely_deleted(observed_seq, cx)
             }
-            Err(error) => match &mut self.lifecycle {
-                DocumentLifecycle::Loading {
-                    pending_watch,
-                    watch_error,
-                } => {
-                    if !matches!(pending_watch, Some(PendingWatchUpdate::Deleted { .. })) {
-                        *watch_error = Some(error.clone());
+            Err(error) => {
+                self.watch_stopped = true;
+                match &mut self.lifecycle {
+                    DocumentLifecycle::Loading {
+                        pending_watch,
+                        watch_error,
+                    } => {
+                        if !matches!(pending_watch, Some(PendingWatchUpdate::Deleted { .. })) {
+                            *watch_error = Some(error.clone());
+                            self.warn_watch_stopped(&error);
+                        }
+                    }
+                    DocumentLifecycle::LoadFailed { .. }
+                    | DocumentLifecycle::Loaded(
+                        SyncState::RemotelyDeleted { .. }
+                        | SyncState::SaveError { .. }
+                        | SyncState::SaveConflict {
+                            remote: ConflictRemote::LoadFailed,
+                            ..
+                        },
+                    ) => {}
+                    _ => {
                         self.warn_watch_stopped(&error);
                     }
                 }
-                DocumentLifecycle::LoadFailed { .. }
-                | DocumentLifecycle::Loaded(
-                    SyncState::RemotelyDeleted { .. }
-                    | SyncState::SaveError { .. }
-                    | SyncState::SaveConflict {
-                        remote: ConflictRemote::LoadFailed,
-                        ..
-                    },
-                ) => {}
-                _ => {
-                    self.warn_watch_stopped(&error);
-                }
-            },
+            }
         }
     }
 
@@ -5673,6 +5679,7 @@ impl EditorPane {
         if let DocumentLifecycle::Loading { watch_error, .. } = &mut self.lifecycle {
             *watch_error = None;
         }
+        self.watch_stopped = false;
         if self.is_watch_stopped_message() {
             self.message.clear();
             if self.mergeable_external().is_some() {
@@ -5683,6 +5690,15 @@ impl EditorPane {
 
     pub(crate) fn is_watch_stopped_message(&self) -> bool {
         self.message.starts_with(WATCH_STOPPED_PREFIX)
+    }
+
+    pub(crate) fn may_hold_only_copy(&self) -> bool {
+        self.is_dirty()
+            || self.model.is_some() && (self.watch_stopped || self.is_remotely_deleted())
+    }
+
+    fn shows_message(&self) -> bool {
+        !self.message.is_empty() && (self.model.is_some() || !self.is_watch_stopped_message())
     }
 
     fn set_external_available_message(&mut self) {
@@ -7588,7 +7604,7 @@ impl Render for EditorPane {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.finish_drag(cx)),
             )
-            .when(!self.message.is_empty(), |container| {
+            .when(self.shows_message(), |container| {
                 let warning = self
                     .save_warning
                     .as_ref()

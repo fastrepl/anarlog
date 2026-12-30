@@ -11355,7 +11355,9 @@ fn a_note_that_stops_updating_says_what_to_do_until_a_failed_save_matters_more()
     use desktop_gpui::i18n;
     use gpui::accesskit::Live;
 
-    let stopped = "This note stopped updating. Copy any unsaved text, then restart Anarlog.";
+    let stopped = "This note stopped updating. Copy all its text to another app before you leave.";
+    let details = "Couldn't load the latest note details. Reopen this note to try again.";
+    let incomplete = "Some details of this note can't be shown.";
     let unsaved = "What you typed isn't saved yet. Copy it before you close Anarlog.";
     let warning = |app: &Harness, locale: &str, msgid: &str, tag: &str| {
         let (text, resolved) = i18n::tf_resolved_for(locale, msgid, &[]);
@@ -11381,9 +11383,16 @@ fn a_note_that_stops_updating_says_what_to_do_until_a_failed_save_matters_more()
         app.open(Route::Session(SessionId("stopped".into())));
         run_sql(
             &app,
+            "INSERT INTO session_participants (id, session_id, display_name)
+             VALUES ('unreadable', 'stopped', CAST(x'ff' AS TEXT));",
+        );
+        warning(&app, locale, details, tag);
+        run_sql(
+            &app,
             "UPDATE session_documents SET updated_at = CAST(x'ff' AS TEXT) WHERE id = 'stopped';",
         );
         warning(&app, locale, stopped, tag);
+        warning(&app, locale, incomplete, tag);
 
         run_sql(
             &app,
@@ -11394,8 +11403,23 @@ fn a_note_that_stops_updating_says_what_to_do_until_a_failed_save_matters_more()
         app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
         app.keys(&["h", "i"]);
         warning(&app, locale, unsaved, tag);
+        warning(&app, locale, incomplete, tag);
         let retry = i18n::t_for(locale, "Unsaved · Retry save");
         app.tree().find(Role::Button, &retry);
+
+        run_sql(
+            &app,
+            "DROP TRIGGER fail_text;
+             INSERT INTO sessions (id, title) VALUES ('blank', 'Blank');
+             INSERT INTO session_documents (id, session_id, kind, body_format, body)
+             VALUES ('blank', 'blank', 'note', 'prosemirror_json', hex(zeroblob(9000000)));
+             INSERT INTO session_participants (id, session_id, display_name)
+             VALUES ('unread', 'blank', CAST(x'ff' AS TEXT));",
+        );
+        app.open(Route::Session(SessionId("blank".into())));
+        warning(&app, locale, incomplete, tag);
+        let (stopped, _) = i18n::tf_resolved_for(locale, stopped, &[]);
+        assert!(app.tree().try_find(Role::Status, &stopped).is_none());
     }
 }
 
@@ -11625,6 +11649,89 @@ fn text_that_never_loads_is_not_shown_as_an_empty_draft() {
         );
         refused(main, "nodes", unknown);
     }
+}
+
+#[test]
+fn a_note_with_missing_details_says_to_reopen_it_only_when_no_text_would_be_lost() {
+    const REOPEN: &str = "Couldn't load the latest note details. Reopen this note to try again.";
+    const MISSING: &str = "Some details of this note can't be shown.";
+    const HOLD: &str = "CREATE TRIGGER hold_text BEFORE UPDATE ON session_documents
+         BEGIN SELECT RAISE(ABORT, 'held'); END;";
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    let shows = |what: &str, line: &str| {
+        app.until(what, |tree| {
+            let lines = tree
+                .root()
+                .items(Role::Status)
+                .into_iter()
+                .map(|status| status.label().to_owned())
+                .filter(|label| label == REOPEN || label == MISSING)
+                .collect::<Vec<_>>();
+            (!lines.is_empty() && lines.iter().all(|shown| shown == line)).then_some(())
+        })
+    };
+    let tab = |name: &str| app.press(app.tree().find(Role::Tab, name).id);
+    let write = || {
+        app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+        app.keys(&["h"]);
+    };
+    let retry = || {
+        app.until("the draft held back", |tree| {
+            tree.try_find(Role::Button, "Unsaved · Retry save")
+                .map(|retry| retry.id)
+        })
+    };
+
+    run_sql(
+        &app,
+        "INSERT INTO session_participants (id, session_id, display_name)
+         VALUES ('unreadable', 's-critique', CAST(x'ff' AS TEXT));",
+    );
+    shows("the failed details", REOPEN);
+
+    write();
+    shows("typing", MISSING);
+    shows("saved text", REOPEN);
+
+    run_sql(&app, HOLD);
+    write();
+    let save = retry();
+    tab("Memos");
+    shows("a failed save in another tab", MISSING);
+    run_sql(&app, "DROP TRIGGER hold_text;");
+    tab("Summary");
+    app.press(save);
+    shows("everything saved", REOPEN);
+
+    run_sql(
+        &app,
+        "INSERT INTO sessions (id, title, created_at)
+         VALUES ('unopened', 'Unopened', '2026-01-01T10:00:00.000Z');
+         INSERT INTO session_documents (id, session_id, kind, body_format, body)
+         VALUES ('unopened', 'unopened', 'note', 'prosemirror_json', '{');",
+    );
+    app.open(Route::Session(SessionId("unopened".into())));
+    run_sql(
+        &app,
+        "INSERT INTO session_participants (id, session_id, display_name)
+         VALUES ('unread', 'unopened', CAST(x'ff' AS TEXT));",
+    );
+    shows("text that never loaded", MISSING);
+    let date = app
+        .tree()
+        .root()
+        .items(Role::Button)
+        .into_iter()
+        .find(|button| button.label().ends_with("M"))
+        .unwrap()
+        .id;
+    app.press(date);
+    app.until("the failed Meeting info", |tree| {
+        let info = tree.try_find(Role::Group, "Meeting info")?;
+        let lines = info.items(Role::Status);
+        (!lines.is_empty()).then(|| assert_eq!(lines[0].label(), MISSING))
+    });
 }
 
 #[test]
@@ -12709,20 +12816,31 @@ fn the_tray_switch_keeps_focus_when_an_update_row_comes_or_goes() {
     } else {
         "Show in system tray"
     };
-    let switch = || app.tree().find(Role::Switch, name).id;
-    app.focus(switch());
-    for version in [Some("9.9.9"), None] {
-        app.app
-            .update(|cx| cx.set_global(ReadyUpdate(version.map(Into::into))));
-        app.settle();
+    let check = |tree: crate::tree::Tree, shown: bool| {
         assert_eq!(
-            app.tree()
-                .try_find(Role::Button, "Restart to Apply Update")
+            tree.try_find(Role::Button, "Restart to Apply Update")
                 .is_some(),
-            version.is_some()
+            shown
         );
-        assert_eq!(app.tree().focus, switch(), "{version:?}");
-    }
+        assert_eq!(
+            tree.focus,
+            tree.find(Role::Switch, name).id,
+            "row shown: {shown}"
+        );
+    };
+    app.focus(app.tree().find(Role::Switch, name).id);
+    let with_row = app.next_frame(|cx| {
+        cx.set_global(ReadyUpdate(Some("9.9.9".into())));
+        app.window
+            .update(cx, |_, _, cx| {
+                cx.spawn(async |this, cx| this.update(cx, |_, cx| cx.notify()))
+                    .detach()
+            })
+            .unwrap();
+    });
+    check(with_row, true);
+    app.settle();
+    check(app.tree(), false);
 }
 
 #[test]
