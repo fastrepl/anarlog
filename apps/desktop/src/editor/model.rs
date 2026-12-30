@@ -2337,6 +2337,14 @@ impl EditorModel {
             entry.before.replaced_title = false;
             entry.after.replaced_title = false;
         }
+        let erased = self.erased_composition.as_mut();
+        for composition in self
+            .composition
+            .iter_mut()
+            .chain(erased.map(|erased| &mut erased.composition))
+        {
+            composition.before.replaced_title = false;
+        }
     }
 
     pub fn atom_path(&self, position: usize, id: u64) -> Option<Vec<usize>> {

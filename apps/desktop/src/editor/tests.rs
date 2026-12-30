@@ -1098,6 +1098,34 @@ fn a_replaced_title_is_known_only_while_history_brings_it_back() {
 }
 
 #[test]
+fn cancelled_input_does_not_bring_a_forgotten_title_back() {
+    let heading = |text: &str| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
+    for erased in [false, true] {
+        let mut editor = fixture(
+            json!({"type":"doc","content":[heading("Old"), heading("New"),
+            {"type":"paragraph","content":[{"type":"text","text":"Body"}]}]}),
+        );
+        editor.document.added_title = editor.document.root.children.get(0).cloned();
+        editor.replace(1..4, "Old").unwrap();
+        editor.undo().unwrap();
+        assert_eq!(editor.remove_added_title("New"), Some(5));
+        editor.redo().unwrap();
+        assert!(editor.replaced_title().is_some());
+        let end = editor.document.units() - 1;
+        editor.compose(Some(end - 1..end), "x", 1..1).unwrap();
+        if erased {
+            editor.compose(None, "", 0..0).unwrap();
+        }
+        editor.forget_replaced_titles();
+        if erased {
+            editor.compose(Some(end - 1..end - 1), "x", 1..1).unwrap();
+        }
+        editor.undo().unwrap();
+        assert!(editor.replaced_title().is_none());
+    }
+}
+
+#[test]
 fn removing_an_added_title_keeps_the_edit_cursor_composition_and_undo() {
     let heading = |text: &str| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
     let body = |text: &str| json!({"type":"paragraph","content":[{"type":"text","text":text}]});

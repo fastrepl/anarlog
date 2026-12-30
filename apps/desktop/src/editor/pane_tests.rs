@@ -7036,6 +7036,100 @@ fn a_view_still_reaches_its_target_after_an_added_title_goes(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn the_view_and_an_open_link_stay_after_an_added_title_goes(cx: &mut TestAppContext) {
+    let heading = json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": "New"}]});
+    for (edits, finds) in [(false, false), (true, false), (true, true)] {
+        let lines = (0..80).map(|line| paragraph(&format!("line {line}.")));
+        let (fixture, cx) = fixture(cx, std::iter::once(heading.clone()).chain(lines).collect());
+        let editor = &fixture.editor;
+        block_on(editor.update(cx, |editor, _| editor.flush()))
+            .unwrap()
+            .unwrap();
+        settle(cx, |cx| {
+            !editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+        let line = |number: usize, cx: &mut VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                let document = &editor.model.as_ref().unwrap().document;
+                document.position_at_path(&[number]).unwrap() + 1
+            })
+        };
+        editor.update(cx, |editor, cx| {
+            editor.set_title("Old");
+            editor.model.as_mut().unwrap().document =
+                Document::parse_titled(editor.init.document.body.clone(), Some("Old")).unwrap();
+            cx.notify();
+        });
+        frame(cx);
+        let start = line(2, cx);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.focus.focus(window, cx);
+            let model = editor.model.as_mut().unwrap();
+            model.select(super::model::Selection {
+                anchor: start,
+                head: start + 4,
+            });
+            if edits {
+                editor.replace_text(Some(start + 6..start + 6), "!", cx);
+                let model = editor.model.as_mut().unwrap();
+                model.select(super::model::Selection {
+                    anchor: start,
+                    head: start + 4,
+                });
+            }
+        });
+        frame(cx);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.open_link_editor(window, cx);
+            editor.list.scroll_to(gpui::ListOffset {
+                item_ix: 40,
+                offset_in_item: px(3.),
+            });
+            cx.notify();
+        });
+        frame(cx);
+        editor.update(cx, |editor, cx| {
+            if finds {
+                editor.find("line 60.", FindOptions::default(), cx);
+            }
+            assert!(editor.follow_title("New", cx));
+        });
+        if finds {
+            let target = line(61, cx);
+            settle(cx, |cx| {
+                editor.read_with(cx, |editor, _| {
+                    let viewport = editor.viewport.unwrap();
+                    editor
+                        .layouts
+                        .values()
+                        .find_map(|layout| layout.bounds_for(target..target))
+                        .is_some_and(|bounds| viewport.contains(&bounds.center()))
+                })
+            });
+        } else {
+            for _ in 0..3 {
+                frame(cx);
+                cx.run_until_parked();
+            }
+            let top = editor.read_with(cx, |editor, _| editor.list.logical_scroll_top());
+            assert_eq!((top.item_ix, top.offset_in_item), (39, px(3.)));
+            editor.update_in(cx, |editor, window, cx| {
+                let input = editor.link_input.as_ref().unwrap().input.clone();
+                input.update(cx, |input, cx| {
+                    input.set_text("https://example.com".into(), cx)
+                });
+                editor.commit_link(window, cx);
+            });
+            assert!(
+                body(editor, cx)["content"][1]
+                    .to_string()
+                    .contains("https://example.com")
+            );
+        }
+    }
+}
+
+#[gpui::test]
 fn a_drag_and_an_image_resize_continue_after_an_added_title_goes(cx: &mut TestAppContext) {
     let heading = |text: &str| json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": text}]});
     let image = json!({"type": "image", "attrs": {"src": "https://example.com/a.png"}});

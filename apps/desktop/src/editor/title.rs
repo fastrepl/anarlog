@@ -76,6 +76,7 @@ pub fn first_line_title(body: &str) -> Option<String> {
 }
 
 pub(super) fn is_below_first_line(body: &str, title: &str) -> bool {
+    let title = title.trim();
     let Ok(document) = serde_json::from_str::<Value>(body) else {
         return false;
     };

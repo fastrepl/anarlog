@@ -548,7 +548,7 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::create(context, init, None, window, cx)
+        Self::create(context, init, None, false, window, cx)
     }
 
     pub fn titled(
@@ -558,7 +558,17 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::create(context, init, Some(title), window, cx)
+        Self::create(context, init, Some(title), false, window, cx)
+    }
+
+    pub fn titled_below_first_line(
+        context: LaneContext,
+        init: EditorInit,
+        title: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::create(context, init, Some(title), true, window, cx)
     }
 
     pub fn external(
@@ -717,6 +727,7 @@ impl EditorPane {
         context: LaneContext,
         init: EditorInit,
         title: Option<SharedString>,
+        title_below_first_line: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -815,7 +826,7 @@ impl EditorPane {
         .detach();
         let runtime = context.runtime.clone();
         let snapshot = init.document.clone();
-        let display_title = title.clone();
+        let display_title = title.clone().filter(|_| !title_below_first_line);
         let load = cx.background_executor().spawn(async move {
             let (snapshot, latest_on_load) =
                 if snapshot.observed_seq.is_none() && !snapshot.is_unsaved() {
@@ -1039,6 +1050,7 @@ impl EditorPane {
             placeholder: Some("Start writing...".into()),
             label: None,
             title,
+            title_below_first_line,
             title_date: None,
             mention: None,
             mention_results: MentionResults::default(),
@@ -1061,7 +1073,6 @@ impl EditorPane {
             preferred_x: None,
             ime_caret: None,
             viewport: None,
-            title_below_first_line: false,
             pending_reveal: None,
             rows_changed: false,
             clipboard_generation: 0,
@@ -2601,42 +2612,51 @@ impl EditorPane {
         self.title_below_first_line = false;
     }
 
-    pub fn set_title_below_first_line(&mut self, title: &str) {
-        self.set_title(title);
-        self.title_below_first_line = true;
-    }
-
     pub fn has_title_below_first_line(&self) -> bool {
         self.title_below_first_line
     }
 
-    pub fn first_line_above_title(&self, body: &str) -> Option<String> {
-        self.title
+    pub fn first_line_above_title(&self, body: &Arc<str>, format: &str) -> Option<String> {
+        let title = self
+            .title
             .as_deref()
-            .filter(|title| {
-                self.title_below_first_line && super::title::is_below_first_line(body, title)
-            })
-            .and_then(|_| super::title::first_line_title(body))
+            .filter(|_| self.title_below_first_line)?;
+        let body = conflict::stored_prosemirror(body.clone(), format).ok()?;
+        super::title::is_below_first_line(&body, title)
+            .then(|| super::title::first_line_title(&body))?
     }
 
-    fn title_above(&self, body: &str) -> Option<SharedString> {
+    pub fn saved_first_line(&self) -> Option<String> {
+        self.model
+            .as_ref()
+            .filter(|_| self.title_below_first_line && !self.is_dirty())
+            .and_then(|model| model.document.root.children.get(0))
+            .map(super::title::line_text)
+    }
+
+    fn title_above(&self, body: &Arc<str>, format: &str) -> Option<SharedString> {
         self.title
             .clone()
-            .filter(|_| self.first_line_above_title(body).is_none())
+            .filter(|_| self.first_line_above_title(body, format).is_none())
     }
 
     pub fn keep_first_line(&mut self, first: &str, title: &str) -> bool {
-        let stored = &self.init.document.body;
+        let stored = &self.init.document;
         if self.is_dirty()
-            || super::title::first_line_title(stored).as_deref() != Some(first)
-            || !super::title::is_below_first_line(stored, title)
+            || !conflict::stored_prosemirror(stored.body.clone(), &stored.body_format).is_ok_and(
+                |body| {
+                    super::title::first_line_title(&body).as_deref() == Some(first)
+                        && super::title::is_below_first_line(&body, title)
+                },
+            )
         {
             return false;
         }
         if let Some(model) = &mut self.model {
             model.document.added_title = None;
         }
-        self.set_title_below_first_line(title);
+        self.set_title(title);
+        self.title_below_first_line = true;
         true
     }
 
@@ -2679,6 +2699,8 @@ impl EditorPane {
             return false;
         }
         let dirty = self.is_dirty();
+        let adds_link = self.link_field_has_its_text();
+        let mut top = self.list.logical_scroll_top();
         let Some(mut model) = self.model.take() else {
             return false;
         };
@@ -2712,14 +2734,25 @@ impl EditorPane {
         model.document.original = self.init.document.body.clone();
         self.set_title(title);
         self.install_displayed_model_clean(model, cx);
-        if self.pending_reveal.is_some() {
+        let reveal = self.pending_reveal;
+        if dirty {
+            self.apply_edit(before, Ok(()), cx);
+        }
+        if top.item_ix == 0 {
+            top.offset_in_item = px(0.);
+        }
+        top.item_ix = top.item_ix.saturating_sub(1);
+        self.list.scroll_to(top);
+        self.pending_reveal = reveal;
+        if reveal.is_some() {
             self.reveal_caret();
         }
         if let Some(position) = self.find_center {
             self.center_on(position);
         }
-        if dirty {
-            self.apply_edit(before, Ok(()), cx);
+        let target = self.link_target();
+        if let Some(link) = self.link_input.as_mut().filter(|_| adds_link) {
+            link.target = target;
         }
         true
     }
@@ -3052,7 +3085,7 @@ impl EditorPane {
 
     fn shown_version(&self, body: &str, format: &str) -> Option<super::document::Document> {
         let body = conflict::stored_prosemirror(body.into(), format).ok()?;
-        let title = self.title_above(&body);
+        let title = self.title_above(&body, "prosemirror_json");
         let mut document = super::document::Document::parse_titled(body, title.as_deref()).ok()?;
         document.ensure_image_trailing_paragraphs();
         Some(document)
@@ -6248,7 +6281,7 @@ impl EditorPane {
             *ext = in_flight;
         }
         let body = normalize_stored_prosemirror(snapshot.body.clone());
-        let title = self.title_above(&body);
+        let title = self.title_above(&body, &snapshot.body_format);
         let job = cx.background_executor().spawn(async move {
             let mut document = Document::parse_titled(body, title.as_deref())?;
             document.ensure_image_trailing_paragraphs();

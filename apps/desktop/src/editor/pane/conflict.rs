@@ -222,7 +222,7 @@ impl EditorPane {
         format: Arc<str>,
         cx: &mut Context<Self>,
     ) -> Task<Result<Document, String>> {
-        let title = self.title_above(&body);
+        let title = self.title_above(&body, &format);
         cx.background_executor().spawn(async move {
             let body = stored_prosemirror(body, &format)?;
             Document::parse_titled(body, title.as_deref())
