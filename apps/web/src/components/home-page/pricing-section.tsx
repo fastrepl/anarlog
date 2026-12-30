@@ -137,7 +137,12 @@ function ProFeatures({ features }: { features: PlanFeature[] }) {
       <PlanFeatureList features={included} dense />
       <div className="border-color-subtle divide-y divide-[var(--color-border-subtle)] border-y">
         {Object.entries(groups).map(([title, items], index) => (
-          <details key={title} open={index === 0} className="group">
+          <details
+            key={title}
+            name="pro-features"
+            open={index === 0}
+            className="group"
+          >
             <summary className="text-fg flex cursor-pointer items-center justify-between py-3 text-sm font-medium [&::-webkit-details-marker]:hidden">
               {title}
               <CaretDown
