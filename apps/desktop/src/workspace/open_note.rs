@@ -8139,6 +8139,9 @@ mod tests {
             editor.read_with(cx, |editor, _| editor.is_loaded())
         });
         edit_summary(&editor, summary_body("Standup", "Typed here"), cx);
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| editor.has_failed_save())
+        });
         execute(&fixture.runtime, REMOVE_ELSEWHERE, vec![json!("earlier")]);
         settle(cx, |cx| {
             note.read_with(cx, |note, _| note.details.unstored.contains("earlier"))
