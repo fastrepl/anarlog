@@ -999,6 +999,15 @@ msgstr "Imaginem mutare"
 msgid "Change speaker"
 msgstr "Locutorem mutare"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Locutor: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Locutor {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Mutationes in hoc instrumento manent donec synchronizationem iterum incipias."
@@ -6104,8 +6113,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Aliquid male evenit. Exscribe textum nondum servatum, deinde Anarlog iterum incipe."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Haec nota renovari desiit. Exscribe textum nondum servatum, deinde Anarlog iterum incipe."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Haec nota renovari desiit. Exscribe totum textum in aliam app antequam notam relinquas."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -6134,6 +6143,10 @@ msgstr "Haec nota scrinium in hoc instrumento non habet."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Quae scripsisti nondum servata sunt. Exscribe ea antequam Anarlog claudas."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Nihil mutatum est, quia nimis multi gradus alius intra alium essent. Pauciores gradus adhibe, deinde iterum conare."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11097,6 +11110,14 @@ msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Schedae fixae limitem 64 KiB excedunt."
 
 #: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Schedae tuae fixae onerari non potuerunt. Index servatus legi non potest; itaque immutatus relictus est."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Schedae tuae fixae onerari non potuerunt. Anarlog iterum incipe ut denuo coneris."
+
+#: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
 msgstr "Schedae fixae limitem legendi excedunt; data servata retenta sunt."
 
@@ -11343,3 +11364,11 @@ msgstr "Vox clavem OpenRouter Intellegentiae solum cum openrouter.ai, eu.openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Administrator technologiae informationis Google Antigravity exstinxit."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Nexus"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Pauciora ostendere"

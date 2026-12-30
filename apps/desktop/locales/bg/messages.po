@@ -1187,6 +1187,15 @@ msgstr "Смяна на снимката"
 msgid "Change speaker"
 msgstr "Смяна на говорещия"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Говорещ: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Говорещ {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Промените остават на това устройство, докато не възобновите синхронизирането."
@@ -6491,8 +6500,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Нещо се обърка. Копирайте незапазения текст, след което рестартирайте Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Тази бележка вече не се актуализира. Копирайте незапазения текст, след което рестартирайте Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Тази бележка вече не се актуализира. Преди да излезете от нея, копирайте целия ѝ текст в друго приложение."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -6521,6 +6530,10 @@ msgstr "Тази бележка няма папка на това устройс
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Въведеното от вас още не е запазено. Копирайте го, преди да затворите Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Нищо не е променено, защото влагането щеше да е твърде дълбоко. Използвайте по-малко нива и опитайте отново."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -10719,6 +10732,14 @@ msgstr "Поставете кода за упълномощаване, за да
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Закачените раздели надвишават ограничението от 64 KiB."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Закачените ви раздели не можаха да бъдат заредени. Запазеният списък не може да бъде прочетен, затова е оставен без промяна."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Закачените ви раздели не можаха да бъдат заредени. Рестартирайте Anarlog, за да опитате отново."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
@@ -11518,3 +11539,11 @@ msgstr "„Глас“ споделя ключа за OpenRouter от „AI мо
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "ИТ администраторът ви е изключил Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Връзка"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Показване на по-малко"

@@ -665,7 +665,7 @@ fn insert_folder(path: &str, id: Option<&str>, expected: Option<u64>) -> Transac
     )
 }
 
-async fn ensure(executor: &DbExecutor, folder: &Target) -> Result<Value> {
+pub(super) async fn ensure(executor: &DbExecutor, folder: &Target) -> Result<Value> {
     if let Some(claim) = &folder.claim {
         let rows = executor
             .execute(

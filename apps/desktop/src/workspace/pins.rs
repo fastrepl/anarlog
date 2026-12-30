@@ -10,6 +10,8 @@ use super::navigation::Route;
 
 const SETTINGS_KEY: &str = "gpui_pinned_tabs";
 const MAX_BYTES: usize = 64 * 1024;
+const UNREADABLE: &str =
+    "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged.";
 
 #[derive(Clone)]
 pub struct Revision(Option<String>);
@@ -31,7 +33,7 @@ pub fn load(
         let raw = match shipping {
             Some(store) => crate::shipping_store::read(store, DESKTOP, PINNED_TABS).await?
                 .map(|value| value.as_str().filter(|raw| raw.len() <= MAX_BYTES).map(str::to_owned)
-                    .ok_or_else(|| ServiceError::Unsupported("Pinned tabs exceed the read limit; stored data retained.".into())))
+                    .ok_or_else(|| ServiceError::Unsupported(UNREADABLE.into())))
                 .transpose()?,
             None => {
                 let rows = services.executor.execute(
@@ -39,11 +41,11 @@ pub fn load(
                     vec![json!(MAX_BYTES), json!(SETTINGS_KEY)],
                 ).await.map_err(|error| ServiceError::Failed(error.to_string().into()))?;
                 rows.first().map(|row| row["value_json"].as_str().map(str::to_owned)
-                    .ok_or_else(|| ServiceError::Unsupported("Pinned tabs exceed the read limit; stored data retained.".into()))).transpose()?
+                    .ok_or_else(|| ServiceError::Unsupported(UNREADABLE.into()))).transpose()?
             }
         };
         let routes = raw.as_deref().map(decode).transpose()
-            .map_err(|error| ServiceError::Failed(format!("Pinned tabs are malformed; stored data retained: {error}").into()))?.unwrap_or_default();
+            .map_err(|_| ServiceError::Unsupported(UNREADABLE.into()))?.unwrap_or_default();
         Ok((Revision(raw), routes))
     })
 }
@@ -74,6 +76,28 @@ pub fn save(
         if !saved { return Err(ServiceError::Conflict); }
         Ok(Revision(Some(raw)))
     })
+}
+
+pub fn load_error(error: &ServiceError, cx: &gpui::App) -> (String, &'static str) {
+    let unreadable = match error {
+        ServiceError::Unsupported(_) => true,
+        ServiceError::Failed(message) => {
+            message.starts_with("store.json: ")
+                && message
+                    .trim_end_matches(|digit: char| digit.is_ascii_digit())
+                    .ends_with(" column ")
+        }
+        _ => false,
+    };
+    if unreadable {
+        crate::i18n::tf_resolved(UNREADABLE, &[], cx)
+    } else {
+        crate::i18n::with_reason(
+            error,
+            "Couldn't load your pinned tabs. Restart Anarlog to try again.",
+            cx,
+        )
+    }
 }
 
 pub fn save_error(error: &ServiceError, cx: &gpui::App) -> (String, &'static str) {

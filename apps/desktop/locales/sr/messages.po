@@ -1179,6 +1179,15 @@ msgstr "Промени фотографију"
 msgid "Change speaker"
 msgstr "Промени говорника"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Говорник: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Говорник {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Промене остају на овом уређају док не наставите синхронизацију."
@@ -9325,8 +9334,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Нешто није у реду. Копирајте несачувани текст, а затим поново покрените Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Ова белешка је престала да се ажурира. Копирајте несачувани текст, а затим поново покрените Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Ова белешка је престала да се ажурира. Копирајте сав њен текст у другу апликацију пре него што је напустите."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -9355,6 +9364,10 @@ msgstr "Ова белешка нема фасциклу на овом уређа
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Оно што сте унели још није сачувано. Копирајте то пре него што затворите Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ништа није промењено јер би угнежђеност била предубока. Користите мање нивоа, па покушајте поново."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -10114,6 +10127,14 @@ msgstr "Линк за Anarlog није важећи или није подржа
 #: src/application.rs
 msgid "Invalid deep link"
 msgstr "Линк за Anarlog није важећи"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Ваше закачене картице нису могле да се учитају. Сачувани списак не може да се прочита, па је остављен непромењен."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Ваше закачене картице нису могле да се учитају. Поново покрените Anarlog да бисте покушали поново."
 
 #: src/application.rs
 #: src/workspace/pins.rs
@@ -11510,3 +11531,11 @@ msgstr "Глас дели OpenRouter кључ из AI модела само са
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Ваш IT администратор је искључио Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Веза"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Прикажи мање"

@@ -1187,6 +1187,15 @@ msgstr "Mainīt fotoattēlu"
 msgid "Change speaker"
 msgstr "Mainīt runātāju"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Runātājs: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "{number}. runātājs"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Izmaiņas paliek šajā ierīcē, līdz atsāksiet sinhronizāciju."
@@ -9283,8 +9292,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Radās kļūda. Nokopējiet nesaglabāto tekstu un pēc tam restartējiet Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Šī piezīme vairs netiek atjaunināta. Nokopējiet nesaglabāto tekstu un pēc tam restartējiet Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Šī piezīme vairs netiek atjaunināta. Pirms izejat no piezīmes, nokopējiet visu tās tekstu citā lietotnē."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -9313,6 +9322,10 @@ msgstr "Šai piezīmei šajā ierīcē nav mapes."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Jūsu ierakstītais vēl nav saglabāts. Nokopējiet to, pirms aizverat Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Nekas netika mainīts, jo ligzdoto līmeņu būtu pārāk daudz. Izmantojiet mazāk līmeņu un mēģiniet vēlreiz."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -10922,6 +10935,14 @@ msgstr "Lai turpinātu, ielīmējiet autorizācijas kodu."
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Piespraustās cilnes pārsniedz 64 KiB ierobežojumu."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Neizdevās ielādēt jūsu piespraustās cilnes. Saglabāto sarakstu nevar nolasīt, tāpēc tas ir atstāts nemainīts."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Neizdevās ielādēt jūsu piespraustās cilnes. Lai mēģinātu vēlreiz, restartējiet Anarlog."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
@@ -11516,3 +11537,11 @@ msgstr "Balss izmanto sadaļas „Intelekts” OpenRouter atslēgu tikai ar open
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Jūsu IT administrators ir izslēdzis Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Saite"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Rādīt mazāk"

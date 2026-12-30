@@ -1143,6 +1143,15 @@ msgstr "फोटो बदला"
 msgid "Change speaker"
 msgstr "वक्ता बदला"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "वक्ता: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "वक्ता {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "तुम्ही सिंक पुन्हा सुरू करेपर्यंत बदल या डिव्हाइसवरच राहतात."
@@ -7685,8 +7694,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog अपडेट करणे आवश्यक आहे"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "ही नोट अपडेट होणे थांबले आहे. सेव्ह न झालेला मजकूर कॉपी करा, नंतर Anarlog रीस्टार्ट करा."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "ही नोट अपडेट होणे थांबले आहे. नोटमधून बाहेर पडण्यापूर्वी तिचा संपूर्ण मजकूर दुसऱ्या ॲपमध्ये कॉपी करा."
 
 #. Error shown in a summary, automation run line, chat bubble or chat tool row.
 #: src/workspace/automation_runner.rs
@@ -8628,6 +8637,10 @@ msgstr "या डिव्हाइसवर या नोटचे फोल�
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "तुम्ही टाइप केलेले अजून सेव्ह झालेले नाही. Anarlog बंद करण्यापूर्वी ते कॉपी करा."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "काहीही बदलले नाही, कारण त्यात खूप जास्त स्तर झाले असते. कमी स्तर वापरा आणि पुन्हा प्रयत्न करा."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -10137,6 +10150,14 @@ msgstr "पिन केलेले टॅब अजून सेव्ह ह�
 #: src/workspace/pins.rs src/application.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "पिन केलेले टॅब 64 KiB च्या मर्यादेपेक्षा मोठे आहेत."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "तुम्ही पिन केलेले टॅब लोड करता आले नाहीत. सेव्ह केलेली यादी वाचता येत नाही, त्यामुळे तिच्यात बदल केलेला नाही."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "तुम्ही पिन केलेले टॅब लोड करता आले नाहीत. पुन्हा प्रयत्न करण्यासाठी Anarlog रीस्टार्ट करा."
 
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/workspace/pins.rs src/application.rs
@@ -11856,3 +11877,11 @@ msgstr "व्हॉइस, इंटेलिजन्समधील OpenRoute
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "तुमच्या IT ॲडमिनने Google Antigravity बंद केले आहे."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "लिंक"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "कमी दाखवा"
