@@ -48,6 +48,11 @@ const INTEGRATION_DISPLAY: Record<
     description: "See upcoming events and link them to private notes",
     connectingHint: "Finish authorization with Google, then return to Anarlog",
   },
+  "google-contacts": {
+    name: "Google Contacts",
+    description: "See the people in your Google Contacts in Anarlog",
+    connectingHint: "Finish authorization with Google, then return to Anarlog",
+  },
   outlook: {
     name: "Outlook Calendar",
     description: "See upcoming events and link them to private notes",

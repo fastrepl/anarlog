@@ -44,6 +44,8 @@ export function ConnectFlow({
   const isGoogleCalendar = search.integration_id === "google-calendar";
   const isOutlookCalendar = search.integration_id === "outlook";
   const isConnectedCalendar = isGoogleCalendar || isOutlookCalendar;
+  const isGoogleContacts = search.integration_id === "google-contacts";
+  const showsDataDisclosure = isConnectedCalendar || isGoogleContacts;
   const skipConnectUI = usesHeadlessOAuth(search.integration_id);
   const [flow, send] = useConnectFlow();
 
@@ -241,7 +243,7 @@ export function ConnectFlow({
   };
 
   const isConnecting = flow.status === "connecting";
-  const consentProvider = isGoogleCalendar ? "Google" : "Microsoft";
+  const consentProvider = isOutlookCalendar ? "Microsoft" : "Google";
 
   return (
     <IntegrationPageLayout>
@@ -304,6 +306,23 @@ export function ConnectFlow({
         </ul>
       )}
 
+      {isGoogleContacts && !isConnecting && flow.status !== "success" && (
+        <ul className="flex list-disc flex-col gap-2 pl-5 text-left text-sm leading-6 text-neutral-600">
+          <li>
+            Read-only access — Anarlog can’t create, edit, or delete your Google
+            contacts.
+          </li>
+          <li>
+            Names, email addresses, companies, job titles, and photos are used
+            only to fill your contacts in Anarlog.
+          </li>
+          <li>
+            Data passes through Nango’s encrypted proxy and is stored only on
+            your device. It is never used for AI training or shared.
+          </li>
+        </ul>
+      )}
+
       {!sessionFailed && (flow.status === "idle" || sessionLoading) && (
         <IntegrationButton
           onClick={handleConnect}
@@ -315,13 +334,13 @@ export function ConnectFlow({
               aria-hidden="true"
             />
           )}
-          {isConnectedCalendar
+          {showsDataDisclosure
             ? `Continue to ${consentProvider}`
             : `Connect ${display.name}`}
         </IntegrationButton>
       )}
 
-      {isConnectedCalendar && !isConnecting && flow.status !== "success" && (
+      {showsDataDisclosure && !isConnecting && flow.status !== "success" && (
         <p className="text-xs text-neutral-500">
           Read our{" "}
           <a className="underline" href="/privacy">
@@ -330,9 +349,15 @@ export function ConnectFlow({
           and{" "}
           <a
             className="underline"
-            href="https://docs.anarlog.so/calendar#manage-or-delete-connected-calendar-data"
+            href={
+              isGoogleContacts
+                ? "https://docs.anarlog.so/contacts#import-google-contacts"
+                : "https://docs.anarlog.so/calendar#manage-or-delete-connected-calendar-data"
+            }
           >
-            calendar data instructions
+            {isGoogleContacts
+              ? "Google Contacts instructions"
+              : "calendar data instructions"}
           </a>
           .
         </p>
