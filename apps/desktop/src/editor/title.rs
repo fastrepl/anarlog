@@ -75,6 +75,10 @@ pub fn first_line_title(body: &str) -> Option<String> {
     }
 }
 
+pub(super) fn line_text(block: &NodeRef) -> String {
+    text(&block.value()).trim().to_owned()
+}
+
 pub(super) fn is_title(block: &NodeRef, title: &str) -> bool {
     block.kind() == "heading"
         && block.attr("level").and_then(Value::as_u64) == Some(1)

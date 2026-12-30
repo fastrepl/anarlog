@@ -2593,6 +2593,10 @@ impl EditorPane {
         self.title = Some(title.to_owned().into());
     }
 
+    pub fn replaced_title(&self) -> Option<String> {
+        self.model.as_ref()?.replaced_title()
+    }
+
     pub fn has_title(&self, title: &str) -> bool {
         self.title.as_deref() == Some(title)
     }
@@ -2631,9 +2635,17 @@ impl EditorPane {
             self.slash_dismissed.as_mut(),
             self.mention.as_mut().map(|menu| &mut menu.start),
             self.selected_image.as_mut().map(|(start, _)| start),
+            self.resize.as_mut().map(|resize| &mut resize.start),
+            self.pending_reveal.as_mut(),
+            self.find_center.as_mut(),
         ];
         for start in menus.into_iter().flatten() {
             *start = start.saturating_sub(removed);
+        }
+        if let EditorDragMode::Word(origin) | EditorDragMode::Block(origin) = &mut self.drag_mode {
+            let first = model.document.first_caret();
+            *origin = origin.start.saturating_sub(removed).max(first)
+                ..origin.end.saturating_sub(removed).max(first);
         }
         self.drop_cursor = None;
         if let Some(mapping) = model.last_mapping.take() {
@@ -2831,6 +2843,24 @@ impl EditorPane {
         let end = self.model.as_ref().unwrap().document.units();
         self.drop_cursor = Some(DropTarget::BlockBoundary(boundary.unwrap_or(end)));
         self.drop_files(&[file], window, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn replace_for_test(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) {
+        assert!(self.replace_text(Some(range), text, cx));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn redo_for_test(&mut self, cx: &mut Context<Self>) {
+        let model = self.model.as_mut().unwrap();
+        let before = model.revision;
+        let result = model.redo();
+        self.edited(before, result, cx);
     }
 
     #[cfg(test)]

@@ -6975,6 +6975,89 @@ fn a_note_too_large_to_follow_says_its_updates_stopped(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_drag_and_an_image_resize_continue_after_an_added_title_goes(cx: &mut TestAppContext) {
+    let heading = |text: &str| json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": text}]});
+    let image = json!({"type": "image", "attrs": {"src": "https://example.com/a.png"}});
+    let text = paragraph("alpha beta gamma");
+    for clicks in [2, 3] {
+        let (fixture, cx) = fixture(
+            cx,
+            vec![
+                heading("New"),
+                text.clone(),
+                image.clone(),
+                paragraph("End"),
+            ],
+        );
+        let editor = &fixture.editor;
+        let node = |index: usize, cx: &mut VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                let document = &editor.model.as_ref().unwrap().document;
+                (
+                    document.position_at_path(&[index]).unwrap(),
+                    document.root.children.get(index).unwrap().id,
+                )
+            })
+        };
+        block_on(editor.update(cx, |editor, _| editor.flush()))
+            .unwrap()
+            .unwrap();
+        settle(cx, |cx| {
+            !editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+        editor.update(cx, |editor, _| {
+            editor.set_title("Old");
+            editor.model.as_mut().unwrap().document =
+                Document::parse_titled(editor.init.document.body.clone(), Some("Old")).unwrap();
+        });
+        let (_, line) = node(2, cx);
+        let word = |bytes: std::ops::Range<usize>, cx: &mut VisualTestContext| {
+            settle(cx, |cx| {
+                editor.read_with(cx, |editor, _| editor.layouts.contains_key(&line))
+            });
+            editor.read_with(cx, |editor, _| {
+                editor.layouts[&line].byte_rects(bytes)[0].center()
+            })
+        };
+        let from = word(6..10, cx);
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: from,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: clicks,
+            first_mouse: false,
+        });
+        let (start, id) = node(3, cx);
+        editor.update(cx, |editor, cx| {
+            editor.image_container_widths.insert(id, px(800.));
+            editor.resize = Some(super::pane::ImageResize {
+                id,
+                start,
+                left: false,
+                origin: px(0.),
+                initial: px(400.),
+                max: px(800.),
+                width: px(400.),
+            });
+            assert!(editor.follow_title("New", cx));
+            editor.resize_move(px(100.), cx);
+            editor.resize_commit(cx);
+        });
+        assert_eq!(body(editor, cx)["content"][2]["attrs"]["editorWidth"], 63.);
+        frame(cx);
+        let to = word(11..16, cx);
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        let (start, _) = node(1, cx);
+        let selected = editor.read_with(cx, |editor, _| {
+            editor.model.as_ref().unwrap().selection.range()
+        });
+        let begin = if clicks == 2 { 7 } else { 1 };
+        assert_eq!(selected, start + begin..start + 17);
+    }
+}
+
+#[gpui::test]
 fn a_merge_is_not_applied_after_an_added_title_goes(cx: &mut TestAppContext) {
     let heading = json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": "New"}]});
     let (fixture, cx) = fixture(cx, vec![heading.clone(), paragraph("Body")]);

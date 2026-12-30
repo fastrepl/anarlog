@@ -118,6 +118,7 @@ pub struct EditorModel {
     history_bytes: usize,
     composition: Option<Composition>,
     erased_composition: Option<ErasedComposition>,
+    replaced_titles: Vec<NodeRef>,
     batch_cost: Option<usize>,
     last_input_rule: Option<InputRuleUndo>,
     typing: Option<Typing>,
@@ -140,6 +141,7 @@ impl EditorModel {
             history_bytes: 0,
             composition: None,
             erased_composition: None,
+            replaced_titles: Vec::new(),
             batch_cost: None,
             last_input_rule: None,
             typing: None,
@@ -2280,9 +2282,20 @@ impl EditorModel {
         };
         let mut current = self.checkpoint();
         strip(&mut current);
+        let replaced = super::title::line_text(&added);
         for entry in self.undo.iter_mut().chain(&mut self.redo) {
-            strip(&mut entry.before);
-            strip(&mut entry.after);
+            for checkpoint in [&mut entry.before, &mut entry.after] {
+                strip(checkpoint);
+                if let Some(first) = checkpoint.root.children.get(0)
+                    && !self
+                        .replaced_titles
+                        .iter()
+                        .any(|title| Arc::ptr_eq(title, first))
+                    && super::title::line_text(first) == replaced
+                {
+                    self.replaced_titles.push(first.clone());
+                }
+            }
         }
         if let Some(composition) = &mut self.composition {
             strip(&mut composition.before);
@@ -2300,6 +2313,14 @@ impl EditorModel {
             inserted: 0,
         });
         Some(units)
+    }
+
+    pub fn replaced_title(&self) -> Option<String> {
+        let first = self.document.root.children.get(0)?;
+        self.replaced_titles
+            .iter()
+            .any(|title| Arc::ptr_eq(title, first))
+            .then(|| super::title::line_text(first))
     }
 
     pub fn atom_path(&self, position: usize, id: u64) -> Option<Vec<usize>> {
