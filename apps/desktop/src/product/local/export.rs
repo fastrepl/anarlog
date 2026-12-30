@@ -378,6 +378,24 @@ fn typed_text(
         }
     };
     let is_blank_line = |space: &str| space.replace("\r\n", "\n").matches(['\r', '\n']).count() > 1;
+    let list_indent = format!("&#x20;{:64}", "");
+    let list_indent_size = list_indent.len();
+    let indent = if format == Format::Pdf && !marks.is_empty() && text.contains(['\r', '\n']) {
+        placeholder(names, list_indent)
+    } else {
+        String::new()
+    };
+    let has_empty_line = |space: &str| {
+        let space = space.replace("\r\n", "\n").replace('\r', "\n");
+        space.contains("\n\n")
+    };
+    let indented = |space: &str| {
+        if space.contains(['\r', '\n']) && !has_empty_line(space) {
+            format!("{space}{indent}")
+        } else {
+            space.to_owned()
+        }
+    };
     let mut parts: Vec<(&[Value], String)> = Vec::new();
     let mut push = |marks, text: &str| match parts.last_mut() {
         _ if text.is_empty() => {}
@@ -388,15 +406,19 @@ fn typed_text(
     let mut end = 0;
     for line in LINE.find_iter(&text) {
         let space = &text[end..line.start()];
-        if end == 0 {
-            push(edge(space), space);
+        if end == 0 && format == Format::Pdf && !links.is_empty() && !has_empty_line(space) {
+            push(&links, space);
+        } else if end == 0 {
+            push(edge(space), &indented(space));
         } else if is_blank_line(space) && !marks.is_empty() {
             let is_first = reopening.is_none();
             let (close, open, size) =
                 reopening.get_or_insert_with(|| reopen_format(&marks, first_name, names));
-            if is_first || *size <= *spare {
-                *spare = spare.saturating_sub(*size);
-                push(&marks, &format!("{close}{space}{open}"));
+            let gap = indented(space);
+            let size = *size + if gap == space { 0 } else { list_indent_size };
+            if is_first || size <= *spare {
+                *spare = spare.saturating_sub(size);
+                push(&marks, &format!("{close}{gap}{open}"));
             } else {
                 push(
                     &marks,
@@ -426,13 +448,23 @@ fn typed_text(
         end = line.end();
     }
     let space = &text[end..];
-    if end == 0 && !is_blank_line(space) {
+    if end == 0 && !links.is_empty() && !is_blank_line(space) {
         push(&links, space);
     } else {
         if end == 0 && !links.is_empty() {
             push(&links, &placeholder(names, "&nbsp;".into()));
         }
-        push(edge(space), space);
+        let continues = next.is_some_and(|next| {
+            let text = next["text"].as_str().unwrap_or_default();
+            let mut marks = next["marks"].as_array().into_iter().flatten();
+            !text.starts_with(['\r', '\n'])
+                || marks.any(|mark| mark["type"] == "link" || mark["type"] == "code")
+        });
+        if continues {
+            push(edge(space), &indented(space));
+        } else {
+            push(edge(space), space);
+        }
     }
     parts
         .into_iter()

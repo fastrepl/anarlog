@@ -3325,6 +3325,61 @@ fn exports_keep_links_whose_label_is_only_line_breaks() {
 }
 
 #[test]
+fn pdf_lists_stay_together_when_a_link_starts_or_ends_with_a_line_break() {
+    let root = tempfile::tempdir().unwrap();
+    let link = json!([{"type":"link","attrs":{"href":"https://example.invalid/guide"}}]);
+    let export_list = |name: &str, texts: [&str; 3]| {
+        let item = |content: Value, children: Vec<Value>| {
+            let mut blocks = vec![json!({"type":"paragraph","content":content})];
+            if !children.is_empty() {
+                blocks.push(json!({"type":"bulletList","content":children}));
+            }
+            json!({"type":"listItem","content":blocks})
+        };
+        let text = |text: &str| json!([{"type":"text","text":text}]);
+        let linked = json!([
+            {"type":"text","text":texts[0]},
+            {"type":"text","text":texts[1],"marks":link},
+            {"type":"text","text":texts[2]}
+        ]);
+        let nested = vec![
+            item(linked, vec![item(text("child"), vec![])]),
+            item(text("sibling"), vec![]),
+        ];
+        let list = json!({"type":"bulletList","content":[item(text("parent"), nested)]});
+        let mut meeting = data::parse("md", "Pasted", "").unwrap().remove(0);
+        meeting.documents[0]["body_format"] = json!("prosemirror_json");
+        meeting.documents[0]["body"] = json!(json!({"type":"doc","content":[list]}).to_string());
+        let options = ExportOptions {
+            format: Format::Pdf,
+            memo: true,
+            summary: false,
+            ..Default::default()
+        };
+        let path = root.path().join(name);
+        export::export(&meeting, &options, &path).unwrap();
+        fs::read(path).unwrap()
+    };
+
+    for (name, broken, spaced) in [
+        (
+            "start",
+            ["Read the", "\nguide", " first"],
+            ["Read the", " guide", " first"],
+        ),
+        (
+            "end",
+            ["Read the ", "guide\n", "first"],
+            ["Read the ", "guide", " first"],
+        ),
+    ] {
+        let broken = export_list(&format!("{name}-broken.pdf"), broken);
+        let spaced = export_list(&format!("{name}-spaced.pdf"), spaced);
+        assert!(broken == spaced, "line break at the {name} of the link");
+    }
+}
+
+#[test]
 fn storage_move_checks_containment_tampering_and_rolls_back_pointer() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");
