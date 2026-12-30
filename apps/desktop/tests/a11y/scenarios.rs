@@ -6391,8 +6391,7 @@ fn a_click_on_merge_in_a_scrolled_note_keeps_the_selection_for_the_next_typing()
     });
 }
 
-#[test]
-fn typing_after_a_merge_stays_in_the_draft_below_a_paragraph_added_elsewhere() {
+fn merged_below_a_paragraph_added_elsewhere(draft: &[&'static str]) -> Harness {
     const MERGE: &str = "Merge nonoverlapping remote changes";
     let app = Harness::start();
     run_sql(
@@ -6411,7 +6410,7 @@ fn typing_after_a_merge_stays_in_the_draft_below_a_paragraph_added_elsewhere() {
     app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
     app.keys(&["secondary-a", "left"]);
     app.keys(&["down"; 4]);
-    app.keys(&["M", "i", "n", "e"]);
+    app.keys(draft);
     app.until("the draft held back", |tree| {
         tree.try_find(Role::Button, "Unsaved · Retry save")
             .map(|_| ())
@@ -6436,12 +6435,37 @@ fn typing_after_a_merge_stays_in_the_draft_below_a_paragraph_added_elsewhere() {
             .is_none()
             .then_some(())
     });
+    app
+}
+
+#[test]
+fn typing_after_a_merge_stays_in_the_draft_below_a_paragraph_added_elsewhere() {
+    let app = merged_below_a_paragraph_added_elsewhere(&["M", "i", "n", "e"]);
     app.keys(&["O", "u", "r", "s"]);
     app.until("the typing in the draft", |_| {
         (folder_rows(
             &app,
             "SELECT id FROM session_documents WHERE id = 'hiring-summary'
                AND body LIKE '%\"Theirs\"%' AND body LIKE '%\"MineOursLine 4 %'",
+        )
+        .len()
+            == 1)
+            .then_some(())
+    });
+}
+
+#[test]
+fn a_dismissed_slash_menu_stays_closed_after_a_merge() {
+    let app = merged_below_a_paragraph_added_elsewhere(&[
+        "M", "i", "n", "e", "space", "/", "h", "escape",
+    ]);
+    assert!(app.tree().try_find(Role::ListBox, "Commands").is_none());
+    app.keys(&["enter"]);
+    app.until("the slash text on its own line", |_| {
+        (folder_rows(
+            &app,
+            "SELECT id FROM session_documents WHERE id = 'hiring-summary'
+               AND body LIKE '%\"Mine /h\"%'",
         )
         .len()
             == 1)

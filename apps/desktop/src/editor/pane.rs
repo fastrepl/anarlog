@@ -5540,6 +5540,10 @@ impl EditorPane {
                                 this.model = Some(model);
                                 this.brief_preview_base_model = None;
                                 this.reset_list(cx);
+                                if this.slash_dismissed.is_some() {
+                                    this.slash_dismissed =
+                                        this.find_slash().map(|menu| menu.start);
+                                }
                                 this.update_slash();
                                 this.update_mention(cx);
                                 this.adopt_document_snapshot(remote);
