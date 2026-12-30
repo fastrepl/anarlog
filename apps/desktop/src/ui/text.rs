@@ -243,7 +243,7 @@ impl TextBuffer {
         });
         self.text.replace_range(range.clone(), &text);
         if let Some(selection) = marked {
-            self.marked = Some(range.start..range.start + text.len());
+            self.marked = (!text.is_empty()).then(|| range.start..range.start + text.len());
             self.anchor = range.start + utf8(&text, selection.start);
             self.cursor = range.start + utf8(&text, selection.end);
         } else {
@@ -259,6 +259,9 @@ impl TextBuffer {
     }
 
     pub fn move_to(&mut self, offset: usize, extend: bool) {
+        if self.marked.is_none() {
+            self.unmark();
+        }
         self.cursor = offset;
         if !extend {
             self.anchor = offset;

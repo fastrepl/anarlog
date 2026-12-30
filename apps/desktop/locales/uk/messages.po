@@ -1758,6 +1758,15 @@ msgstr "Змінити фото"
 msgid "Change speaker"
 msgstr "Змінити мовця"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Мовець: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Мовець {number}"
+
 #: src/workspace/edit_review.rs
 msgid "Changes from chat"
 msgstr "Зміни з чату"
@@ -2899,8 +2908,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Щось пішло не так. Скопіюйте незбережений текст, а потім перезапустіть Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Ця нотатка перестала оновлюватися. Скопіюйте незбережений текст, а потім перезапустіть Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Ця нотатка перестала оновлюватися. Перш ніж вийти з неї, скопіюйте весь її текст в іншу програму."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11529,3 +11538,11 @@ msgstr "Розділ «Голос» використовує ключ OpenRouter
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Ваш ІТ-адміністратор вимкнув Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Посилання"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Показати менше"

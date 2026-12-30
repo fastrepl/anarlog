@@ -1193,6 +1193,15 @@ msgstr "Change photo"
 msgid "Change speaker"
 msgstr "Change speaker"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Speaker: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Speaker {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Changes stay on this device until you resume sync."
@@ -7737,8 +7746,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Something went wrong. Copy any unsaved text, then restart Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "This note stopped updating. Copy any unsaved text, then restart Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "This note stopped updating. Copy all its text to another app before you leave."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -8237,3 +8246,11 @@ msgstr "open this note"
 #: src/application/lock.rs
 msgid "show this note's folder"
 msgstr "show this note's folder"
+
+#: src/editor/pane/toolbar.rs
+msgid "Code"
+msgstr "Code"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"

@@ -1,4 +1,5 @@
 mod conflict;
+mod toolbar;
 
 use std::{
     cell::{Cell, RefCell},
@@ -46,13 +47,14 @@ use super::{
 use crate::{
     contracts::{EditorEvent, EditorInit, LaneContext},
     platform::spellcheck::SpellChecker,
+    product::trial::{KEY_REPEAT_DELAY, KEY_REPEAT_GAP},
     ui::{
         a11y::Accessible,
         caret::Caret,
         input::{InputEvent, TextInput, TitleDate, TitleToEditorAction},
         theme::theme,
     },
-    workspace::resource_list::{MenuItem, native_context_menu},
+    workspace::resource_list::{MenuItem, drawn_menu, native_context_menu},
 };
 
 const TOO_LARGE_TITLE: &str = "This text is too large to open.";
@@ -64,7 +66,7 @@ const REMOTELY_DELETED_MESSAGE: &str =
 const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your draft and composition are retained; resolve before saving.";
 const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
 const WATCH_STOPPED_MESSAGE: &str =
-    "This note stopped updating. Copy any unsaved text, then restart Anarlog.";
+    "This note stopped updating. Copy all its text to another app before you leave.";
 pub(crate) const FLUSH_NOT_READY: &str =
     "Finish composition and loading before flushing the editor";
 static SAVE_CONFLICTS: AtomicU64 = AtomicU64::new(1);
@@ -316,7 +318,10 @@ pub struct EditorPane {
     in_flight_external_reload: Option<ExternalRevision>,
     pub(super) watch_cancel: CancellationToken,
     watch_resume: Arc<tokio::sync::Notify>,
+    watch_stopped: bool,
     pub(super) link_input: Option<LinkEditor>,
+    link_entered: Option<(std::time::Instant, std::time::Duration)>,
+    toolbar: toolbar::FormatToolbar,
     attachment_service: Option<super::AttachmentService>,
     pub(super) attachment_epoch: u64,
     attachment_cancel: CancellationToken,
@@ -349,6 +354,7 @@ pub struct EditorPane {
     pub(super) spell_pending: HashMap<u64, SpellRowKey>,
     pub(super) spell_generation: u64,
     pub(super) spell_menu: Option<SpellMenu>,
+    pub(super) text_menu: Option<TextMenu>,
     a11y_layouts: Rc<RefCell<HashMap<u64, VisibleLayout>>>,
     a11y_scale: Rc<Cell<f32>>,
     pub(super) a11y_map: Rc<RefCell<super::accessibility::A11yEditorMap>>,
@@ -418,6 +424,7 @@ enum EditorDragMode {
 
 pub(super) struct LinkEditor {
     pub(super) input: Entity<TextInput>,
+    target: Option<(super::document::NodeRef, u64, super::model::Selection)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -471,15 +478,35 @@ pub(super) struct SpellMenu {
     pub(super) revision: u64,
     pub(super) word: String,
     pub(super) suggestions: Vec<String>,
-    pub(super) position: Point<Pixels>,
     pub(super) selected: usize,
 }
 
 impl SpellMenu {
-    pub(super) fn item_count(&self) -> usize {
-        self.suggestions.len() + 2
+    fn row_count(&self) -> usize {
+        self.suggestions.len().max(1) + 2
     }
 }
+
+#[derive(Clone)]
+pub(super) struct MenuTarget {
+    root: super::document::NodeRef,
+    revision: u64,
+    selection: Selection,
+}
+
+pub(super) struct TextMenu {
+    pub(super) target: MenuTarget,
+    pub(super) selected: Option<usize>,
+    pub(super) scroll: gpui::ScrollHandle,
+    position: Point<Pixels>,
+}
+
+const TEXT_ACTIONS: [(&str, &str); 4] = [
+    ("Cut", "x"),
+    ("Copy", "c"),
+    ("Paste", "v"),
+    ("Select All", "a"),
+];
 
 pub(super) struct ImageResize {
     pub(super) id: u64,
@@ -552,7 +579,7 @@ impl EditorPane {
             this.resize = None;
             this.dragging = false;
             this.drag_scroll = None;
-            this.spell_menu = None;
+            this.close_text_menu();
             this.dismiss_mention();
             cx.notify();
         })
@@ -638,7 +665,10 @@ impl EditorPane {
             in_flight_external_reload: None,
             watch_cancel: CancellationToken::new(),
             watch_resume: Arc::default(),
+            watch_stopped: false,
             link_input: None,
+            link_entered: None,
+            toolbar: Default::default(),
             attachment_service: None,
             attachment_epoch: 0,
             attachment_cancel: CancellationToken::new(),
@@ -671,6 +701,7 @@ impl EditorPane {
             spell_pending: HashMap::new(),
             spell_generation: 0,
             spell_menu: None,
+            text_menu: None,
             a11y_layouts: Rc::new(RefCell::new(HashMap::new())),
             a11y_scale: Rc::new(Cell::new(1.0)),
             a11y_map: Rc::new(RefCell::new(super::accessibility::A11yEditorMap::default())),
@@ -739,7 +770,7 @@ impl EditorPane {
             this.resize = None;
             this.dragging = false;
             this.drag_scroll = None;
-            this.spell_menu = None;
+            this.close_text_menu();
             this.dismiss_mention();
             this.maybe_load_deferred_external(cx);
             cx.notify();
@@ -1035,7 +1066,10 @@ impl EditorPane {
             in_flight_external_reload: None,
             watch_cancel,
             watch_resume,
+            watch_stopped: false,
             link_input: None,
+            link_entered: None,
+            toolbar: Default::default(),
             attachment_service: None,
             attachment_epoch: 0,
             attachment_cancel: CancellationToken::new(),
@@ -1068,6 +1102,7 @@ impl EditorPane {
             spell_pending: HashMap::new(),
             spell_generation: 0,
             spell_menu: None,
+            text_menu: None,
             a11y_layouts: Rc::new(RefCell::new(HashMap::new())),
             a11y_scale: Rc::new(Cell::new(1.0)),
             a11y_map: Rc::new(RefCell::new(super::accessibility::A11yEditorMap::default())),
@@ -1290,86 +1325,218 @@ impl EditorPane {
             .collect()
     }
 
-    fn open_spell_menu(
-        &mut self,
-        click: Point<Pixels>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.spell_menu = None;
-        if self.read_only {
-            return false;
-        }
-        let Some(layout) = self
-            .layouts
-            .values()
-            .find(|l| l.layout.bounds().contains(&click))
-            .cloned()
-        else {
-            return false;
-        };
-        let Some(byte) = layout.byte_at_point(click) else {
-            return false;
-        };
-        let misspellings = self.row_misspellings(layout.row.id);
-        let Some(word_bytes) = misspellings
+    fn misspelling_at(&self, layout: &VisibleLayout, byte: usize) -> Option<SpellMenu> {
+        let word_bytes = self
+            .row_misspellings(layout.row.id)
             .into_iter()
-            .find(|range| range.start <= byte && byte <= range.end)
-        else {
-            return false;
-        };
-        let Some((revision, root)) = self
-            .model
-            .as_ref()
-            .map(|model| (model.revision, model.document.root.clone()))
-        else {
-            return false;
-        };
-        let Some(word) = layout.row.text.get(word_bytes.clone()) else {
-            return false;
-        };
-        let word = word.to_owned();
+            .find(|range| range.start <= byte && byte <= range.end)?;
+        let word = layout.row.text.get(word_bytes.clone())?.to_owned();
         let doc_start = layout.block_start + layout.row.position(word_bytes.start);
         let doc_end = layout.block_start + layout.row.position(word_bytes.end);
-        let suggestions = self.spell_checker.suggestions(&word);
-        let position = if let Some(viewport) = self.viewport {
-            gpui::point(
-                (click.x - viewport.left())
-                    .max(px(8.))
-                    .min((viewport.size.width - px(228.)).max(px(8.))),
-                (click.y - viewport.top() + px(4.))
-                    .max(px(8.))
-                    .min((viewport.size.height - px(200.)).max(px(8.))),
-            )
-        } else {
-            gpui::point(px(12.), px(40.))
-        };
-        let menu = SpellMenu {
+        Some(SpellMenu {
             doc_range: doc_start..doc_end,
-            revision,
+            revision: self.model.as_ref()?.revision,
+            suggestions: self.spell_checker.suggestions(&word),
             word,
-            suggestions,
-            position,
             selected: 0,
-        };
-        let mut items: Vec<_> = menu
-            .suggestions
-            .iter()
-            .map(|suggestion| MenuItem::new(suggestion.clone()))
-            .collect();
-        if items.is_empty() {
-            items.push(MenuItem::new("No suggestions").disabled(true));
+        })
+    }
+
+    fn open_text_menu(
+        &mut self,
+        click: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.model.as_ref().is_none_or(EditorModel::composing) {
+            return false;
         }
-        items.push(MenuItem::new("Ignore Spelling").after_separator());
-        items.push(MenuItem::new("Add to Dictionary"));
-        let chosen = menu.clone();
-        if !native_context_menu(click, &items, window, cx, move |this, index, window, cx| {
-            this.choose_native_spelling(chosen, &root, index, window, cx)
-        }) {
-            self.spell_menu = Some(menu);
+        self.close_link_editor(window, cx);
+        let misspelling = self
+            .layouts
+            .values()
+            .find(|layout| layout.layout.bounds().contains(&click))
+            .and_then(|layout| self.misspelling_at(layout, layout.byte_at_point(click)?));
+        if let Some((position, wrap_end)) = self.hit_with_affinity(click)
+            && let Some(model) = &mut self.model
+        {
+            let selected = model.selection.range();
+            if selected.is_empty() || position < selected.start || position > selected.end {
+                model.select(Selection::caret(position));
+                self.wrap_end = wrap_end;
+                self.preferred_x = None;
+            }
+        }
+        self.selected_image = None;
+        self.focus.focus(window, cx);
+        Caret::reset_entity(&self.caret, cx);
+        let preselect = misspelling.is_some();
+        self.show_text_menu(click, misspelling, preselect, window, cx);
+        true
+    }
+
+    pub(super) fn open_text_menu_at_caret(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(model) = &self.model else {
+            return;
+        };
+        let head = model.normalize_endpoint(model.selection.head, true);
+        let layout = self.layout_for(head);
+        let misspelling = layout.and_then(|layout| {
+            self.misspelling_at(layout, layout.row.byte(head - layout.block_start)?)
+        });
+        let position = layout
+            .and_then(|layout| layout.caret_bounds(head, self.wrap_end))
+            .or(self.viewport)
+            .map_or_else(Point::default, |bounds| bounds.bottom_left());
+        self.show_text_menu(position, misspelling, true, window, cx);
+    }
+
+    fn show_text_menu(
+        &mut self,
+        position: Point<Pixels>,
+        misspelling: Option<SpellMenu>,
+        preselect: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target) = self.model.as_ref().map(|model| MenuTarget {
+            root: model.document.root.clone(),
+            revision: model.revision,
+            selection: model.selection,
+        }) else {
+            return;
+        };
+        self.dragging = false;
+        self.drag_scroll = None;
+        self.slash = None;
+        self.dismiss_mention();
+        let items = self.text_menu_items(misspelling.as_ref(), cx);
+        let native_target = target.clone();
+        let native_misspelling = misspelling.clone();
+        if native_context_menu(
+            position,
+            &items,
+            window,
+            cx,
+            move |this, index, window, cx| {
+                this.spell_menu = native_misspelling;
+                this.choose_from_text_menu(&native_target, index, window, cx)
+            },
+        ) {
+            self.close_text_menu();
+        } else {
+            self.spell_menu = misspelling;
+            self.text_menu = Some(TextMenu {
+                target,
+                selected: preselect
+                    .then(|| items.iter().position(|item| !item.disabled))
+                    .flatten(),
+                scroll: gpui::ScrollHandle::new(),
+                position,
+            });
         }
         cx.notify();
-        true
+    }
+
+    pub(super) fn close_text_menu(&mut self) {
+        self.spell_menu = None;
+        self.text_menu = None;
+    }
+
+    pub(super) fn text_menu_items(
+        &self,
+        misspelling: Option<&SpellMenu>,
+        cx: &App,
+    ) -> Vec<MenuItem> {
+        let editable = self.can_mutate_document();
+        let mut items = Vec::new();
+        if let Some(menu) = misspelling {
+            items.extend(
+                menu.suggestions
+                    .iter()
+                    .map(|word| MenuItem::new(word.clone()).disabled(!editable)),
+            );
+            if items.is_empty() {
+                items.push(MenuItem::new("No suggestions").disabled(true));
+            }
+            items.push(
+                MenuItem::new("Ignore Spelling")
+                    .after_separator()
+                    .disabled(!editable),
+            );
+            items.push(MenuItem::new("Add to Dictionary").disabled(!editable));
+        }
+        let selected = self
+            .model
+            .as_ref()
+            .is_some_and(|model| !model.selection.is_empty());
+        let [cut, copy, paste, select_all] =
+            TEXT_ACTIONS.map(|(label, _)| MenuItem::new(crate::i18n::t(label, cx)));
+        let cut = cut.disabled(!editable || !selected);
+        items.extend([
+            if misspelling.is_some() {
+                cut.after_separator()
+            } else {
+                cut
+            },
+            copy.disabled(!selected),
+            paste.disabled(!editable),
+            select_all,
+        ]);
+        items
+    }
+
+    pub(super) fn choose_from_text_menu(
+        &mut self,
+        target: &MenuTarget,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.text_menu = None;
+        cx.notify();
+        let misspelling = self.spell_menu.take();
+        let items = self.text_menu_items(misspelling.as_ref(), cx);
+        let unchanged = self.focus.is_rendered(window)
+            && self.menu_is_current(&target.root, cx)
+            && self.model.as_ref().is_some_and(|model| {
+                model.revision == target.revision && model.selection == target.selection
+            });
+        if items.get(index).is_none_or(|item| item.disabled) || !unchanged {
+            return;
+        }
+        let spelling_rows = misspelling.as_ref().map_or(0, SpellMenu::row_count);
+        if let Some(menu) = misspelling
+            && index < spelling_rows
+        {
+            self.choose_native_spelling(menu, &target.root, index, window, cx);
+            return;
+        }
+        let (_, key) = TEXT_ACTIONS[index - spelling_rows];
+        self.focus.focus(window, cx);
+        self.key(
+            &gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke {
+                    modifiers: gpui::Modifiers::secondary_key(cx),
+                    key: key.into(),
+                    key_char: None,
+                },
+                is_held: false,
+                prefer_character_input: false,
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn menu_is_current(&self, root: &super::document::NodeRef, cx: &App) -> bool {
+        use crate::application::lock;
+
+        lock::note_access(&self.init.session_id, cx) == lock::NoteAccess::Open
+            && self
+                .model
+                .as_ref()
+                .is_some_and(|model| Arc::ptr_eq(&model.document.root, root))
     }
 
     pub(super) fn choose_native_spelling(
@@ -1380,14 +1547,7 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use crate::application::lock;
-
-        if lock::note_access(&self.init.session_id, cx) != lock::NoteAccess::Open
-            || !self
-                .model
-                .as_ref()
-                .is_some_and(|model| Arc::ptr_eq(&model.document.root, root))
-        {
+        if !self.menu_is_current(root, cx) {
             return;
         }
         let placeholder = usize::from(menu.suggestions.is_empty());
@@ -2146,29 +2306,32 @@ impl EditorPane {
             Ok(DocumentWatchEvent::Absent { observed_seq }) => {
                 self.mark_remotely_deleted(observed_seq, cx)
             }
-            Err(error) => match &mut self.lifecycle {
-                DocumentLifecycle::Loading {
-                    pending_watch,
-                    watch_error,
-                } => {
-                    if !matches!(pending_watch, Some(PendingWatchUpdate::Deleted { .. })) {
-                        *watch_error = Some(error.clone());
+            Err(error) => {
+                self.watch_stopped = true;
+                match &mut self.lifecycle {
+                    DocumentLifecycle::Loading {
+                        pending_watch,
+                        watch_error,
+                    } => {
+                        if !matches!(pending_watch, Some(PendingWatchUpdate::Deleted { .. })) {
+                            *watch_error = Some(error.clone());
+                            self.warn_watch_stopped(&error);
+                        }
+                    }
+                    DocumentLifecycle::LoadFailed { .. }
+                    | DocumentLifecycle::Loaded(
+                        SyncState::RemotelyDeleted { .. }
+                        | SyncState::SaveError { .. }
+                        | SyncState::SaveConflict {
+                            remote: ConflictRemote::LoadFailed,
+                            ..
+                        },
+                    ) => {}
+                    _ => {
                         self.warn_watch_stopped(&error);
                     }
                 }
-                DocumentLifecycle::LoadFailed { .. }
-                | DocumentLifecycle::Loaded(
-                    SyncState::RemotelyDeleted { .. }
-                    | SyncState::SaveError { .. }
-                    | SyncState::SaveConflict {
-                        remote: ConflictRemote::LoadFailed,
-                        ..
-                    },
-                ) => {}
-                _ => {
-                    self.warn_watch_stopped(&error);
-                }
-            },
+            }
         }
     }
 
@@ -2469,7 +2632,7 @@ impl EditorPane {
     fn install_displayed_model_clean(&mut self, mut model: EditorModel, cx: &mut Context<Self>) {
         model.read_only = self.read_only;
         self.model = Some(model);
-        self.spell_menu = None;
+        self.close_text_menu();
         self.invalidate_spellcheck();
         self.projection.clear();
         self.list_count = self
@@ -2699,7 +2862,7 @@ impl EditorPane {
         self.pending_composition_publish = false;
         self.projection.clear();
         self.layouts.clear();
-        self.spell_menu = None;
+        self.close_text_menu();
         self.invalidate_spellcheck();
         self.apply_read_only(cx);
     }
@@ -3083,7 +3246,7 @@ impl EditorPane {
             self.placeholder = (!self.read_only).then(|| "Start writing...".into());
         }
         if self.read_only {
-            self.spell_menu = None;
+            self.close_text_menu();
         } else {
             self.publish_pending_composition(cx);
         }
@@ -3180,6 +3343,7 @@ impl EditorPane {
         if model.revision != before {
             self.brief_preview_base_model = None;
             self.spell_menu = None;
+            self.text_menu = None;
             if !self.comment_anchors.is_empty()
                 && let Some(mapping) = &model.last_mapping
             {
@@ -4788,6 +4952,7 @@ impl EditorPane {
             .child(
                 div()
                     .id(("image", id))
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     .role(gpui::Role::Image)
                     .aria_label(a11y_label)
                     .aria_selected(selected)
@@ -4825,7 +4990,6 @@ impl EditorPane {
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
                             this.selected_image = Some((start, id));
-                            this.spell_menu = None;
                             this.close_link_editor(window, cx);
                             this.focus.focus(window, cx);
                             this.dragging = false;
@@ -4961,6 +5125,7 @@ impl EditorPane {
                 Some(
                     div()
                         .id(("attachment", node.id))
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .my_1()
                         .rounded(crate::ui::theme::radius::LG)
                         .border_1()
@@ -5040,6 +5205,7 @@ impl EditorPane {
                     });
                 Some(
                     div()
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .my_1()
                         .rounded(crate::ui::theme::radius::LG)
                         .border_1()
@@ -5513,6 +5679,7 @@ impl EditorPane {
         if let DocumentLifecycle::Loading { watch_error, .. } = &mut self.lifecycle {
             *watch_error = None;
         }
+        self.watch_stopped = false;
         if self.is_watch_stopped_message() {
             self.message.clear();
             if self.mergeable_external().is_some() {
@@ -5523,6 +5690,15 @@ impl EditorPane {
 
     pub(crate) fn is_watch_stopped_message(&self) -> bool {
         self.message.starts_with(WATCH_STOPPED_PREFIX)
+    }
+
+    pub(crate) fn may_hold_only_copy(&self) -> bool {
+        self.is_dirty()
+            || self.model.is_some() && (self.watch_stopped || self.is_remotely_deleted())
+    }
+
+    fn shows_message(&self) -> bool {
+        !self.message.is_empty() && (self.model.is_some() || !self.is_watch_stopped_message())
     }
 
     fn set_external_available_message(&mut self) {
@@ -5947,7 +6123,7 @@ impl EditorPane {
                         .map(|journal| journal.rebase_if_clean(snapshot.clone()))
                     {
                         Some(RebaseOutcome::Rebased) => {
-                            this.spell_menu = None;
+                            this.close_text_menu();
                             this.invalidate_spellcheck();
                             this.list_count = document.root.children.render_blocks();
                             let mut model = EditorModel::new(document);
@@ -6049,7 +6225,10 @@ impl EditorPane {
         if index >= self.list_count
             && let Some(footer) = &self.footer
         {
-            return footer.clone().into_any_element();
+            return div()
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .child(footer.clone())
+                .into_any_element();
         }
         if let DocumentLifecycle::LoadFailed { too_large } = self.lifecycle {
             return self.load_failed_reason(too_large, window, cx);
@@ -6380,13 +6559,19 @@ impl EditorPane {
         cx.notify();
     }
 
+    fn finish_drag(&mut self, cx: &mut Context<Self>) {
+        self.drag_scroll = None;
+        if std::mem::take(&mut self.dragging) {
+            cx.notify();
+        }
+    }
+
     fn handle_drag_move(&mut self, event: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
         if !event
             .pressed_button
             .is_some_and(|button| button == MouseButton::Left)
         {
-            self.dragging = false;
-            self.drag_scroll = None;
+            self.finish_drag(cx);
             return;
         }
         if !self.dragging {
@@ -6519,11 +6704,8 @@ impl EditorPane {
             }
             return;
         };
-        let bottom = if self.rows_changed {
-            (viewport.bottom() - self.bottom_inset).max(viewport.top() + caret.size.height)
-        } else {
-            viewport.bottom()
-        };
+        let bottom =
+            (viewport.bottom() - self.bottom_inset).max(viewport.top() + caret.size.height);
         let distance = if caret.top() < viewport.top() {
             caret.top() - viewport.top()
         } else if caret.bottom() > bottom {
@@ -6565,6 +6747,10 @@ impl EditorPane {
         let sub_input = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::Submitted) {
                 this.commit_link(window, cx);
+                this.link_entered = this
+                    .link_input
+                    .is_none()
+                    .then(|| (cx.background_executor().now(), KEY_REPEAT_DELAY));
             }
         });
         let sub_blur = cx.on_blur(&focus_handle, window, |this, window, cx| {
@@ -6576,10 +6762,46 @@ impl EditorPane {
         });
         self.link_input = Some(LinkEditor {
             input,
+            target: self.link_target(),
             _subscriptions: vec![sub_input, sub_blur],
         });
         focus_handle.focus(window, cx);
         cx.notify();
+    }
+
+    pub(super) fn still_entering_link(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        cx: &Context<Self>,
+    ) -> bool {
+        let now = cx.background_executor().now();
+        self.link_entered = self
+            .link_entered
+            .filter(|(seen, repeats_within)| {
+                event.keystroke.key == "enter"
+                    && (event.is_held || now.duration_since(*seen) < *repeats_within)
+            })
+            .map(|_| (now, KEY_REPEAT_DELAY));
+        self.link_entered.is_some()
+    }
+
+    fn link_target(&self) -> Option<(super::document::NodeRef, u64, super::model::Selection)> {
+        self.model
+            .as_ref()
+            .filter(|_| !self.read_only)
+            .map(|model| (model.document.root.clone(), model.revision, model.selection))
+    }
+
+    fn link_field_has_its_text(&self) -> bool {
+        let opened_for = self
+            .link_input
+            .as_ref()
+            .and_then(|editor| editor.target.as_ref());
+        opened_for.zip(self.link_target().as_ref()).is_some_and(
+            |((root, revision, selection), (now, now_revision, now_selection))| {
+                Arc::ptr_eq(root, now) && revision == now_revision && selection == now_selection
+            },
+        )
     }
 
     pub(super) fn close_link_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -6592,6 +6814,9 @@ impl EditorPane {
     }
 
     pub(super) fn commit_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.link_field_has_its_text() {
+            return self.close_link_editor(window, cx);
+        }
         let Some(href) = self
             .link_input
             .as_ref()
@@ -6601,7 +6826,7 @@ impl EditorPane {
         };
         if let Some(model) = &mut self.model {
             let before = model.revision;
-            let result = model.set_link(&href);
+            let result = model.set_link(&toolbar::web_address(&href));
             if result.is_ok() {
                 self.link_input = None;
                 self.focus.focus(window, cx);
@@ -6615,6 +6840,9 @@ impl EditorPane {
     }
 
     pub(super) fn remove_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.link_field_has_its_text() {
+            return self.close_link_editor(window, cx);
+        }
         if let Some(model) = &mut self.model {
             let before = model.revision;
             let result = model.set_link("");
@@ -6835,44 +7063,40 @@ impl Render for EditorPane {
                 .values()
                 .find_map(|layout| layout.bounds_for(position..position))
         };
-        let popup_position = |anchor: Option<gpui::Bounds<Pixels>>,
-                              width: f32,
-                              height: f32,
-                              below: bool,
-                              gap: f32| {
-            if let (Some(anchor), Some(viewport)) = (anchor, self.viewport) {
-                let left = (anchor.left() - viewport.left())
-                    .max(px(8.))
-                    .min((viewport.size.width - px(width + 8.)).max(px(8.)));
-                let under = anchor.bottom() - viewport.top() + px(gap);
-                let above = anchor.top() - viewport.top() - px(height + gap);
-                let top = if below && under + px(height) < viewport.size.height {
-                    under
-                } else if above >= px(8.) {
-                    above
+        let popup_position =
+            |anchor: Option<gpui::Bounds<Pixels>>, width: f32, height: f32, gap: f32| {
+                if let (Some(anchor), Some(viewport)) = (anchor, self.viewport) {
+                    let left = (anchor.left() - viewport.left())
+                        .max(px(8.))
+                        .min((viewport.size.width - px(width + 8.)).max(px(8.)));
+                    let under = anchor.bottom() - viewport.top() + px(gap);
+                    let above = anchor.top() - viewport.top() - px(height + gap);
+                    let top = if under + px(height) < viewport.size.height {
+                        under
+                    } else if above >= px(8.) {
+                        above
+                    } else {
+                        under
+                    };
+                    gpui::point(left, top)
                 } else {
-                    under
-                };
-                gpui::point(left, top)
-            } else {
-                gpui::point(px(12.), px(40.))
-            }
-        };
+                    gpui::point(px(12.), px(40.))
+                }
+            };
         let trigger = self
             .slash
             .as_ref()
             .map(|menu| menu.start)
             .or(self.mention.as_ref().map(|menu| menu.start));
-        let menu_position =
-            popup_position(trigger.and_then(anchor_at).or(caret), 280., 256., true, 4.);
+        let menu_position = popup_position(trigger.and_then(anchor_at).or(caret), 280., 256., 4.);
         let slash_height = self.viewport.map_or(px(256.), |viewport| {
             (viewport.size.height - menu_position.y).clamp(px(64.), px(256.))
         });
-        let toolbar_position = popup_position(caret, 186., 36., false, 8.);
         self.prune_projection();
         self.layouts.clear();
         self.a11y_layouts.borrow_mut().clear();
         self.image_bounds.clear();
+        let format_toolbar = self.format_toolbar(window, cx);
         let colors = theme(window);
         let entity = cx.entity();
         let handler = entity.clone();
@@ -6898,6 +7122,7 @@ impl Render for EditorPane {
                     div()
                         .id("slash-menu")
                         .a11y_group(gpui::Role::ListBox, "Commands")
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .absolute()
                         .left(menu_position.x)
                         .top(menu_position.y)
@@ -6989,6 +7214,7 @@ impl Render for EditorPane {
                 div()
                     .id("mention-menu")
                     .a11y_group(gpui::Role::ListBox, "Mentions")
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                     .absolute()
                     .left(menu_position.x)
                     .top(menu_position.y)
@@ -7064,116 +7290,30 @@ impl Render for EditorPane {
                             .child(error)
                     }))
             });
-        let spell_popup = self.spell_menu.as_ref().map(|menu| {
-            let suggestion_count = menu.suggestions.len();
-            let ignore_ix = suggestion_count;
-            let learn_ix = suggestion_count + 1;
-            div()
-                .id("spell-menu")
-                .a11y_group(gpui::Role::Menu, "Spelling")
-                .absolute()
-                .left(menu.position.x)
-                .top(menu.position.y)
-                .min_w(px(180.))
-                .max_w(px(240.))
-                .p_1()
-                .rounded(crate::ui::theme::radius::LG)
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.popover)
-                .text_color(colors.popover_foreground)
-                .shadow_lg()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .when(menu.suggestions.is_empty(), |view| {
-                    view.child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .text_sm()
-                            .text_color(colors.muted_foreground)
-                            .child("No suggestions"),
-                    )
-                })
-                .children(
-                    menu.suggestions
-                        .iter()
-                        .enumerate()
-                        .map(|(index, suggestion)| {
-                            let choice = suggestion.clone();
-                            let press_choice = suggestion.clone();
-                            div()
-                                .id(("spell-suggestion", index))
-                                .a11y_menu_item(suggestion.clone())
-                                .a11y_press(cx, move |this, window, cx| {
-                                    this.apply_spell_suggestion(&press_choice, window, cx);
-                                })
-                                .h(px(28.))
-                                .px_3()
-                                .rounded(crate::ui::theme::radius::FULL)
-                                .flex()
-                                .items_center()
-                                .text_sm()
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .cursor_pointer()
-                                .when(index == menu.selected, |view| view.bg(colors.muted))
-                                .hover(|view| view.bg(colors.muted))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, window, cx| {
-                                        this.apply_spell_suggestion(&choice, window, cx);
-                                        cx.stop_propagation();
-                                    }),
-                                )
-                                .child(suggestion.clone())
-                        }),
-                )
-                .child(div().my_1().h(px(1.)).bg(colors.border))
-                .child(
-                    div()
-                        .id("spell-ignore")
-                        .a11y_menu_item("Ignore Spelling")
-                        .a11y_press(cx, |this, window, cx| this.ignore_spelling(window, cx))
-                        .h(px(28.))
-                        .px_3()
-                        .rounded(crate::ui::theme::radius::FULL)
-                        .flex()
-                        .items_center()
-                        .text_sm()
-                        .cursor_pointer()
-                        .when(menu.selected == ignore_ix, |view| view.bg(colors.muted))
-                        .hover(|view| view.bg(colors.muted))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, window, cx| {
-                                this.ignore_spelling(window, cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .child("Ignore Spelling"),
-                )
-                .child(
-                    div()
-                        .id("spell-learn")
-                        .a11y_menu_item("Add to Dictionary")
-                        .a11y_press(cx, |this, window, cx| this.learn_spelling(window, cx))
-                        .h(px(28.))
-                        .px_3()
-                        .rounded(crate::ui::theme::radius::FULL)
-                        .flex()
-                        .items_center()
-                        .text_sm()
-                        .cursor_pointer()
-                        .when(menu.selected == learn_ix, |view| view.bg(colors.muted))
-                        .hover(|view| view.bg(colors.muted))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, window, cx| {
-                                this.learn_spelling(window, cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .child("Add to Dictionary"),
-                )
+        let text_menu = self.text_menu.as_ref().map(|menu| {
+            let target = menu.target.clone();
+            drawn_menu(
+                div()
+                    .id("note-text-menu")
+                    .max_h(window.viewport_size().height - px(16.))
+                    .overflow_y_scroll()
+                    .track_scroll(&menu.scroll)
+                    .on_mouse_down_out(cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                        this.close_text_menu();
+                        if event.button == MouseButton::Left {
+                            cx.stop_propagation();
+                        }
+                        cx.notify();
+                    })),
+                menu.position,
+                self.text_menu_items(self.spell_menu.as_ref(), cx),
+                menu.selected,
+                colors,
+                cx.listener(move |this, index: &usize, window, cx| {
+                    this.choose_from_text_menu(&target, *index, window, cx)
+                }),
+                |_, _, _| {},
+            )
         });
         let weak_focus = cx.weak_entity();
         let weak_select = cx.weak_entity();
@@ -7320,13 +7460,23 @@ impl Render for EditorPane {
                         }
                     })
             })
-            .on_key_down(cx.listener(Self::key));
+            .on_key_down(cx.listener(Self::key))
+            .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| {
+                if event.keystroke.key == "enter"
+                    && let Some(entered) = &mut this.link_entered
+                {
+                    *entered = (cx.background_executor().now(), KEY_REPEAT_GAP);
+                }
+            }));
         let editor = if separate_title {
             container().child(document_input)
         } else {
             document_input
         };
         editor
+            .capture_any_mouse_down(cx.listener(|this, event, _, cx| {
+                this.ignore_repeat_of_refold(event, cx);
+            }))
             .on_drag_move(cx.listener(
                 |this, event: &gpui::DragMoveEvent<super::drop::SessionDrag>, _, cx| {
                     this.drag_over(event.event.position, event.bounds, false, false, cx)
@@ -7363,17 +7513,8 @@ impl Render for EditorPane {
                 )
             })
             .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                    if this.open_spell_menu(event.position, window, cx) {
-                        cx.stop_propagation();
-                    }
-                }),
-            )
-            .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                    this.spell_menu = None;
                     if this.link_input.is_some() {
                         this.close_link_editor(window, cx);
                     }
@@ -7457,19 +7598,13 @@ impl Render for EditorPane {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| {
-                    this.dragging = false;
-                    this.drag_scroll = None;
-                }),
+                cx.listener(|this, _, _, cx| this.finish_drag(cx)),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| {
-                    this.dragging = false;
-                    this.drag_scroll = None;
-                }),
+                cx.listener(|this, _, _, cx| this.finish_drag(cx)),
             )
-            .when(!self.message.is_empty(), |container| {
+            .when(self.shows_message(), |container| {
                 let warning = self
                     .save_warning
                     .as_ref()
@@ -7525,228 +7660,6 @@ impl Render for EditorPane {
                     ))
                 },
             )
-            .when(
-                {
-                    let has_selection = self
-                        .model
-                        .as_ref()
-                        .is_some_and(|model| !model.selection.is_empty() && !model.composing());
-                    has_selection
-                        && (!self.read_only
-                            || (self.can_comment
-                                && self.capture_selection_comment_anchor().is_some()))
-                },
-                |view| {
-                    let active = |kind: &str| {
-                        self.model
-                            .as_ref()
-                            .is_some_and(|model| model.mark_active(kind))
-                    };
-                    let can_comment_selection =
-                        self.can_comment && self.capture_selection_comment_anchor().is_some();
-                    let read_only =
-                        self.read_only || crate::ui::a11y::is_window_input_blocked(window, cx);
-                    let supports_underline = self.supports_mark("underline");
-                    view.child(gpui::deferred(
-                        div()
-                            .id("format-toolbar")
-                            .a11y_group(gpui::Role::Toolbar, "Format selection")
-                            .absolute()
-                            .left(toolbar_position.x)
-                            .top(toolbar_position.y)
-                            .flex()
-                            .items_center()
-                            .gap(px(2.))
-                            .p_1()
-                            .rounded(crate::ui::theme::radius::FULL)
-                            .border_1()
-                            .border_color(colors.border)
-                            .bg(colors.popover)
-                            .shadow_lg()
-                            .when(!read_only, |bar| {
-                                bar.children(
-                                    [
-                                        ("bold", "editor/TextBoldIcon.svg", "Bold"),
-                                        ("italic", "editor/TextItalicIcon.svg", "Italic"),
-                                        ("underline", "editor/TextUnderlineIcon.svg", "Underline"),
-                                        (
-                                            "strike",
-                                            "editor/TextStrikethroughIcon.svg",
-                                            "Strikethrough",
-                                        ),
-                                        ("code", "editor/CodeIcon.svg", "Code"),
-                                        ("highlight", "editor/HighlighterIcon.svg", "Highlight"),
-                                    ]
-                                    .into_iter()
-                                    .filter(move |(kind, _, _)| {
-                                        supports_underline || *kind != "underline"
-                                    })
-                                    .map(
-                                        |(kind, icon, label)| {
-                                            let on = active(kind);
-                                            div()
-                                                .id(kind)
-                                                .a11y_button(label)
-                                                .aria_toggled(crate::ui::a11y::toggled(on))
-                                                .a11y_press(cx, move |this, _, cx| {
-                                                    if let Some(model) = &mut this.model {
-                                                        let before = model.revision;
-                                                        let result = model.toggle_mark(kind);
-                                                        this.edited(before, result, cx);
-                                                    }
-                                                })
-                                                .group(kind)
-                                                .size(px(28.))
-                                                .rounded(crate::ui::theme::radius::FULL)
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .cursor_pointer()
-                                                .when_else(
-                                                    on,
-                                                    |view| view.bg(colors.primary),
-                                                    |view| {
-                                                        view.hover(|style| style.bg(colors.accent))
-                                                    },
-                                                )
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(move |this, _, _, cx| {
-                                                        if let Some(model) = &mut this.model {
-                                                            let before = model.revision;
-                                                            let result = model.toggle_mark(kind);
-                                                            this.edited(before, result, cx);
-                                                        }
-                                                        cx.stop_propagation();
-                                                    }),
-                                                )
-                                                .child(
-                                                    gpui::svg()
-                                                        .path(icon)
-                                                        .size(px(16.))
-                                                        .text_color(if on {
-                                                            colors.primary_foreground
-                                                        } else {
-                                                            colors.muted_foreground
-                                                        })
-                                                        .when(!on, |svg| {
-                                                            svg.group_hover(kind, |style| {
-                                                                style.text_color(
-                                                                    colors.accent_foreground,
-                                                                )
-                                                            })
-                                                        }),
-                                                )
-                                        },
-                                    ),
-                                )
-                            })
-                            .when(can_comment_selection && !read_only, |bar| {
-                                bar.child(div().mx_1().w(px(1.)).h(px(18.)).bg(colors.border))
-                            })
-                            .when(can_comment_selection, |bar| {
-                                bar.child(
-                                    div()
-                                        .id("comment-selection")
-                                        .a11y_button("Comment")
-                                        .a11y_press(cx, |this, _, cx| {
-                                            this.request_comment_on_selection(cx);
-                                        })
-                                        .h(px(28.))
-                                        .px(px(10.))
-                                        .rounded(crate::ui::theme::radius::FULL)
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(4.))
-                                        .cursor_pointer()
-                                        .text_xs()
-                                        .text_color(colors.popover_foreground)
-                                        .hover(|style| style.bg(colors.accent))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.request_comment_on_selection(cx);
-                                                cx.stop_propagation();
-                                            }),
-                                        )
-                                        .child(
-                                            gpui::svg()
-                                                .path("editor/QuotesIcon.svg")
-                                                .size(px(14.))
-                                                .text_color(colors.muted_foreground),
-                                        )
-                                        .child("Comment"),
-                                )
-                            }),
-                    ))
-                },
-            )
-            .when_some(
-                self.link_input.as_ref().map(|editor| editor.input.clone()),
-                |view, input| {
-                    view.child(
-                        div()
-                            .id("link-editor")
-                            .a11y_group(gpui::Role::Group, "Link")
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .p_2()
-                            .rounded(crate::ui::theme::radius::LG)
-                            .border_1()
-                            .border_color(colors.border)
-                            .bg(colors.popover)
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_key_down(cx.listener(
-                                |this, event: &gpui::KeyDownEvent, window, cx| {
-                                    if event.keystroke.key == "escape" {
-                                        this.close_link_editor(window, cx);
-                                        cx.stop_propagation();
-                                    }
-                                },
-                            ))
-                            .child(div().flex_1().min_w_0().child(input))
-                            .child(
-                                div()
-                                    .id("save-link")
-                                    .a11y_button("Apply")
-                                    .a11y_press(cx, |this, window, cx| this.commit_link(window, cx))
-                                    .px_3()
-                                    .py_1()
-                                    .rounded(crate::ui::theme::radius::FULL)
-                                    .text_sm()
-                                    .cursor_pointer()
-                                    .child("Apply")
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, window, cx| {
-                                            this.commit_link(window, cx);
-                                            cx.stop_propagation();
-                                        }),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("remove-link")
-                                    .a11y_button("Remove")
-                                    .a11y_press(cx, |this, window, cx| this.remove_link(window, cx))
-                                    .px_3()
-                                    .py_1()
-                                    .rounded(crate::ui::theme::radius::FULL)
-                                    .text_sm()
-                                    .cursor_pointer()
-                                    .child("Remove")
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, window, cx| {
-                                            this.remove_link(window, cx);
-                                            cx.stop_propagation();
-                                        }),
-                                    ),
-                            ),
-                    )
-                },
-            )
             .when(self.shows_retry_save(), |container| {
                 container.child(crate::chat::note_width(
                     div().flex().child(
@@ -7795,6 +7708,14 @@ impl Render for EditorPane {
                     .flex_1()
                     .min_h_0()
                     .w_full()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                            if this.open_text_menu(event.position, window, cx) {
+                                cx.stop_propagation();
+                            }
+                        }),
+                    )
                     .child(
                         list(self.list.clone(), move |index, window, cx| {
                             let block =
@@ -7860,9 +7781,8 @@ impl Render for EditorPane {
                                         window.on_mouse_event(
                                             move |_: &gpui::MouseUpEvent, phase, _, cx| {
                                                 if phase == DispatchPhase::Bubble {
-                                                    drag_up.update(cx, |this, _| {
-                                                        this.dragging = false;
-                                                        this.drag_scroll = None;
+                                                    drag_up.update(cx, |this, cx| {
+                                                        this.finish_drag(cx)
                                                     });
                                                 }
                                             },
@@ -7873,11 +7793,12 @@ impl Render for EditorPane {
                         )
                         .absolute()
                         .inset_0(),
-                    ),
+                    )
+                    .children(format_toolbar),
             )
             .children(menu.map(gpui::deferred))
             .children(mentions.map(gpui::deferred))
-            .children(spell_popup.map(gpui::deferred))
+            .children(text_menu)
             .child(
                 canvas(
                     move |_, _, _| (),

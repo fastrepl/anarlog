@@ -1639,6 +1639,82 @@ fn list_split_indent_and_outdent_keep_identity_and_ordered_start() {
 }
 
 #[test]
+fn outdent_drops_only_a_plain_parent_item_it_left_without_content() {
+    let paragraph = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let item = |content: Vec<Value>| json!({"type":"listItem","content":content});
+    let numbered = |start, content: Vec<Value>| json!({"type":"orderedList","attrs":{"start":start},"content":content});
+    let around = |rows: Vec<Value>| {
+        let mut content = vec![item(vec![paragraph("above")])];
+        content.extend(rows);
+        content.push(item(vec![paragraph("below")]));
+        json!({"type":"doc","content":[numbered(3, content)]})
+    };
+    let next = || numbered(1, vec![item(vec![paragraph("next")])]);
+    let rows = || {
+        numbered(
+            1,
+            vec![item(vec![paragraph("row")]), item(vec![paragraph("next")])],
+        )
+    };
+    let lifted = item(vec![paragraph("row"), next()]);
+    let blank = json!({"type":"paragraph"});
+    let labelled =
+        |content: Vec<Value>| json!({"type":"listItem","attrs":{"label":"kept"},"content":content});
+    for (parent, path, expected) in [
+        (
+            item(vec![rows()]),
+            vec![0, 1, 0, 0, 0],
+            vec![lifted.clone()],
+        ),
+        (
+            item(vec![blank.clone(), rows()]),
+            vec![0, 1, 1, 0, 0],
+            vec![item(vec![blank]), lifted.clone()],
+        ),
+        (
+            labelled(vec![rows()]),
+            vec![0, 1, 0, 0, 0],
+            vec![labelled(vec![]), lifted],
+        ),
+    ] {
+        let original = around(vec![parent]);
+        let row = expected.len();
+        let expected = around(expected);
+        for command in [
+            (|editor| editor.indent_list(true)) as fn(&mut EditorModel) -> Result<(), String>,
+            |editor| editor.toggle_list("orderedList"),
+        ] {
+            let mut editor = fixture(original.clone());
+            editor.select(Selection::caret(caret_at(&editor, &path, 2)));
+            command(&mut editor).unwrap();
+            assert_eq!(editor.document.root.value(), expected);
+            assert_eq!(
+                editor.selection,
+                Selection::caret(caret_at(&editor, &[0, row, 0], 2))
+            );
+            editor.undo().unwrap();
+            assert_eq!(editor.document.root.value(), original);
+        }
+    }
+    let task = |id, content: Vec<Value>| {
+        json!({"type":"taskItem","attrs":{
+            "taskId":id,"taskItemId":id,"status":"done","checked":true
+        },"content":content})
+    };
+    let tasks = |content: Vec<Value>| json!({"type":"taskList","content":content});
+    let child = task("child", vec![paragraph("row")]);
+    let mut editor = fixture(json!({"type":"doc","content":[
+        tasks(vec![task("parent", vec![tasks(vec![child.clone()])])])
+    ]}));
+    editor.select(Selection::caret(caret_at(&editor, &[0, 0, 0, 0, 0], 2)));
+    editor.indent_list(true).unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"],
+        json!([tasks(vec![task("parent", vec![]), child])])
+    );
+}
+
+#[test]
 fn code_block_exit_and_readonly_protection() {
     let mut editor = model("code\n");
     editor.set_block("codeBlock", None).unwrap();
@@ -2015,6 +2091,48 @@ fn a_refused_edit_keeps_the_typing_style_and_the_undoable_shortcut() {
             .unwrap()
             .contains(r#""text":"> ""#)
     );
+}
+
+#[test]
+fn text_refused_after_an_erased_composition_leaves_the_keys_working() {
+    let quoted = (0..61).fold(
+        json!({"type":"paragraph"}),
+        |block, _| json!({"type":"blockquote","content":[block]}),
+    );
+    let mut editor = fixture(json!({"type":"doc","content":[quoted]}));
+    editor.move_document_boundary(true, false);
+    editor.compose(None, "ㅎ", 1..1).unwrap();
+    editor.compose(None, "", 0..0).unwrap();
+    editor.toggle_mark("bold").unwrap();
+    editor.compose(None, "ㅎ", 1..1).unwrap_err();
+    assert!(!editor.composing());
+    editor.compose(None, "ㅎ", 1..1).unwrap_err();
+    editor
+        .type_text(editor.selection.range(), "한")
+        .unwrap_err();
+    assert!(!editor.composing());
+
+    let quoted = (0..61).fold(
+        json!({"type":"paragraph","content":[{"type":"text","text":"old"}]}),
+        |block, _| json!({"type":"blockquote","content":[block]}),
+    );
+    let mut editor = fixture(json!({"type":"doc","content":[quoted]}));
+    editor.move_document_boundary(false, false);
+    editor.move_document_boundary(true, true);
+    let selected = editor.selection;
+    let before = editor.document.serialize().unwrap();
+    editor.compose(None, "ㅎ", 1..1).unwrap();
+    editor.compose(None, "", 0..0).unwrap();
+    editor.toggle_mark("bold").unwrap();
+    editor.compose(None, "ㅎ", 1..1).unwrap_err();
+    editor.compose(None, "", 0..0).unwrap();
+    editor
+        .type_text(editor.selection.range(), "한")
+        .unwrap_err();
+    assert!(!editor.composing());
+    editor.undo().unwrap();
+    assert_eq!(editor.document.serialize().unwrap(), before);
+    assert_eq!(editor.selection, selected);
 }
 
 #[test]
@@ -2530,6 +2648,75 @@ fn shortcuts_typed_near_inline_code_keep_the_code() {
             json!([code(label), plain(expected)]),
             "{label}{typed}"
         );
+    }
+}
+
+#[test]
+fn replacements_typed_beside_inline_code_stay_out_of_it() {
+    let code = |text: &str| json!({"type":"text","text":text,"marks":[{"type":"code"}]});
+    let plain = |text: &str| json!({"type":"text","text":text});
+    let link = json!({"type":"text","text":"-링크","marks":[
+        {"type":"link","attrs":{"href":"https://example.invalid/a","target":null}}
+    ]});
+    for (label, before, key, after) in [
+        ("한글", "-", ">", "→"),
+        ("e\u{301}😀", "-", "-", "—"),
+        ("a", "..", ".", "…"),
+        ("a ", "(c", ")", "©"),
+        ("a (", "1/2", " ", "½ "),
+    ] {
+        let content = json!([code(label), plain(before), link]);
+        let mut editor =
+            fixture(json!({"type":"doc","content":[{"type":"paragraph","content":content}]}));
+        let caret = 1 + format!("{label}{before}").encode_utf16().count();
+        editor.select(Selection::caret(caret));
+        editor.type_text(caret..caret, key).unwrap();
+        editor.type_text(editor.selection.range(), "x").unwrap();
+        assert_eq!(
+            editor.document.root.value()["content"][0]["content"],
+            json!([code(label), plain(&format!("{after}x")), link])
+        );
+        editor.undo().unwrap();
+        editor.undo().unwrap();
+        assert_eq!(
+            editor.document.root.value()["content"][0]["content"],
+            content
+        );
+    }
+}
+
+#[test]
+fn backspace_after_a_smart_quote_keeps_the_typed_quote_out_of_inline_code() {
+    let link = json!({"type":"text","text":"링크","marks":[
+        {"type":"link","attrs":{"href":"https://example.invalid/a","target":null}}
+    ]});
+    for quote in ["\"", "'"] {
+        for typed_as_backticks in [false, true] {
+            let mut editor = fixture(json!({"type":"doc","content":[
+                {"type":"paragraph","content":[link]}
+            ]}));
+            editor.select(Selection::caret(1));
+            if typed_as_backticks {
+                for key in ["`", "한", "`"] {
+                    editor.type_text(editor.selection.range(), key).unwrap();
+                }
+            } else {
+                editor.toggle_mark("code").unwrap();
+                editor.type_text(1..1, "한").unwrap();
+                editor.toggle_mark("code").unwrap();
+            }
+            editor.type_text(2..2, quote).unwrap();
+            editor.backspace_smart(true).unwrap();
+            editor.type_text(editor.selection.range(), "x").unwrap();
+            assert_eq!(
+                editor.document.root.value()["content"][0]["content"],
+                json!([
+                    {"type":"text","text":"한","marks":[{"type":"code"}]},
+                    {"type":"text","text":format!("{quote}x")},
+                    link
+                ])
+            );
+        }
     }
 }
 
@@ -3253,6 +3440,93 @@ fn toggle_list_converts_compatible_bullet_and_ordered_wrappers_in_place() {
         value["content"][0]["content"][0]["content"][0]["type"],
         "taskList"
     );
+}
+
+#[test]
+fn heading_and_text_commands_change_every_selected_row_and_undo_together() {
+    let paragraph = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let original = json!({"type":"doc","content":[
+        paragraph("above"),
+        {"type":"paragraph","content":[
+            {"type":"text","text":"회의 🚀","marks":[{"type":"bold"}]},
+            {"type":"text","text":"link","marks":[{"type":"link","attrs":{"href":"https://example.com"}}]}
+        ]},
+        {"type":"taskList","content":[{"type":"taskItem","attrs":{"taskItemId":"kept"},"content":[
+            paragraph("task"), paragraph("note")
+        ]}]},
+        {"type":"paragraph"},
+        paragraph("last"),
+        paragraph("below")
+    ]});
+    let mut heading = original.clone();
+    for pointer in [
+        "/content/1",
+        "/content/2/content/0/content/1",
+        "/content/3",
+        "/content/4",
+    ] {
+        let row = heading.pointer_mut(pointer).unwrap();
+        row["type"] = json!("heading");
+        row["attrs"] = json!({"level":2});
+    }
+    let editor = fixture(original.clone());
+    let start = caret_at(&editor, &[1], 3);
+    for end in [caret_at(&editor, &[4], 1), caret_at(&editor, &[5], 0)] {
+        for (anchor, head) in [(start, end), (end, start)] {
+            let mut editor = fixture(original.clone());
+            let selection = Selection { anchor, head };
+            editor.select(selection);
+            editor.set_block("heading", Some(2)).unwrap();
+            assert_eq!(editor.document.root.value(), heading);
+            assert_eq!(editor.selection, selection);
+            editor.undo().unwrap();
+            assert_eq!(editor.document.root.value(), original);
+            editor.redo().unwrap();
+            assert_eq!(editor.document.root.value(), heading);
+            editor.set_block("paragraph", None).unwrap();
+            assert_eq!(editor.document.root.value(), original);
+        }
+    }
+}
+
+#[test]
+fn heading_leaves_an_empty_row_unchanged_at_either_end_of_the_selection() {
+    let row = |text: &str| match text {
+        "" => json!({"type":"paragraph"}),
+        text => json!({"type":"paragraph","content":[{"type":"text","text":text}]}),
+    };
+    for (texts, range, changed) in [
+        (["", "b"], 1..3, None),
+        (["", "b"], 1..4, Some(1)),
+        (["a", ""], 1..4, Some(0)),
+    ] {
+        let original = json!({"type":"doc","content":texts.map(row)});
+        let mut expected = original.clone();
+        if let Some(index) = changed {
+            expected["content"][index]["type"] = json!("heading");
+            expected["content"][index]["attrs"] = json!({"level":2});
+        }
+        for (anchor, head) in [(range.start, range.end), (range.end, range.start)] {
+            let mut editor = fixture(original.clone());
+            editor.select(Selection { anchor, head });
+            editor.set_block("heading", Some(2)).unwrap();
+            assert_eq!(editor.document.root.value(), expected);
+        }
+    }
+}
+
+#[test]
+fn list_shortcut_on_selected_headings_keeps_the_other_heading() {
+    let heading = |text| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
+    let mut editor = fixture(json!({"type":"doc","content":[heading("one"),heading("two")]}));
+    editor.select(Selection {
+        anchor: caret_at(&editor, &[0], 0),
+        head: caret_at(&editor, &[1], 3),
+    });
+    editor.toggle_list("bulletList").unwrap();
+    let value = editor.document.root.value();
+    assert_eq!(value["content"][0], heading("one"));
+    assert_eq!(value["content"][1]["type"], "bulletList");
 }
 
 #[test]

@@ -1751,6 +1751,15 @@ msgstr "Zmień zdjęcie"
 msgid "Change speaker"
 msgstr "Zmień mówcę"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Mówca: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Mówca {number}"
+
 #: src/workspace/edit_review.rs
 msgid "Changes from chat"
 msgstr "Zmiany z czatu"
@@ -2892,8 +2901,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Coś poszło nie tak. Skopiuj niezapisany tekst, a potem uruchom Anarlog ponownie."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Ta notatka przestała się aktualizować. Skopiuj niezapisany tekst, a potem uruchom Anarlog ponownie."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Ta notatka przestała się aktualizować. Zanim z niej wyjdziesz, skopiuj cały jej tekst do innej aplikacji."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11522,3 +11531,11 @@ msgstr "Sekcja Głos udostępnia klucz OpenRouter z sekcji Modele AI tylko adres
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Administrator IT wyłączył Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Pokaż mniej"
