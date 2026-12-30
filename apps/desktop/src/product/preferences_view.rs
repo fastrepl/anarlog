@@ -110,6 +110,7 @@ pub struct PreferencesView {
     pub(super) dictionary_input: Entity<TextInput>,
     pub(super) spoken_input: Entity<TextInput>,
     pub(super) spoken_index: Option<usize>,
+    pub(super) page_scroll: gpui::ScrollHandle,
     cancellation: CancellationToken,
     status: Option<String>,
     active: bool,
@@ -234,6 +235,7 @@ impl PreferencesView {
             dictionary_input,
             spoken_input,
             spoken_index: None,
+            page_scroll: gpui::ScrollHandle::new(),
             cancellation: CancellationToken::new(),
             status: None,
             active: true,
@@ -1306,7 +1308,10 @@ impl PreferencesView {
             .aria_expanded(open)
             .when(connection.is_some(), |view| view.opacity(0.))
             .when(enabled, |view| {
-                let view = view.track_focus(&focus);
+                let ringed = matches!(id, "ai_language" | "timezone" | "week_start" | "theme");
+                let view = view.track_focus(&focus).when(ringed, |view| {
+                    view.focus_visible(|style| style.bg(colors.accent).border_color(colors.ring))
+                });
                 let open_menu = move |this: &mut Self, cx: &mut Context<Self>| {
                     this.menu = Some(id);
                     this.menu_opener = Some(focus.clone());

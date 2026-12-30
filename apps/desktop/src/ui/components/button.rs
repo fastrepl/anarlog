@@ -1,7 +1,7 @@
 use gpui::{
-    AnyElement, App, Div, ElementId, Hsla, InteractiveElement, Interactivity, IntoElement,
-    ParentElement, Pixels, RenderOnce, SharedString, Stateful, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, div, prelude::*, px, svg,
+    AnyElement, App, BoxShadow, Div, ElementId, Hsla, InteractiveElement, Interactivity,
+    IntoElement, ParentElement, Pixels, RenderOnce, SharedString, Stateful,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::*, px, svg,
 };
 
 use crate::ui::{
@@ -33,6 +33,7 @@ pub struct Button {
     foreground: Hsla,
     colors: Theme,
     disabled: bool,
+    focus_ring: bool,
 }
 
 impl Button {
@@ -82,6 +83,7 @@ impl Button {
             foreground,
             colors: *colors,
             disabled: false,
+            focus_ring: false,
         }
     }
 
@@ -110,6 +112,11 @@ impl Button {
         self.disabled = disabled;
         self
     }
+
+    pub fn focus_ring(mut self) -> Self {
+        self.focus_ring = true;
+        self
+    }
 }
 
 impl RenderOnce for Button {
@@ -129,6 +136,18 @@ impl RenderOnce for Button {
                 .text_color(colors.alert_foreground),
             ButtonVariant::GhostDestructive => style.bg(colors.destructive.opacity(0.1)),
         };
+        let focused = move |style: StyleRefinement| {
+            let style = highlight(style);
+            if self.focus_ring {
+                style.border_color(colors.ring).shadow(vec![
+                    BoxShadow::new(px(0.), px(0.), colors.ring)
+                        .spread_radius(px(1.))
+                        .inset(),
+                ])
+            } else {
+                style
+            }
+        };
         self.base.when_else(
             self.disabled,
             |button| button.opacity(0.5),
@@ -136,7 +155,7 @@ impl RenderOnce for Button {
                 button
                     .cursor_pointer()
                     .hover(highlight)
-                    .focus_visible(highlight)
+                    .focus_visible(focused)
                     .active(|style| style.top(px(1.)))
             },
         )

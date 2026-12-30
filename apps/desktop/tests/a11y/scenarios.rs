@@ -12639,6 +12639,189 @@ fn the_open_language_list_stays_joined_to_its_selector() {
 }
 
 #[test]
+fn settings_opened_by_shortcut_are_walked_with_tab() {
+    use desktop_gpui::i18n;
+
+    for locale in ["en", "ko"] {
+        let app = Harness::start();
+        pin_language(&app, locale);
+        app.keys(&["secondary-,"]);
+        let text = |msgid| (Role::ComboBox, i18n::t_static(locale, msgid).to_owned());
+        let walk = |key| {
+            let mut stops = Vec::new();
+            loop {
+                app.key_press(key);
+                let tree = app.tree();
+                if stops.first() == Some(&tree.focus) {
+                    return stops;
+                }
+                let focused = tree.focused();
+                let bounds = focused.raw().bounds().unwrap();
+                assert!(
+                    bounds.y0 >= 0. && bounds.y1 <= 600.,
+                    "{key} to {}: {bounds:?}",
+                    focused.label()
+                );
+                assert!(!stops.contains(&tree.focus), "{key} skips the first stop");
+                stops.push(tree.focus);
+            }
+        };
+        let forward = walk("tab");
+        let mut back = walk("shift-tab");
+        back.reverse();
+        assert_eq!(back, forward);
+
+        let tree = app.tree();
+        let menus = tree
+            .root()
+            .items(Role::ComboBox)
+            .iter()
+            .filter(|menu| forward.contains(&menu.id))
+            .map(|menu| (menu.role(), menu.label().to_owned()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            menus,
+            ["Select language", "Select timezone", "Select day", "Theme"].map(text)
+        );
+
+        assert_eq!(tree.focused().label(), i18n::t_static(locale, "Go home"));
+        app.key_press("enter");
+        assert_eq!(current_route(&app), Route::Home);
+    }
+}
+
+#[test]
+fn an_update_row_keeps_the_focused_general_control_in_view_unless_scrolled_away() {
+    use desktop_gpui::contracts::ReadyUpdate;
+
+    let app = Harness::start();
+    app.keys(&["secondary-,"]);
+    app.key_press("shift-tab");
+    app.key_press("shift-tab");
+    let last = app.tree().focus;
+    let shown = || {
+        let tree = app.tree();
+        assert_eq!(tree.focus, last);
+        let bounds = tree.focused().raw().bounds().unwrap();
+        bounds.y0 >= 0. && bounds.y1 <= 600.
+    };
+    let has_row = |tree: crate::tree::Tree| {
+        tree.try_find(Role::Button, "Restart to Apply Update")
+            .is_some()
+    };
+    let row_goes_and_returns = || {
+        let without_row = app.next_frame(|cx| {
+            cx.set_global(ReadyUpdate(None));
+            app.window
+                .update(cx, |_, _, cx| {
+                    cx.spawn(async |this, cx| this.update(cx, |_, cx| cx.notify()))
+                        .detach()
+                })
+                .unwrap()
+        });
+        assert!(!has_row(without_row));
+        app.settle();
+        assert!(has_row(app.tree()));
+    };
+    assert!(!has_row(app.tree()));
+    assert!(shown());
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| root.show_ready_update("9.9.9", cx))
+            .unwrap()
+    });
+    app.settle();
+    assert!(has_row(app.tree()));
+    assert!(shown());
+    row_goes_and_returns();
+    assert!(shown());
+
+    app.scroll(400.);
+    assert!(!shown());
+    row_goes_and_returns();
+    assert!(!shown());
+    app.key_press("shift-tab");
+    app.key_press("tab");
+    assert!(shown());
+}
+
+#[test]
+fn a_key_held_since_before_tab_entered_general_presses_nothing() {
+    for key in ["enter", "space"] {
+        let app = Harness::start();
+        app.keys(&["secondary-,"]);
+        app.key_down(key, &[false]);
+        app.key_press("shift-tab");
+        app.key_down(key, &[true]);
+        app.key_up(key);
+        assert_eq!(app.tree().focused().label(), "Go home");
+        assert_eq!(current_route(&app), Route::Settings("app".into()), "{key}");
+
+        app.key_down(key, &[false]);
+        app.key_press("tab");
+        app.key_down(key, &[true]);
+        let before = app.tree().focused().toggled();
+        assert!(before.is_some());
+        app.key_up(key);
+        assert_eq!(app.tree().focused().toggled(), before, "{key}");
+
+        app.key_press("shift-tab");
+        app.key_down(key, &[false, true]);
+        app.key_up(key);
+        assert_eq!(current_route(&app), Route::Home, "{key}");
+    }
+}
+
+#[test]
+fn keys_ignored_after_tab_entered_general_repeat_in_text_and_on_other_pages() {
+    use gpui::AppContext as _;
+
+    let app = Harness::start();
+    let click = |role: Role, label: &str| {
+        app.click(center(app.tree().find(role, label).raw().bounds().unwrap()));
+    };
+    let types = || {
+        let space = gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("space").unwrap(),
+            is_held: true,
+            prefer_character_input: false,
+        });
+        app.app.update(|cx| {
+            cx.update_window(app.window.into(), |_, window, cx| {
+                window.dispatch_event(space, cx).propagate
+            })
+            .unwrap()
+        })
+    };
+    app.keys(&["secondary-,"]);
+    app.key_down("space", &[false]);
+    app.key_press("tab");
+    app.key_press("enter");
+    let entered = app.tree().focused().toggled();
+    app.key_down("space", &[true]);
+    app.key_up("space");
+    assert_eq!(app.tree().focused().toggled(), entered);
+
+    click(Role::TextInput, "Search settings");
+    assert!(types());
+    click(Role::Button, "Intelligence");
+    app.focus(app.tree().find(Role::TextInput, "Search providers...").id);
+    assert!(types());
+}
+
+#[test]
+fn a_device_request_over_settings_keeps_tab_from_the_controls_behind_it() {
+    let app = Harness::start();
+    app.keys(&["secondary-,"]);
+    show_device_approval(&app, "synthetic");
+    let before = app.tree().focus;
+    for key in ["tab", "shift-tab"] {
+        app.key_press(key);
+        assert_eq!(app.tree().focus, before, "{key}");
+    }
+}
+
+#[test]
 fn the_language_selector_keeps_focus_when_the_language_changes() {
     use desktop_gpui::{i18n, product::settings};
 

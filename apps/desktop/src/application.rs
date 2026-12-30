@@ -768,6 +768,7 @@ impl ApplicationView {
             if window.window_handle() == this.window
                 && !this.gate_active
                 && !this.dialog_covers_onboarding(cx)
+                && !this.device_approval.read(cx).is_open()
                 && let Some(product) = &this.product
             {
                 product.update(cx, |product, cx| product.tab(&event.keystroke, window, cx));
