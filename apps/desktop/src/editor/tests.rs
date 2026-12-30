@@ -817,6 +817,54 @@ fn a_drawing_alone_on_a_line_of_pasted_code_is_refused() {
 }
 
 #[test]
+fn a_drawing_alone_on_a_line_kept_by_white_space_is_refused() {
+    let svg = "<svg><path/></svg>";
+    let hidden = "<svg aria-hidden='true'><path/></svg>";
+    for style in [
+        "white-space:pre",
+        "white-space:PRE-WRAP !important;white-space:normal",
+        "white-space:pre-line",
+        "white-space:break-spaces",
+        "white-space:preserve nowrap",
+        "white-space-collapse:preserve-breaks",
+    ] {
+        for refused in [
+            format!("<div style='{style}'>a\n {svg} \nb</div>"),
+            format!("<p>a <span style='{style}'>b\n<i>{svg}</i>\n</span>c</p>"),
+            format!("<ul style='{style}'><li>a\n<b>{svg}</b></li></ul>"),
+        ] {
+            assert!(super::html::parse(&refused).is_err(), "{refused}");
+        }
+        for (kept, expected) in [
+            (format!("<div style='{style}'>a {svg}b\nc</div>"), "a b\nc"),
+            (
+                format!("<div style='{style}'>a\n{hidden}\nb</div>"),
+                "a\n\nb",
+            ),
+            (
+                format!(
+                    "<div style='{style}'>a <i style='white-space:normal'>\n{svg}\nb</i></div>"
+                ),
+                "a \n\nb<italic>",
+            ),
+            (
+                format!("<p style='{style}'>a</p><p>\n{svg}\nb</p>"),
+                "a\n\nb",
+            ),
+        ] {
+            let (document, _) = super::html::parse(&kept).unwrap();
+            assert_eq!(
+                marked_runs(&document.root.value()).concat(),
+                expected,
+                "{kept}"
+            );
+        }
+    }
+    let nowrap = format!("<p style='white-space:nowrap'>a\n{svg}\nb</p>");
+    assert!(super::html::parse(&nowrap).is_ok());
+}
+
+#[test]
 fn a_mail_link_showing_a_web_address_is_not_a_web_link() {
     let address = "https://example.com/a";
     for (html, mail) in [

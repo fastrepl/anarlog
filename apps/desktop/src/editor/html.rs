@@ -17,7 +17,10 @@ pub fn parse_with_mail_links(html: &str) -> EditResult<(Document, bool)> {
         budget: 50_000,
         omitted: 0,
         mail_links: false,
-        weight: 400,
+        inherited: Inherited {
+            weight: 400,
+            keeps_lines: false,
+        },
     };
     let content = blocks(convert(&dom.document, &[], 0, &mut state)?)?;
     if state.omitted > 0 && !has_content(&content) {
@@ -31,7 +34,13 @@ struct State {
     budget: usize,
     omitted: usize,
     mail_links: bool,
+    inherited: Inherited,
+}
+
+#[derive(Clone, Copy)]
+struct Inherited {
     weight: u16,
+    keeps_lines: bool,
 }
 
 impl State {
@@ -60,10 +69,10 @@ fn has_content(nodes: &[Value]) -> bool {
     })
 }
 
-fn lone_drawing(nodes: &[Value], literal: bool) -> bool {
+fn lone_drawing(nodes: &[Value]) -> bool {
     let (mut drawing, mut content) = (false, false);
     for node in nodes {
-        let text = node["text"].as_str().filter(|_| literal);
+        let text = node["text"].as_str().filter(|_| node["lines"] == true);
         let (before, after) = match text.and_then(|text| text.split_once('\n')) {
             Some((before, rest)) => (before, rest.rsplit('\n').next().unwrap_or(rest)),
             None if node["type"] == "hardBreak" => ("", ""),
@@ -81,12 +90,20 @@ fn lone_drawing(nodes: &[Value], literal: bool) -> bool {
     drawing && !content
 }
 
-fn without_icons(mut nodes: Vec<Value>, literal: bool) -> EditResult<Vec<Value>> {
-    if lone_drawing(&nodes, literal) {
+fn without_icons(nodes: Vec<Value>) -> EditResult<Vec<Value>> {
+    if lone_drawing(&nodes) {
         return Err(unsupported("svg"));
     }
-    nodes.retain(|node| node["type"] != "svg");
-    Ok(nodes)
+    let mut kept = Vec::with_capacity(nodes.len());
+    for mut node in nodes {
+        if node["type"] != "svg" {
+            if let Some(node) = node.as_object_mut() {
+                node.remove("lines");
+            }
+            append(&mut kept, node);
+        }
+    }
+    Ok(kept)
 }
 
 fn plain_drawing(
@@ -164,7 +181,8 @@ fn mail_link(href: &str) -> bool {
     })
 }
 
-fn style_marks(tag: &str, style: &str, inherited: u16, marks: &mut Vec<Value>) -> u16 {
+fn style_marks(tag: &str, style: &str, inherited: Inherited, marks: &mut Vec<Value>) -> Inherited {
+    let mut keeps_lines = tag == "pre" || inherited.keeps_lines;
     let mut weight = matches!(tag, "b" | "strong").then_some(700);
     let mut italic = matches!(tag, "i" | "em").then_some(true);
     let mut decoration = "underline line-through";
@@ -186,15 +204,15 @@ fn style_marks(tag: &str, style: &str, inherited: u16, marks: &mut Vec<Value>) -
                 "bold" => weight = Some(700),
                 "normal" | "initial" => weight = Some(400),
                 "bolder" => {
-                    weight = Some(match inherited {
+                    weight = Some(match inherited.weight {
                         0..350 => 400,
                         350..550 => 700,
-                        _ => inherited.max(900),
+                        weight => weight.max(900),
                     });
                 }
                 "lighter" => {
-                    weight = Some(match inherited {
-                        0..550 => inherited.min(100),
+                    weight = Some(match inherited.weight {
+                        weight @ 0..550 => weight.min(100),
                         550..750 => 400,
                         _ => 700,
                     });
@@ -206,6 +224,25 @@ fn style_marks(tag: &str, style: &str, inherited: u16, marks: &mut Vec<Value>) -
                 Some("normal" | "initial") => italic = Some(false),
                 _ => {}
             },
+            "white-space" | "white-space-collapse" => {
+                let has = |words: &[&str]| {
+                    value
+                        .split_ascii_whitespace()
+                        .any(|word| words.contains(&word))
+                };
+                if has(&[
+                    "pre",
+                    "pre-wrap",
+                    "pre-line",
+                    "break-spaces",
+                    "preserve",
+                    "preserve-breaks",
+                ]) {
+                    keeps_lines = true;
+                } else if has(&["normal", "nowrap", "wrap", "collapse", "initial"]) {
+                    keeps_lines = false;
+                }
+            }
             "text-decoration" | "text-decoration-line"
                 if value
                     .split_ascii_whitespace()
@@ -217,7 +254,7 @@ fn style_marks(tag: &str, style: &str, inherited: u16, marks: &mut Vec<Value>) -
         }
     }
     let mut bold = weight.map(|weight| weight >= 600);
-    let mut resolved = weight.unwrap_or(inherited);
+    let mut resolved = weight.unwrap_or(inherited.weight);
     if matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "th") {
         bold = bold.filter(|bold| !bold);
         resolved = weight.unwrap_or(700).min(700);
@@ -241,12 +278,16 @@ fn style_marks(tag: &str, style: &str, inherited: u16, marks: &mut Vec<Value>) -
             _ => {}
         }
     }
-    resolved
+    Inherited {
+        weight: resolved,
+        keeps_lines,
+    }
 }
 
 fn append(nodes: &mut Vec<Value>, node: Value) {
     if let Some(last) = nodes.last_mut()
         && last["marks"] == node["marks"]
+        && last["lines"] == node["lines"]
         && let Some(text) = node["text"].as_str()
         && let Some(Value::String(current)) = last.get_mut("text")
     {
@@ -267,14 +308,14 @@ fn blocks(content: Vec<Value>) -> EditResult<Vec<Value>> {
             inline.push(child);
         } else {
             if !inline.is_empty() {
-                let inline = without_icons(std::mem::take(&mut inline), false)?;
+                let inline = without_icons(std::mem::take(&mut inline))?;
                 result.push(json!({"type":"paragraph","content":inline}));
             }
             result.push(child);
         }
     }
     if !inline.is_empty() || result.is_empty() {
-        result.push(json!({"type":"paragraph","content":without_icons(inline, false)?}));
+        result.push(json!({"type":"paragraph","content":without_icons(inline)?}));
     }
     Ok(result)
 }
@@ -299,7 +340,10 @@ fn convert(
         ]
         .into_iter()
         .filter(|(text, _)| !text.is_empty())
-        .map(|(text, marks)| json!({"type":"text","text":text,"marks":marks}))
+        .map(|(text, marks)| {
+            let lines = state.inherited.keeps_lines;
+            json!({"type":"text","text":text,"marks":marks,"lines":lines})
+        })
         .collect());
     }
     let (tag, attrs) = if let NodeData::Element { name, attrs, .. } = &handle.data {
@@ -343,8 +387,8 @@ fn convert(
         return Err(unsupported(tag));
     }
     let mut marks = marks.to_vec();
-    let inherited = state.weight;
-    state.weight = style_marks(
+    let inherited = state.inherited;
+    state.inherited = style_marks(
         tag,
         attr("style").unwrap_or_default(),
         inherited,
@@ -369,7 +413,7 @@ fn convert(
             append(&mut children, node);
         }
     }
-    state.weight = inherited;
+    state.inherited = inherited;
     let kind = match tag {
         "p" => "paragraph",
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => "heading",
@@ -533,7 +577,7 @@ fn convert(
     {
         return Err("HTML has a table cell with no supported content; paste as plain text".into());
     }
-    children = without_icons(children, kind == "codeBlock")?;
+    children = without_icons(children)?;
     if matches!(
         kind,
         "table" | "tableRow" | "bulletList" | "orderedList" | "taskList"
