@@ -262,6 +262,9 @@ static LINE: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"\S(?:[^\r\n]*\S)?").expect("constant expression"));
 static WEB_ADDRESS: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"(?i)https?://|www\.").expect("constant expression"));
+static PUNCTUATION: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"[\p{P}\p{Cf}～--\x{200D}\x{E0020}-\x{E007F}]").expect("constant expression")
+});
 static TARGET: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"[\\()<>[:cntrl:]]|&#?\w+;").expect("constant expression"));
 
@@ -562,14 +565,24 @@ fn literal_target(url: &str) -> String {
 
 fn literal_address(text: &str, target: &str) -> String {
     if text.contains(';') || !text.starts_with(['h', 'H']) {
-        format!("[{}]({})", escape_markdown(text), literal_target(target))
+        let mut label = escape_markdown(text);
+        if text.contains(STAR_KEYCAP) {
+            label = label.replace(':', "\\:").replace('.', "\\.");
+        }
+        format!("[{label}]({})", literal_target(target))
     } else {
         format!("<{target}>")
     }
 }
 
+const STAR_KEYCAP: &str = "*\u{fe0f}\u{20e3}";
+const WIDE_BRACKETS: [&str; 10] = [
+    "（）", "［］", "｛｝", "＜＞", "「」", "『』", "【】", "〈〉", "《》", "〔〕",
+];
+
 fn address_length(text: &str) -> usize {
     let mut open = Vec::new();
+    let mut open_wide = Vec::new();
     let mut length = 0;
     for (index, ch) in text.char_indices() {
         match ch {
@@ -580,8 +593,26 @@ fn address_length(text: &str) -> usize {
             _ if ch.is_whitespace() || ch.is_control() => break,
             _ => {}
         }
-        let ends_sentence = "([!,.:;?'*~`".contains(ch);
-        if ch.is_alphanumeric() || (ch.is_ascii() && !ends_sentence) {
+        let touches = length > 0 && length == index;
+        let continues = if ch.is_ascii() {
+            !"([!,.:;?'*~`".contains(ch) || (touches && text[index..].starts_with(STAR_KEYCAP))
+        } else if let Some(pair) = WIDE_BRACKETS.iter().find(|pair| pair.contains(ch)) {
+            if pair.starts_with(ch) {
+                open_wide.push((pair, touches));
+                false
+            } else {
+                match open_wide.pop() {
+                    Some((open, touched)) if open == pair => touched || touches,
+                    _ => {
+                        open_wide.clear();
+                        false
+                    }
+                }
+            }
+        } else {
+            ch.is_alphanumeric() || (touches && !PUNCTUATION.is_match(ch.encode_utf8(&mut [0; 4])))
+        };
+        if continues {
             length = index + ch.len_utf8();
         }
     }

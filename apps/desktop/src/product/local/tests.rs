@@ -3380,6 +3380,81 @@ fn pdf_lists_stay_together_when_a_link_starts_or_ends_with_a_line_break() {
 }
 
 #[test]
+fn markdown_exports_link_typed_addresses_up_to_their_last_emoji_or_bracket() {
+    for (text, url) in [
+        (
+            "See https://example.invalid/🚀 (R&D)",
+            "https://example.invalid/🚀",
+        ),
+        (
+            "See https://example.invalid/👩\u{200d}💻, *soon*",
+            "https://example.invalid/👩\u{200d}💻",
+        ),
+        (
+            "See https://example.invalid/🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} *soon*",
+            "https://example.invalid/🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+        ),
+        (
+            "See https://example.invalid/東京（駅）。 *soon*",
+            "https://example.invalid/東京（駅）",
+        ),
+        (
+            "See https://example.invalid/東京（🚀） *soon*",
+            "https://example.invalid/東京（🚀）",
+        ),
+        (
+            "See www.example.invalid/*️⃣ (R&D)",
+            "http://www.example.invalid/*️⃣",
+        ),
+        (
+            "（https://example.invalid/guide）🎉 *soon*",
+            "https://example.invalid/guide",
+        ),
+        (
+            "„https://example.invalid/guide“🎉 *soon*",
+            "https://example.invalid/guide",
+        ),
+        (
+            "See https://example.invalid/guide!🎉 *soon*",
+            "https://example.invalid/guide",
+        ),
+        (
+            "（https://example.invalid/guide（「）） *soon*",
+            "https://example.invalid/guide",
+        ),
+        ("See https://🚀 *soon*", ""),
+    ] {
+        let mut meeting = data::parse("md", "Typed", "").unwrap().remove(0);
+        meeting.documents[0]["body_format"] = json!("prosemirror_json");
+        meeting.documents[0]["body"] = json!(
+            json!({"type":"doc","content":[
+                {"type":"paragraph","content":[{"type":"text","text":text}]}
+            ]})
+            .to_string()
+        );
+        let options = ExportOptions {
+            format: Format::Markdown,
+            memo: true,
+            summary: false,
+            ..Default::default()
+        };
+        let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
+        let output = input.memo_md.unwrap();
+        let rendered = anlg_tiptap::md_to_tiptap_json(&output).unwrap();
+        let nodes = rendered["content"][0]["content"].as_array().unwrap();
+        let link = nodes
+            .iter()
+            .find_map(|node| node["marks"][0]["attrs"]["href"].as_str());
+        assert_eq!(link.unwrap_or_default(), url, "{output}");
+        let shown: String = nodes
+            .iter()
+            .map(|node| node["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(shown, text, "{output}");
+    }
+}
+
+#[test]
 fn storage_move_checks_containment_tampering_and_rolls_back_pointer() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");
