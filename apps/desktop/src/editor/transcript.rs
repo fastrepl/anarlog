@@ -96,6 +96,7 @@ pub struct TranscriptView {
     text_menu: Option<Point<Pixels>>,
     selected: HashSet<String>,
     anchor: Option<String>,
+    row_press: Option<Point<Pixels>>,
     order: Vec<String>,
     text_selection: TextSelection,
     word_layouts: HashMap<SharedString, SegmentWords>,
@@ -329,6 +330,7 @@ impl TranscriptView {
             text_menu: None,
             selected: HashSet::new(),
             anchor: None,
+            row_press: None,
             order: Vec::new(),
             text_selection: TextSelection::new().with_separator("\n\n"),
             word_layouts: HashMap::new(),
@@ -2074,6 +2076,24 @@ fn merge_target<'a>(
         .then_some((first, target))
 }
 
+fn forget_row_press_outside(view: Entity<TranscriptView>) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |delete, (), window, cx| {
+            view.update(cx, |view, _| {
+                view.row_press = view.row_press.filter(|press| delete.contains(press));
+            });
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture && !delete.contains(&event.position) {
+                    view.update(cx, |view, _| view.row_press = None);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 impl TranscriptView {
     fn clear_selection(&mut self) {
         self.selected.clear();
@@ -2317,9 +2337,11 @@ impl TranscriptView {
             .when(self.edit_mode && stored, |bar| {
                 bar.child(
                     action("transcript-selection-delete")
+                        .debug_selector(|| "transcript-selection-delete".into())
                         .text_color(colors.alert_foreground)
                         .child(icon("editor/TrashIcon.svg", colors.alert_foreground))
                         .child(crate::i18n::t("Delete", cx))
+                        .child(forget_row_press_outside(cx.entity()))
                         .when_else(
                             busy,
                             |button| button.opacity(0.5),
@@ -2327,6 +2349,11 @@ impl TranscriptView {
                                 button
                                     .cursor_pointer()
                                     .hover(move |style| style.bg(colors.destructive.opacity(0.1)))
+                                    .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                                        if this.row_press.is_some() {
+                                            cx.stop_propagation();
+                                        }
+                                    }))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.delete_selected(cx)),
                                     )
@@ -3706,6 +3733,7 @@ impl TranscriptView {
             modifiers.shift,
         );
         self.anchor = Some(id.to_owned());
+        self.row_press = Some(event.position);
         cx.stop_propagation();
         cx.notify();
     }
@@ -4660,6 +4688,61 @@ mod tests {
             .as_str()
             .unwrap()
             .to_owned()
+    }
+
+    #[gpui::test]
+    fn a_double_click_on_a_row_keeps_its_text_when_delete_opens_under_the_pointer(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_directory, runtime, view, cx, id) = editing(cx);
+        let click = |position, click_count, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_event(MouseDownEvent {
+                position,
+                click_count,
+                ..Default::default()
+            });
+            cx.simulate_event(MouseUpEvent {
+                position,
+                click_count,
+                ..Default::default()
+            });
+            settle(cx, &|cx| view.read_with(cx, |view, _| !view.deleting));
+        };
+        let place = |cx: &mut gpui::VisualTestContext| {
+            let row = cx.debug_bounds("transcript-segment-0").unwrap();
+            let delete = cx.debug_bounds("transcript-selection-delete").unwrap();
+            (gpui::point(delete.center().x, row.top() + px(12.)), delete)
+        };
+        cx.simulate_resize(gpui::size(px(640.), px(480.)));
+        settle(cx, &|cx| cx.debug_bounds("transcript-segment-0").is_some());
+        let row = cx.debug_bounds("transcript-segment-0").unwrap();
+        click(row.origin + gpui::point(px(12.), px(12.)), 1, cx);
+        let (blank, delete) = place(cx);
+        cx.simulate_resize(gpui::size(
+            px(640.),
+            px(480.) - (delete.center().y - blank.y),
+        ));
+        settle(cx, &|_| true);
+        let (blank, delete) = place(cx);
+        assert!(delete.contains(&blank));
+        cx.simulate_keystrokes("escape");
+        view.read_with(cx, |view, _| assert!(view.selected.is_empty()));
+
+        click(blank, 1, cx);
+        for (count, moved) in [(2, 0.), (1, 0.), (1, 4.)] {
+            let position = blank + gpui::point(px(moved), px(0.));
+            cx.simulate_mouse_move(position, None, gpui::Modifiers::none());
+            click(position, count, cx);
+            assert!(stored_words(&runtime).contains("Hello"));
+        }
+        view.read_with(cx, |view, _| assert_eq!(view.selected, HashSet::from([id])));
+
+        let outside = delete.origin - gpui::point(px(8.), px(8.));
+        cx.simulate_mouse_move(outside, None, gpui::Modifiers::none());
+        cx.simulate_mouse_move(blank, None, gpui::Modifiers::none());
+        click(blank, 1, cx);
+        assert!(!stored_words(&runtime).contains("Hello"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
