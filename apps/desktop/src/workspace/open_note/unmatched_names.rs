@@ -157,7 +157,7 @@ impl NoteView {
             cx,
         );
         let outcome = i18n::t(
-            "If you replace the original, you'll need to add these names again. The other names you added stay.",
+            "If you replace the original, you may need to add speaker names again.",
             cx,
         );
         let text = |id: &'static str, text: &'static str| {

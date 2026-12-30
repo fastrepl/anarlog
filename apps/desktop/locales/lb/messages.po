@@ -11390,8 +11390,8 @@ msgid "The new transcript is ready, but some names you added can't be matched to
 msgstr "Dat neit Transkript ass prett, awer e puer Nimm, déi Dir derbäigesat hutt, kënnen net zougeuerdnet ginn."
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
-msgstr "Wann Dir d'Original ersetzt, musst Dir dës Nimm nei derbäisetzen. Déi aner Nimm, déi Dir derbäigesat hutt, bleiwen."
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Wann Dir d'Original ersetzt, musst Dir d'Nimm vun de Spriecher eventuell nei derbäisetzen."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "Keep original"

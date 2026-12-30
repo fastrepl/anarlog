@@ -12032,8 +12032,8 @@ msgid "The new transcript is ready, but some names you added can't be matched to
 msgstr "La transcripció nova està a punt, però alguns noms que has afegit no s'hi poden fer correspondre."
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
-msgstr "Si substitueixes l'original, hauràs de tornar a afegir aquests noms. Els altres noms que has afegit es mantenen."
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Si substitueixes l'original, pot ser que hagis de tornar a afegir els noms dels interlocutors."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "Keep original"

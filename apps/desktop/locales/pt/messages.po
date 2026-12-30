@@ -13410,8 +13410,8 @@ msgid "The new transcript is ready, but some names you added can't be matched to
 msgstr "A nova transcrição está pronta, mas alguns nomes que você adicionou não podem ser associados a ela."
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
-msgstr "Se você substituir a original, precisará adicionar estes nomes de novo. Os outros nomes que você adicionou permanecem."
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Se você substituir a original, talvez precise adicionar os nomes dos falantes de novo."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "Keep original"

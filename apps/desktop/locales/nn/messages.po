@@ -11788,8 +11788,8 @@ msgid "The new transcript is ready, but some names you added can't be matched to
 msgstr "Den nye transkripsjonen er klar, men nokre av namna du har lagt til, kan ikkje plasserast i han."
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
-msgstr "Viss du byter ut originalen, må du leggje til desse namna på nytt. Dei andre namna du har lagt til, blir verande."
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Viss du byter ut originalen, må du kanskje leggje til namna på talarane på nytt."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "Keep original"

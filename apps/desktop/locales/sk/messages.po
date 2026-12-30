@@ -11547,8 +11547,8 @@ msgid "The new transcript is ready, but some names you added can't be matched to
 msgstr "Nový prepis je hotový, ale niektoré mená, ktoré ste pridali, sa k nemu nedajú priradiť."
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
-msgstr "Ak pôvodný prepis nahradíte, budete musieť tieto mená pridať znova. Ostatné mená, ktoré ste pridali, zostanú."
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Ak pôvodný prepis nahradíte, možno budete musieť mená rečníkov pridať znova."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "Keep original"

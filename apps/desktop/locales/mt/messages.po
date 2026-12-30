@@ -11780,8 +11780,8 @@ msgid "The new transcript is ready, but some names you added can't be matched to
 msgstr "It-traskrizzjoni l-ġdida lesta, imma xi ismijiet li żidt ma jistgħux jitqabblu magħha."
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
-msgstr "Jekk tibdel l-oriġinali, ikollok terġa' żżid dawn l-ismijiet. L-ismijiet l-oħra li żidt jibqgħu."
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Jekk tibdel l-oriġinali, jista' jkollok terġa' żżid l-ismijiet tal-kelliema."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "Keep original"

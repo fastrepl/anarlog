@@ -11549,8 +11549,8 @@ msgid "The new transcript is ready, but some names you added can't be matched to
 msgstr "Yeni transkript hazırdır, amma əlavə etdiyiniz bəzi adları onunla uyğunlaşdırmaq mümkün deyil."
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
-msgstr "Orijinalı əvəz etsəniz, bu adları yenidən əlavə etməli olacaqsınız. Əlavə etdiyiniz digər adlar qalacaq."
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Orijinalı əvəz etsəniz, danışanların adlarını yenidən əlavə etməli ola bilərsiniz."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "Keep original"

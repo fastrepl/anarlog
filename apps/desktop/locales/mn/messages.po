@@ -11788,8 +11788,8 @@ msgid "The new transcript is ready, but some names you added can't be matched to
 msgstr "Шинээр буулгасан бичвэр бэлэн болсон ч таны нэмсэн зарим нэрийг түүнтэй тааруулах боломжгүй байна."
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
-msgstr "Эх хувийг сольвол эдгээр нэрийг дахин нэмэх шаардлагатай болно. Таны нэмсэн бусад нэр хэвээр үлдэнэ."
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Эх хувийг сольвол яригчдын нэрийг дахин нэмэх шаардлагатай болж магадгүй."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "Keep original"

@@ -11557,8 +11557,8 @@ msgid "The new transcript is ready, but some names you added can't be matched to
 msgstr "Новиот транскрипт е подготвен, но некои имиња што ги додаде не може да се поврзат со него."
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
-msgstr "Ако го замениш оригиналот, ќе треба повторно да ги додадеш овие имиња. Другите имиња што ги додаде остануваат."
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Ако го замениш оригиналот, можеби ќе треба повторно да ги додадеш имињата на говорниците."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "Keep original"

@@ -11549,8 +11549,8 @@ msgid "The new transcript is ready, but some names you added can't be matched to
 msgstr "Die nuwe transkripsie is gereed, maar sommige name wat jy bygevoeg het, kan nie daarin geplaas word nie."
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
-msgstr "As jy die oorspronklike vervang, moet jy hierdie name weer byvoeg. Die ander name wat jy bygevoeg het, bly."
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "As jy die oorspronklike vervang, moet jy dalk weer sprekername byvoeg."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "Keep original"

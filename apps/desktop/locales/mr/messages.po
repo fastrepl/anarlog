@@ -11895,8 +11895,8 @@ msgid "The new transcript is ready, but some names you added can't be matched to
 msgstr "नवीन ट्रान्सक्रिप्ट तयार आहे, पण तुम्ही जोडलेली काही नावे त्याच्याशी जुळवता येत नाहीत."
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
-msgstr "मूळ बदलल्यास तुम्हाला ही नावे पुन्हा जोडावी लागतील. तुम्ही जोडलेली इतर नावे तशीच राहतील."
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "मूळ बदलल्यास तुम्हाला वक्त्यांची नावे पुन्हा जोडावी लागू शकतात."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "Keep original"

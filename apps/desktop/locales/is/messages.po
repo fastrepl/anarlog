@@ -11788,8 +11788,8 @@ msgid "The new transcript is ready, but some names you added can't be matched to
 msgstr "Nýja uppskriftin er tilbúin en ekki er hægt að staðsetja sum nöfn sem þú bættir við í henni."
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
-msgstr "Ef þú skiptir upprunalegu uppskriftinni út þarftu að bæta þessum nöfnum við aftur. Önnur nöfn sem þú bættir við haldast."
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Ef þú skiptir upprunalegu uppskriftinni út gætirðu þurft að bæta nöfnum mælenda við aftur."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "Keep original"

@@ -11555,8 +11555,8 @@ msgid "The new transcript is ready, but some names you added can't be matched to
 msgstr "Nauja transkripcija paruošta, bet kai kurių jūsų pridėtų vardų nepavyksta su ja susieti."
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
-msgstr "Jei pakeisite pradinę transkripciją, šiuos vardus turėsite pridėti iš naujo. Kiti jūsų pridėti vardai išliks."
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Jei pakeisite pradinę transkripciją, gali tekti iš naujo pridėti kalbėtojų vardus."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "Keep original"

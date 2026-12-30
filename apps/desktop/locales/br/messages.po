@@ -11554,8 +11554,8 @@ msgid "The new transcript is ready, but some names you added can't be matched to
 msgstr "Prest eo an dreuzskrivadenn nevez, met anvioù 'zo ouzhpennet ganeoc'h n'haller ket lakaat da glotañ ganti."
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
-msgstr "Ma erlec'hiit an orin e vo ret deoc'h ouzhpennañ an anvioù-mañ en-dro. Chom a raio an anvioù all ouzhpennet ganeoc'h."
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Ma erlec'hiit an orin e vo ret deoc'h marteze ouzhpennañ anvioù ar gomzerien en-dro."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "Keep original"

@@ -11780,8 +11780,8 @@ msgid "The new transcript is ready, but some names you added can't be matched to
 msgstr "Nýggja avskriftin er klár, men summi nøvn, sum tú hevur lagt afturat, kunnu ikki setast í hana."
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "If you replace the original, you'll need to add these names again. The other names you added stay."
-msgstr "Skiftir tú upprunaligu avskriftina út, mást tú leggja hesi nøvnini afturat umaftur. Hini nøvnini, sum tú hevur lagt afturat, verða verandi."
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Skiftir tú upprunaligu avskriftina út, mást tú møguliga leggja nøvnini á talarunum afturat umaftur."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "Keep original"
