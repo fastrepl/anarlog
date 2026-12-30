@@ -175,6 +175,8 @@ async fn migrations_apply_cleanly() {
             "folder_attachments",
             "folders",
             "humans",
+            "local_google_contact_sources",
+            "local_google_contacts",
             "local_library_attachment_state",
             "local_library_connections",
             "local_meeting_notice_claims",
