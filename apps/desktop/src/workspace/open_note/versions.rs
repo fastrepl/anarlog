@@ -13,8 +13,8 @@ use futures::{
 };
 use gpui::{
     AnyElement, AnyView, BoxShadow, ClickEvent, Context, Entity, FocusHandle, Focusable, Hsla,
-    KeyDownEvent, KeyboardButton, Keystroke, MouseButton, ScrollHandle, SharedString, Subscription,
-    Window, anchored, deferred, div, point, prelude::*, px, rgb,
+    KeyDownEvent, KeyboardButton, Keystroke, MouseButton, MouseDownEvent, ScrollHandle,
+    SharedString, Subscription, Window, anchored, deferred, div, point, prelude::*, px, rgb,
 };
 use serde_json::{Value, json};
 
@@ -174,13 +174,14 @@ pub(super) struct Versions {
     history: Option<History>,
     banner: Option<ConflictBanner>,
     pressed: Option<ConflictPress>,
+    listed_at_press: Vec<Conflict>,
     replaced: Option<Instant>,
 }
 
 struct ConflictPress {
     key: Option<&'static str>,
-    at: Instant,
-    released: Instant,
+    settled: Option<Instant>,
+    released: Option<Instant>,
 }
 
 struct ConflictBanner {
@@ -261,6 +262,10 @@ impl Versions {
         self.memo_observer = None;
         self.operation = VersionOperation::Idle;
         self.next_generation = self.next_generation.wrapping_add(1);
+        self.banner = None;
+        self.pressed = None;
+        self.listed_at_press.clear();
+        self.replaced = None;
     }
 }
 
@@ -863,18 +868,18 @@ impl NoteView {
         if let Some(history) = &mut self.versions.history
             && let Some(focus) = &mut history.return_focus
             && settled.stops.contains(focus)
-            && let Some(text) = &text
         {
             *focus = text.clone();
         }
-        if settled.stops.iter().any(|stop| stop.is_focused(window))
-            && let Some(text) = text
-        {
-            if window.last_input_was_keyboard() {
-                self.versions.pressed.get_or_insert(ConflictPress {
+        if settled.stops.iter().any(|stop| stop.is_focused(window)) {
+            let press = self.versions.pressed.as_ref();
+            let down = press.is_some_and(|press| press.released.is_none());
+            if window.last_input_was_keyboard() && press.is_none_or(|press| press.settled.is_none())
+            {
+                self.versions.pressed = Some(ConflictPress {
                     key: None,
-                    at: now,
-                    released: now,
+                    settled: Some(now),
+                    released: (!down).then_some(now),
                 });
             }
             text.focus(window, cx);
@@ -886,19 +891,27 @@ impl NoteView {
         origin: Option<FocusHandle>,
         window: &Window,
         cx: &gpui::App,
-    ) -> Option<FocusHandle> {
-        if let Some(origin) = origin.filter(|focus| focus.is_rendered(window)) {
-            return Some(origin);
-        }
+    ) -> FocusHandle {
         let active = self.mode == SessionMode::Active;
-        match current_tab(self.view.as_ref(), active, &self.tabs()) {
-            NoteTab::Summary(id) => {
-                let summary = self.summary_editors.get(&DocumentId(id))?;
-                Some(summary.editor.focus_handle(cx))
-            }
-            NoteTab::Memos => Some(self.memo()?.focus_handle(cx)),
-            NoteTab::Transcript => Some(self.transcript.as_ref()?.focus_handle(cx)),
-        }
+        let shown = match current_tab(self.view.as_ref(), active, &self.tabs()) {
+            NoteTab::Summary(id) => self
+                .summary_editors
+                .get(&DocumentId(id))
+                .map(|summary| summary.editor.focus_handle(cx)),
+            NoteTab::Memos => match &self.versions.viewing {
+                Some(viewing) => Some(viewing.focus.clone()),
+                None => self.memo().map(|memo| memo.focus_handle(cx)),
+            },
+            NoteTab::Transcript => self
+                .transcript
+                .as_ref()
+                .map(|transcript| transcript.focus_handle(cx)),
+        };
+        origin
+            .into_iter()
+            .chain(shown)
+            .find(|focus| focus.is_rendered(window))
+            .unwrap_or_else(|| self.title.focus_handle(cx))
     }
 
     pub(super) fn enter_conflict_banner(
@@ -914,6 +927,7 @@ impl NoteView {
         let behind = self
             .editors()
             .iter()
+            .filter(|editor| !editor.read(cx).is_composing())
             .map(|editor| editor.focus_handle(cx))
             .chain(
                 self.transcript
@@ -965,9 +979,25 @@ impl NoteView {
             return;
         }
         let origin = banner.return_focus.take();
-        if let Some(text) = self.focus_behind_banner(origin, window, cx) {
-            text.focus(window, cx);
+        self.focus_behind_banner(origin, window, cx)
+            .focus(window, cx);
+    }
+
+    fn begin_conflict_press(&mut self, event: &KeyDownEvent, listed: &[Conflict]) {
+        let key = match event.keystroke.key.as_str() {
+            "enter" => "enter",
+            "space" => "space",
+            _ => return,
+        };
+        if event.keystroke.modifiers.modified() {
+            return;
         }
+        self.versions.listed_at_press = listed.to_vec();
+        self.versions.pressed = Some(ConflictPress {
+            key: Some(key),
+            settled: None,
+            released: None,
+        });
     }
 
     pub(super) fn repeats_conflict_press(
@@ -976,41 +1006,46 @@ impl NoteView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let key = match event.keystroke.key.as_str() {
-            "enter" => "enter",
-            "space" => "space",
-            _ => {
-                self.versions.pressed = None;
-                return false;
-            }
-        };
-        let now = cx.background_executor().now();
-        let modified = event.keystroke.modifiers.modified();
         let on_banner = self
             .versions
             .banner
             .as_ref()
             .is_some_and(|banner| banner.stops.iter().any(|stop| stop.is_focused(window)));
+        let key = match event.keystroke.key.as_str() {
+            "enter" => "enter",
+            "space" => "space",
+            _ => {
+                if !on_banner {
+                    self.versions.pressed = None;
+                }
+                return false;
+            }
+        };
+        let now = cx.background_executor().now();
+        let modified = event.keystroke.modifiers.modified();
         self.versions.pressed.take_if(|press| {
-            let held = event.is_held || now.duration_since(press.released) < HELD_KEY_GAP;
+            let within =
+                |at: Option<Instant>, limit| at.is_some_and(|at| now.duration_since(at) < limit);
+            let held =
+                event.is_held || press.released.is_none() || within(press.released, HELD_KEY_GAP);
             let again = (on_banner || press.key.is_none())
                 && !modified
-                && now.duration_since(press.at) < REPEATED_PRESS;
+                && within(press.settled, REPEATED_PRESS);
             press.key.is_some_and(|pressed| pressed != key) || !held && !again
         });
         let Some(press) = &mut self.versions.pressed else {
             return false;
         };
         press.key = Some(key);
-        press.released = now;
+        press.released = None;
         true
     }
 
     pub(super) fn release_conflict_press(&mut self, key: &str, cx: &mut Context<Self>) {
         if let Some(press) = &mut self.versions.pressed
-            && press.key == Some(key)
+            && press.key.is_none_or(|pressed| pressed == key)
         {
-            press.released = cx.background_executor().now();
+            press.released = Some(cx.background_executor().now());
         }
     }
 
@@ -1032,8 +1067,8 @@ impl NoteView {
                         KeyboardButton::Enter => Some("enter"),
                         KeyboardButton::Space => Some("space"),
                     },
-                    at: now,
-                    released: now,
+                    settled: Some(now),
+                    released: Some(now),
                 })
             }
             _ => None,
@@ -1058,10 +1093,15 @@ impl NoteView {
                 .min_by_key(|conflict| (conflict.arrived_ms, &conflict.id))?;
             self.kept_version_notice(first.id.clone(), colors, cx)
         };
+        let listed = self.versions.conflicts.clone();
+        let listed_for_keys = listed.clone();
         Some(
             div()
                 .flex_shrink_0()
-                .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                .capture_key_down(cx.listener(move |this, event, _, _| {
+                    this.begin_conflict_press(event, &listed_for_keys)
+                }))
+                .capture_any_mouse_down(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     let now = cx.background_executor().now();
                     if this
                         .versions
@@ -1069,6 +1109,8 @@ impl NoteView {
                         .is_some_and(|replaced| now.duration_since(replaced) < REPEATED_PRESS)
                     {
                         cx.stop_propagation();
+                    } else if event.button == MouseButton::Left {
+                        this.versions.listed_at_press = listed.clone();
                     }
                 }))
                 .child(banner)
@@ -1107,12 +1149,14 @@ impl NoteView {
                       action: fn(&mut Self, Vec<Conflict>, &mut Context<Self>),
                       cx: &mut Context<Self>| {
             let shown = banner.conflicts.clone();
-            let listed = self.versions.conflicts.clone();
             button.on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 this.settle_shown_conflicts(
                     &shown,
                     event,
-                    |this, cx| action(this, listed.clone(), cx),
+                    |this, cx| {
+                        let listed = std::mem::take(&mut this.versions.listed_at_press);
+                        action(this, listed, cx)
+                    },
                     cx,
                 )
             }))
@@ -1216,7 +1260,6 @@ impl NoteView {
         let view_label = crate::i18n::t("View", cx);
         let dismiss_label = crate::i18n::t("Dismiss", cx);
         let busy = self.versions.is_busy();
-        let listed = self.versions.conflicts.clone();
         div()
             .flex_shrink_0()
             .flex()
@@ -1278,8 +1321,10 @@ impl NoteView {
                                     button
                                         .cursor_pointer()
                                         .hover(|style| style.bg(colors.accent))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.dismiss_versions(listed.clone(), cx)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            let listed =
+                                                std::mem::take(&mut this.versions.listed_at_press);
+                                            this.dismiss_versions(listed, cx)
                                         }))
                                 },
                             )
@@ -2028,7 +2073,7 @@ mod tests {
     use futures::executor::block_on;
 
     use super::*;
-    use crate::test_support::wait_until;
+    use crate::{editor::EditorReadOnlyReason, test_support::wait_until};
 
     #[test]
     fn history_lists_kept_body_versions_with_stored_versions_newest_first() {
@@ -2940,6 +2985,447 @@ mod tests {
             assert_eq!(shared.open_versions(), open);
             assert_eq!(shared.stored(), ("Plan".into(), "My draft".into()));
             block_on(shared.runtime.shutdown()).unwrap();
+        }
+    }
+
+    fn press(
+        visual: &mut gpui::VisualTestContext,
+        memo: &Entity<EditorPane>,
+        key: &'static str,
+        held: bool,
+    ) {
+        visual.update(|window, cx| {
+            let keystroke = Keystroke::parse(key).unwrap().with_simulated_ime();
+            let typed = keystroke.key_char.clone();
+            let event = gpui::PlatformInput::KeyDown(KeyDownEvent {
+                keystroke,
+                is_held: held,
+                prefer_character_input: false,
+            });
+            if window.dispatch_event(event, cx).propagate
+                && memo.focus_handle(cx).is_focused(window)
+                && let Some(typed) = typed
+            {
+                memo.update(cx, |memo, cx| {
+                    gpui::EntityInputHandler::replace_text_in_range(memo, None, &typed, window, cx)
+                });
+            }
+        });
+        visual.run_until_parked();
+    }
+
+    fn release(visual: &mut gpui::VisualTestContext, key: &'static str) {
+        visual.simulate_event(gpui::KeyUpEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+        });
+    }
+
+    fn tap(visual: &mut gpui::VisualTestContext, memo: &Entity<EditorPane>, key: &'static str) {
+        press(visual, memo, key, false);
+        release(visual, key);
+    }
+
+    fn in_window(
+        note: &Entity<NoteView>,
+        cx: &mut gpui::TestAppContext,
+    ) -> gpui::VisualTestContext {
+        let window = cx
+            .windows()
+            .into_iter()
+            .find(|window| window.downcast::<NoteView>().unwrap().root(cx).unwrap() == *note)
+            .unwrap();
+        gpui::VisualTestContext::from_window(window, cx)
+    }
+
+    fn conflicted(
+        kept: &[&str],
+        cx: &mut gpui::TestAppContext,
+    ) -> (Shared, Entity<NoteView>, Entity<EditorPane>) {
+        let shared = Shared::new(cx);
+        let (note, memo) = shared.window(cx);
+        for id in kept {
+            shared.keep(id, true, "First title");
+        }
+        listed(&note, kept, cx);
+        let draft = json!({"type": "doc", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "My draft"}]},
+            {"type": "paragraph", "content": [{"type": "text", "text": "Second line"}]},
+        ]});
+        memo.update(cx, |memo, cx| memo.replace_content(&draft.to_string(), cx));
+        shared.write_memo("Their text");
+        wait_until(cx.executor(), "the save conflict", || {
+            memo.read_with(cx, |memo, _| memo.save_conflict())
+        });
+        cx.executor().advance_clock(REPEATED_PRESS);
+        let mut visual = in_window(&note, cx);
+        visual.update(|window, cx| memo.focus_handle(cx).focus(window, cx));
+        visual.simulate_keystrokes("ctrl-end");
+        (shared, note, memo)
+    }
+
+    fn focused_stop(
+        note: &Entity<NoteView>,
+        visual: &mut gpui::VisualTestContext,
+    ) -> Option<usize> {
+        visual.update(|window, cx| {
+            let banner = note.read(cx).versions.banner.as_ref()?;
+            banner.stops.iter().position(|stop| stop.is_focused(window))
+        })
+    }
+
+    #[gpui::test]
+    fn shift_tab_reaches_the_banner_only_after_composing(cx: &mut gpui::TestAppContext) {
+        let (shared, note, memo) = conflicted(&[], cx);
+        let mut visual = in_window(&note, cx);
+        let marked = |visual: &mut gpui::VisualTestContext| {
+            visual.update(|window, cx| {
+                memo.update(cx, |memo, cx| {
+                    gpui::EntityInputHandler::marked_text_range(memo, window, cx)
+                })
+            })
+        };
+        visual.update(|window, cx| {
+            memo.update(cx, |memo, cx| {
+                gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                    memo, None, "한", None, window, cx,
+                )
+            })
+        });
+        let composing = marked(&mut visual);
+        assert!(composing.is_some());
+        visual.simulate_event(KeyDownEvent {
+            keystroke: Keystroke::parse("shift-tab").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        assert_eq!(focused_stop(&note, &mut visual), None);
+        assert_eq!(marked(&mut visual), composing);
+        visual.update(|window, cx| {
+            assert!(memo.focus_handle(cx).is_focused(window));
+            memo.update(cx, |memo, cx| {
+                gpui::EntityInputHandler::unmark_text(memo, window, cx)
+            })
+        });
+        visual.simulate_keystrokes("shift-tab");
+        assert_eq!(focused_stop(&note, &mut visual), Some(2));
+        let _ = block_on(shared.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_version_arriving_during_a_press_stays_open(cx: &mut gpui::TestAppContext) {
+        for (way, repeats) in [
+            ("mouse", None),
+            ("enter", None),
+            ("space", None),
+            ("enter", Some(false)),
+            ("enter", Some(true)),
+            ("notice", None),
+        ] {
+            let (shared, note, memo) = if way == "notice" {
+                let shared = Shared::new(cx);
+                let (note, memo) = shared.window(cx);
+                shared.keep("a", true, "First title");
+                listed(&note, &["a"], cx);
+                (shared, note, memo)
+            } else {
+                conflicted(&["a"], cx)
+            };
+            let mut visual = in_window(&note, cx);
+            let choice = if way == "notice" {
+                "kept-version-dismiss"
+            } else {
+                "save-conflict-keep"
+            };
+            let position = visual.debug_bounds(choice).unwrap().center();
+            let with_mouse = matches!(way, "mouse" | "notice");
+            if with_mouse {
+                visual.simulate_mouse_down(position, MouseButton::Left, Default::default());
+            } else {
+                visual.simulate_keystrokes("shift-tab shift-tab shift-tab");
+                press(&mut visual, &memo, way, false);
+            }
+            shared.keep("b", true, "Later title");
+            listed(&note, &["a", "b"], cx);
+            if let Some(held) = repeats {
+                press(&mut visual, &memo, way, held);
+            }
+            if with_mouse {
+                visual.simulate_mouse_up(position, MouseButton::Left, Default::default());
+            } else {
+                release(&mut visual, way);
+            }
+            wait_until(
+                cx.executor(),
+                &format!("only the later version after {way} {repeats:?}"),
+                || shared.open_versions() == ["b"],
+            );
+            let _ = block_on(shared.runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn a_key_held_while_a_newer_text_arrives_does_not_choose_it(cx: &mut gpui::TestAppContext) {
+        for (key, held, split, other) in [
+            ("enter", false, false, false),
+            ("enter", true, false, false),
+            ("space", false, true, false),
+            ("enter", false, false, true),
+            ("space", false, false, true),
+        ] {
+            let (shared, note, memo) = conflicted(&[], cx);
+            let mut visual = in_window(&note, cx);
+            visual.simulate_keystrokes("shift-tab shift-tab shift-tab");
+            press(&mut visual, &memo, key, false);
+            let before = note.read_with(cx, |note, cx| note.save_conflicts(cx));
+            shared.write_memo("Newest text");
+            wait_until(cx.executor(), "the newer text", || {
+                note.read_with(cx, |note, cx| note.save_conflicts(cx) != before)
+            });
+            if other {
+                tap(&mut visual, &memo, "f5");
+            }
+            for _ in 0..3 {
+                cx.executor().advance_clock(REPEATED_PRESS);
+                if split {
+                    release(&mut visual, key);
+                }
+                press(&mut visual, &memo, key, held);
+            }
+            release(&mut visual, key);
+            assert!(
+                memo.read_with(cx, |memo, _| memo.save_conflict()),
+                "{key} {held} {split} {other}"
+            );
+            assert_eq!(focused_stop(&note, &mut visual), Some(0));
+            cx.executor().advance_clock(HELD_KEY_GAP);
+            tap(&mut visual, &memo, key);
+            assert!(memo.read_with(cx, |memo, _| !memo.save_conflict()));
+            let _ = block_on(shared.runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn a_double_press_on_a_refused_choice_acts_once(cx: &mut gpui::TestAppContext) {
+        for key in ["enter", "space"] {
+            let (shared, note, memo) = conflicted(&[], cx);
+            let mut visual = in_window(&note, cx);
+            visual.simulate_keystrokes("shift-tab shift-tab shift-tab");
+            memo.update(cx, |memo, cx| {
+                memo.set_read_only_reason(EditorReadOnlyReason::WritersPaused, true, cx)
+            });
+            tap(&mut visual, &memo, key);
+            memo.update(cx, |memo, cx| {
+                memo.set_read_only_reason(EditorReadOnlyReason::WritersPaused, false, cx)
+            });
+            cx.executor().advance_clock(REPEATED_PRESS / 2);
+            tap(&mut visual, &memo, key);
+            assert!(memo.read_with(cx, |memo, _| memo.save_conflict()), "{key}");
+            cx.executor().advance_clock(REPEATED_PRESS);
+            tap(&mut visual, &memo, key);
+            assert!(memo.read_with(cx, |memo, _| !memo.save_conflict()), "{key}");
+            let _ = block_on(shared.runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn keys_aimed_at_a_banner_that_ended_are_not_typed(cx: &mut gpui::TestAppContext) {
+        for key in ["enter", "space"] {
+            for down in [false, true] {
+                let (shared, note, memo) = conflicted(&[], cx);
+                let mut visual = in_window(&note, cx);
+                let text = |cx: &mut gpui::TestAppContext| {
+                    memo.read_with(cx, |memo, _| memo.document_body().unwrap())
+                };
+                let draft = text(cx);
+                visual.simulate_keystrokes("shift-tab shift-tab shift-tab");
+                if down {
+                    press(&mut visual, &memo, key, false);
+                }
+                memo.update(cx, |memo, cx| memo.keep_draft(cx));
+                visual.run_until_parked();
+                assert!(
+                    visual.update(|window, cx| memo.focus_handle(cx).is_focused(window)),
+                    "the text takes over"
+                );
+                if down {
+                    for held in [false, true] {
+                        cx.executor().advance_clock(REPEATED_PRESS);
+                        press(&mut visual, &memo, key, held);
+                    }
+                    release(&mut visual, key);
+                    assert_eq!(text(cx), draft, "{key} still held");
+                    cx.executor().advance_clock(HELD_KEY_GAP);
+                } else {
+                    cx.executor().advance_clock(REPEATED_PRESS / 2);
+                    tap(&mut visual, &memo, key);
+                    assert_eq!(text(cx), draft, "{key} meant for the button");
+                    cx.executor().advance_clock(REPEATED_PRESS);
+                }
+                tap(&mut visual, &memo, key);
+                assert_ne!(text(cx), draft, "{key} is typed again");
+                let _ = block_on(shared.runtime.shutdown());
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn a_missed_key_release_does_not_silence_later_typing(cx: &mut gpui::TestAppContext) {
+        for key in ["enter", "space"] {
+            let (shared, note, memo) = conflicted(&[], cx);
+            let mut visual = in_window(&note, cx);
+            visual.simulate_keystrokes("shift-tab shift-tab shift-tab");
+            press(&mut visual, &memo, key, false);
+            tap(&mut visual, &memo, "escape");
+            tap(&mut visual, &memo, "x");
+            let typed = memo.read_with(cx, |memo, _| memo.document_body().unwrap());
+            tap(&mut visual, &memo, key);
+            assert_ne!(
+                memo.read_with(cx, |memo, _| memo.document_body().unwrap()),
+                typed,
+                "{key}"
+            );
+            let _ = block_on(shared.runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn a_key_held_past_a_replaced_banner_settles_nothing_more(cx: &mut gpui::TestAppContext) {
+        for (key, held, split) in [
+            ("enter", false, true),
+            ("space", false, true),
+            ("space", true, false),
+        ] {
+            let (shared, note, memo) = conflicted(&[], cx);
+            shared.sql(
+                "INSERT INTO session_documents (id, session_id, kind, title, body_format, body)
+                 VALUES ('summary', ?, 'summary', '', 'prosemirror_json', ?)",
+                vec![json!(shared.session), json!(doc("Summary"))],
+            );
+            wait_until(cx.executor(), "the summary", || {
+                note.read_with(cx, |note, _| !note.details.summaries.is_empty())
+            });
+            let mut visual = in_window(&note, cx);
+            let summary = visual
+                .update(|window, cx| {
+                    note.update(cx, |note, cx| {
+                        note.view = Some(NoteTab::Memos);
+                        note.open_summary_editor_for_test("summary", window, cx)
+                    })
+                })
+                .unwrap();
+            wait_until(cx.executor(), "the summary load", || {
+                summary.read_with(cx, |summary, _| summary.is_loaded())
+            });
+            summary.update(cx, |summary, cx| {
+                summary.replace_content(&doc("Summary draft"), cx)
+            });
+            shared.sql(
+                "UPDATE session_documents SET body = ?,
+                   updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 second')
+                 WHERE id = 'summary'",
+                vec![json!(doc("Their summary"))],
+            );
+            wait_until(cx.executor(), "both conflicts", || {
+                note.read_with(cx, |note, cx| note.save_conflicts(cx).len() == 2)
+            });
+            visual.update(|window, cx| memo.focus_handle(cx).focus(window, cx));
+            visual.simulate_keystrokes("shift-tab shift-tab");
+            assert_eq!(focused_stop(&note, &mut visual), Some(1));
+            tap(&mut visual, &memo, key);
+            wait_until(cx.executor(), "the memo settle", || {
+                memo.read_with(cx, |memo, _| !memo.save_conflict())
+            });
+            visual.run_until_parked();
+            let text = memo.read_with(cx, |memo, _| memo.document_body().unwrap());
+            for _ in 0..3 {
+                press(&mut visual, &memo, key, held);
+                if split {
+                    release(&mut visual, key);
+                }
+            }
+            memo.read_with(cx, |memo, _| {
+                assert_eq!(memo.document_body().unwrap(), text)
+            });
+            assert!(summary.read_with(cx, |summary, _| summary.save_conflict()));
+            let _ = block_on(shared.runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn another_notes_banner_state_does_not_carry_over(cx: &mut gpui::TestAppContext) {
+        let (shared, note, _memo) = conflicted(&[], cx);
+        let second = block_on(
+            shared
+                .runtime
+                .create_note("Second".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let next = Shared {
+            _directory: tempfile::tempdir().unwrap(),
+            runtime: shared.runtime.clone(),
+            session: second.summary.id.clone(),
+        };
+        next.keep("b", true, "Other title");
+        note.update(cx, |note, cx| note.show(second, cx));
+        listed(&note, &["b"], cx);
+        let mut visual = in_window(&note, cx);
+        let dismiss = visual.debug_bounds("kept-version-dismiss").unwrap();
+        visual.simulate_click(dismiss.center(), Default::default());
+        wait_until(cx.executor(), "the dismissed version", || {
+            shared.open_versions().is_empty()
+        });
+        let _ = block_on(shared.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn leaving_the_banner_reaches_something_shown_without_an_editor(cx: &mut gpui::TestAppContext) {
+        for (way, viewing) in [
+            ("escape", false),
+            ("tab", false),
+            ("ends", false),
+            ("escape", true),
+            ("ends", true),
+        ] {
+            let (shared, note, memo) = conflicted(&["a"], cx);
+            let mut visual = in_window(&note, cx);
+            visual.update(|window, cx| {
+                note.update(cx, |note, cx| {
+                    if viewing {
+                        note.view_kept_version(window, cx);
+                    } else {
+                        note.stopped = true;
+                        note.view = Some(NoteTab::Summary(
+                            format!("summary:{}", shared.session.0).into(),
+                        ));
+                    }
+                    let banner = note.versions.banner.as_mut().unwrap();
+                    banner.return_focus = Some(memo.focus_handle(cx));
+                    banner.stops[2].focus(window, cx);
+                    cx.notify();
+                })
+            });
+            visual.run_until_parked();
+            assert_eq!(focused_stop(&note, &mut visual), Some(2));
+            if way == "ends" {
+                memo.update(cx, |memo, cx| memo.keep_draft(cx));
+                visual.run_until_parked();
+            } else {
+                visual.simulate_keystrokes(way);
+            }
+            visual.update(|window, cx| {
+                let note = note.read(cx);
+                let shown = match &note.versions.viewing {
+                    Some(viewing) => viewing.focus.clone(),
+                    None => note.title.focus_handle(cx),
+                };
+                assert!(
+                    shown.is_focused(window) && shown.is_rendered(window),
+                    "{way} {viewing}"
+                );
+            });
+            let _ = block_on(shared.runtime.shutdown());
         }
     }
 

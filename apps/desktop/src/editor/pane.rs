@@ -2864,6 +2864,10 @@ impl EditorPane {
         Some((self.newest_conflict, external.generation))
     }
 
+    pub(crate) fn is_composing(&self) -> bool {
+        self.model.as_ref().is_some_and(EditorModel::composing)
+    }
+
     pub(crate) fn set_shift_tab_leaves(&mut self, leaves: bool) {
         self.shift_tab_leaves = leaves;
     }
