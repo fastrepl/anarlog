@@ -3508,10 +3508,13 @@ pub(in crate::workspace) mod tests {
                 chat.event(crate::chat::state::ChatEvent::Open, window, cx)
             })
         });
-        press("enter", window);
-        press("tab", window);
-        press("enter", window);
-        assert_eq!(month(window), today, "the chat covers the header");
+        for key in ["enter", "tab", "enter"] {
+            press(key, window);
+            assert_eq!(month(window), today, "the chat covers the header");
+            assert!(!calendar.update_in(window, |calendar, window, cx| {
+                calendar.header_focused(window, cx)
+            }));
+        }
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
