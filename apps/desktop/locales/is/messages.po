@@ -1714,6 +1714,10 @@ msgstr "Ekki tókst að senda fundarglósurnar í tölvupósti."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Ekki tókst að flytja út. Athugaðu staðsetningu útflutnings í stillingum og reyndu aftur."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Ekki tókst að búa til PDF-skjalið. Veldu Markdown og reyndu aftur."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Ekki tókst að sækja meðlimi vinnusvæðisins."

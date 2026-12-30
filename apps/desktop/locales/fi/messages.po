@@ -1706,6 +1706,10 @@ msgstr "Kokouksen muistiinpanoja ei voitu lähettää sähköpostilla."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Vienti epäonnistui. Tarkista vientisijainti asetuksista ja yritä uudelleen."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF-tiedostoa ei voitu luoda. Valitse Markdown ja yritä uudelleen."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Työtilan jäseniä ei voitu ladata."

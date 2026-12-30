@@ -1697,6 +1697,10 @@ msgstr "Impossibile inviare via email le note della riunione."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Impossibile esportare. Controlla la posizione di esportazione nelle Impostazioni e riprova."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Impossibile creare il PDF. Scegli Markdown e riprova."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Impossibile caricare i membri dell'area di lavoro."

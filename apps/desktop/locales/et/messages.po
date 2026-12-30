@@ -1706,6 +1706,10 @@ msgstr "Koosoleku märkmeid ei saanud e-postiga saata."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Eksportida ei saanud. Kontrollige seadetes ekspordi asukohta ja proovige uuesti."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF-i ei saanud luua. Valige Markdown ja proovige uuesti."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Tööruumi liikmeid ei saanud laadida."

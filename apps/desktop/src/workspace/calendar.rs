@@ -39,6 +39,7 @@ const COMPACT_PAST_DAYS: u64 = 42;
 const COMPACT_FUTURE_DAYS: u64 = 42;
 const MAX_ITEMS: usize = 1000;
 const HEADER_HEIGHT: f32 = 48.;
+const HEADER_TITLE_MIN_WIDTH: f32 = 152.;
 const WEEKDAY_HEIGHT: f32 = 33.;
 const CELL_CHROME: f32 = 45.;
 const CHIP_HEIGHT: f32 = 15.;
@@ -2883,16 +2884,22 @@ impl CalendarView {
         };
         let divider = || div().w(px(1.)).h_full().bg(colors.accent);
         div()
-            .h(px(HEADER_HEIGHT))
+            .min_h(px(HEADER_HEIGHT))
             .flex_shrink_0()
             .flex()
+            .flex_wrap()
             .items_center()
-            .justify_between()
+            .justify_end()
+            .gap_2()
             .px_3()
+            .py_2()
             .border_b_1()
             .border_color(colors.border)
             .child(
                 div()
+                    .flex_1()
+                    .min_w(px(HEADER_TITLE_MIN_WIDTH))
+                    .self_stretch()
                     .flex()
                     .items_center()
                     .gap_2()
@@ -2900,6 +2907,7 @@ impl CalendarView {
                         div()
                             .id("calendar-title")
                             .a11y_heading(title.clone(), 1)
+                            .min_w_0()
                             .text_sm()
                             .line_height(px(20.))
                             .font(crate::ui::theme::heading_font())
@@ -2911,6 +2919,7 @@ impl CalendarView {
                             div()
                                 .id("calendar-syncing")
                                 .a11y_status("Syncing calendars", false)
+                                .flex_shrink_0()
                                 .size(px(24.))
                                 .flex()
                                 .items_center()
@@ -2927,6 +2936,7 @@ impl CalendarView {
                                 .id("calendar-refresh")
                                 .a11y_button(refresh.text)
                                 .a11y_language(refresh.locale)
+                                .flex_shrink_0()
                                 .size(px(24.))
                                 .rounded(radius::FULL)
                                 .flex()
@@ -2938,12 +2948,16 @@ impl CalendarView {
                                 .on_click(cx.listener(|this, _, _, cx| this.manual_refresh(cx)))
                                 .into_any_element()
                         },
+                    )
+                    .children(
+                        crate::platform::windows::title_bar_space()
+                            .map(|space| space.h_auto().self_stretch().my(px(-8.)).mr(px(-8.))),
                     ),
             )
-            .children(crate::platform::windows::title_bar_space())
             .child(
                 div()
                     .h(px(28.))
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
                     .rounded(radius::FULL)
@@ -4665,6 +4679,50 @@ pub(in crate::workspace) mod tests {
                 .all(|label| WEEKDAYS.contains(&label.as_str()))
         );
 
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn narrow_calendars_keep_the_month_and_its_navigation_in_view() {
+        use gpui::Role;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let view_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(218.), px(600.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("fr")),
+            move |_, cx| {
+                let sync = cx.new(|_| super::super::calendar_accounts::CalendarSync::new());
+                CalendarView::new(view_runtime, sync, cx)
+            },
+        );
+        let mut next = Vec::new();
+        for (month, title) in [(5, "May 2026"), (9, "September 2026")] {
+            window.update_view(|view, _, cx| {
+                view.compact_start = NaiveDate::from_ymd_opt(2026, month, 10).unwrap();
+                view.compact_recentre = true;
+                cx.notify();
+            });
+            let tree = window.draw_tree();
+            let bounds = [
+                (Role::Heading, title),
+                (Role::Button, "Actualiser les calendriers"),
+                (Role::Button, "Previous"),
+                (Role::Button, "Aujourd'hui"),
+                (Role::Button, "Next"),
+            ]
+            .map(|(role, name)| tree.find(role, name).raw().bounds().unwrap());
+            for bounds in bounds {
+                assert!(bounds.x0 >= 12. && bounds.x1 <= 206., "{title}: {bounds:?}");
+            }
+            next.push(bounds[4]);
+        }
+        assert_eq!(next[0], next[1]);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

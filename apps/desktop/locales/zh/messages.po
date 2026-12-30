@@ -1542,6 +1542,10 @@ msgstr "无法通过电子邮件发送会议记录。"
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "无法导出。检查“设置”中的导出位置，然后重试。"
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "无法创建 PDF。请选择 Markdown，然后重试。"
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "无法加载工作区成员。"

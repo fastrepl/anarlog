@@ -1714,6 +1714,10 @@ msgstr "Shënimet e takimit nuk u dërguan dot me email."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Eksporti dështoi. Kontrollo vendin e eksportit te Cilësimet dhe provo përsëri."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF-ja nuk u krijua dot. Zgjidh Markdown dhe provo përsëri."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Anëtarët e hapësirës së punës nuk u ngarkuan dot."

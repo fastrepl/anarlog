@@ -1714,6 +1714,10 @@ msgstr "Poznámky ze schůzky se nepodařilo odeslat e-mailem."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Export se nezdařil. Zkontrolujte umístění exportů v Nastavení a zkuste to znovu."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF se nepodařilo vytvořit. Vyberte Markdown a zkuste to znovu."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Členy pracovního prostoru se nepodařilo načíst."

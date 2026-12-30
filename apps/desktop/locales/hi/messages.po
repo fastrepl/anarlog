@@ -1678,6 +1678,10 @@ msgstr "मीटिंग नोट ईमेल नहीं किए जा 
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "एक्सपोर्ट नहीं हो सका। सेटिंग्स में एक्सपोर्ट की जगह जाँचें और फिर से कोशिश करें।"
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF नहीं बनाया जा सका। Markdown चुनें और फिर से कोशिश करें।"
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "वर्कस्पेस के सदस्य लोड नहीं हो सके।"

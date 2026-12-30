@@ -1714,6 +1714,10 @@ msgstr "Kan de vergadernotities niet mailen."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Kan niet exporteren. Controleer de exportlocatie in Instellingen en probeer het opnieuw."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Kan de pdf niet maken. Kies Markdown en probeer het opnieuw."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Kan de leden van de werkruimte niet laden."

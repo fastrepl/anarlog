@@ -1706,6 +1706,10 @@ msgstr "შეხვედრის ჩანიშვნები ელფო�
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "ექსპორტი ვერ მოხერხდა. შეამოწმეთ ექსპორტის ადგილი პარამეტრებში და სცადეთ ხელახლა."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF ვერ შეიქმნა. აირჩიეთ Markdown და სცადეთ ხელახლა."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "სამუშაო სივრცის წევრები ვერ ჩაიტვირთა."

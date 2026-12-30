@@ -1714,6 +1714,10 @@ msgstr "Níorbh fhéidir nótaí an chruinnithe a sheoladh trí ríomhphost."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Níorbh fhéidir easpórtáil. Seiceáil an suíomh easpórtála sna Socruithe agus triail arís."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Níorbh fhéidir an PDF a chruthú. Roghnaigh Markdown agus bain triail eile as."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Níorbh fhéidir baill an spáis oibre a lódáil."

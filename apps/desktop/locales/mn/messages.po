@@ -1714,6 +1714,10 @@ msgstr "Уулзалтын тэмдэглэлийг имэйлээр илгээ�
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Экспортолж чадсангүй. Тохиргоонд экспортын байршлыг шалгаад дахин оролдоно уу."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF үүсгэж чадсангүй. Markdown сонгоод дахин оролдоно уу."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Ажлын орон зайн гишүүдийг ачаалж чадсангүй."

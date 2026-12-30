@@ -1706,6 +1706,10 @@ msgstr "Nije moguće poslati bilješke sa sastanka e-poštom."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Izvoz nije uspio. Provjerite lokaciju za izvoz u Postavkama i pokušajte ponovo."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Nije moguće kreirati PDF. Odaberite Markdown i pokušajte ponovo."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Nije moguće učitati članove radnog prostora."
