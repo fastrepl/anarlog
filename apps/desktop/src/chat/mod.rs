@@ -3584,6 +3584,25 @@ mod tests {
         };
         wait(cx, |cx| summary(cx).is_some());
         let editor = summary(cx).unwrap();
+        futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "CREATE TRIGGER refuse_draft BEFORE UPDATE ON session_documents WHEN instr(NEW.body, 'Draft ')
+                             BEGIN SELECT RAISE(ABORT, 'synthetic'); END"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
         let dirty = cx.update(|cx| {
             cx.update_window(second.into(), |_, window, cx| {
                 editor.update(cx, |editor, cx| {
