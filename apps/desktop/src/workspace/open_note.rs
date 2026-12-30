@@ -2234,6 +2234,10 @@ impl NoteView {
 
     fn apply_details(&mut self, row: &Value, cx: &gpui::App) {
         let shown = self.shown_summary();
+        let shown_saved = shown.as_ref().is_some_and(|id| {
+            let mut saved = self.details.summaries.iter();
+            saved.any(|summary| summary.id.0 == *id)
+        });
         let listed = summary_tabs(&self.tabs());
         let summaries: Vec<Value> = row["summaries"]
             .as_str()
@@ -2329,9 +2333,10 @@ impl NoteView {
         {
             self.picker = None;
         }
-        self.shown_summary_gone |= shown
-            .as_ref()
-            .is_some_and(|id| !tabs.contains(&NoteTab::Summary(id.clone())));
+        self.shown_summary_gone |= shown_saved
+            && shown
+                .as_ref()
+                .is_some_and(|id| !tabs.contains(&NoteTab::Summary(id.clone())));
         if self.view.is_none() && self.shown_summary() != shown {
             self.view = shown
                 .map(NoteTab::Summary)
@@ -8245,6 +8250,53 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_search_without_a_match_leaves_the_open_summary_alone(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        note.update_in(cx, |note, window, cx| note.open_picker(window, cx));
+        settle(cx, |cx| cx.debug_bounds("saved-summary-1").is_some());
+        cx.simulate_input("body");
+        cx.simulate_keystrokes("enter");
+        note.read_with(cx, |note, _| {
+            assert!(note.picker.is_some());
+            assert_eq!(note.shown_summary().as_deref(), Some("first"));
+        });
+        cx.update(|_, cx| {
+            let jobs = summary::SummaryJobs::global(cx);
+            assert!(jobs.read(cx).job(&fixture.open.summary.id).is_none());
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_click_stays_on_its_summary_when_one_arrives_above_it(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        note.update_in(cx, |note, window, cx| note.open_picker(window, cx));
+        settle(cx, |cx| cx.debug_bounds("saved-summary-1").is_some());
+        let second = cx.debug_bounds("saved-summary-1").unwrap().center();
+        cx.simulate_mouse_down(second, MouseButton::Left, gpui::Modifiers::none());
+        execute(
+            &fixture.runtime,
+            "INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+             VALUES ('earlier', ?, 'summary', '', 'prosemirror_json', ?, -1)",
+            vec![
+                json!(fixture.open.summary.id),
+                json!(summary_body("Standup", "Earlier")),
+            ],
+        );
+        settle(cx, |cx| cx.debug_bounds("saved-summary-2").is_some());
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("earlier".into()), cx);
+        });
+        cx.simulate_mouse_up(second, MouseButton::Left, gpui::Modifiers::none());
+        note.read_with(cx, |note, _| {
+            assert_eq!(note.shown_summary().as_deref(), Some("earlier"));
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn a_change_after_a_removal_leaves_the_keyboard_in_the_text(cx: &mut gpui::TestAppContext) {
         let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
         let note = fixture.note.clone();
@@ -8273,6 +8325,54 @@ mod tests {
         );
         settle(cx, |cx| summary_editor(&note, "first", cx) != editor);
         let editor = summary_editor(&note, "first", cx);
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| editor.is_loaded())
+        });
+        cx.update(|window, cx| {
+            assert!(editor.read(cx).focus_handle(cx).is_focused(window));
+        });
+        drop(editor);
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_first_summary_of_a_note_takes_the_keyboard(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first"]);
+        let note = fixture.note.clone();
+        let fresh = futures::executor::block_on(
+            fixture
+                .runtime
+                .create_note("Fresh".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .summary
+        .id
+        .clone();
+        execute(
+            &fixture.runtime,
+            r#"INSERT INTO transcripts (id, session_id, words_json) VALUES ('words', ?,
+             '[{"id":"word","text":"word","start_ms":0,"end_ms":80,"channel":0}]')"#,
+            vec![json!(fresh)],
+        );
+        note.update(cx, |note, cx| note.open(fresh.clone(), cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.session_id() == Some(&fresh) && note.shown_summary().is_some()
+            })
+        });
+        execute(
+            &fixture.runtime,
+            "INSERT INTO session_documents (id, session_id, kind, title, body_format, body)
+             VALUES ('made', ?, 'summary', '', 'prosemirror_json', ?)",
+            vec![json!(fresh), json!(summary_body("Fresh", "Made"))],
+        );
+        let made = DocumentId("made".into());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.summary_editors.contains_key(&made))
+        });
+        let editor = summary_editor(&note, "made", cx);
         settle(cx, |cx| {
             editor.read_with(cx, |editor, _| editor.is_loaded())
         });

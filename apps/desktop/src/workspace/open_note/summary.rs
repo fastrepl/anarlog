@@ -1588,7 +1588,8 @@ impl NoteView {
                 let query = this.picker_query(cx);
                 if let Some((id, _)) = this.summary_choices(&query, cx).into_iter().next() {
                     this.choose_summary(id, cx);
-                } else if this.can_apply_template(cx)
+                } else if !this.has_several_summaries()
+                    && this.can_apply_template(cx)
                     && let Some(item) = picker_items_for_locale(
                         &this.templates,
                         &query,
@@ -2287,7 +2288,7 @@ impl NoteView {
             let detail = self.summary_detail(id, cx);
             let id = id.clone();
             div()
-                .id(("saved-summary", index))
+                .id(SharedString::from(format!("saved-summary-{id}")))
                 .debug_selector(move || format!("saved-summary-{index}"))
                 .a11y_menu_radio(title.clone(), selected)
                 .aria_description(detail.clone())
