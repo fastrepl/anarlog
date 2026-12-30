@@ -1569,7 +1569,7 @@ impl NoteView {
     }
 
     pub(super) fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if super::summary_tabs(&self.tabs()).len() < 2
+        if !self.has_several_summaries()
             && self
                 .shown_summary()
                 .is_some_and(|id| self.summary_unstored(&id, cx))
@@ -1577,20 +1577,25 @@ impl NoteView {
             return;
         }
         self.removing_summary = None;
-        let placeholder = crate::i18n::t("Search templates...", cx);
+        let placeholder = if self.has_several_summaries() {
+            crate::i18n::t("Search...", cx)
+        } else {
+            crate::i18n::t("Search templates...", cx)
+        };
         let search = cx.new(|cx| TextInput::new(placeholder, cx).inline());
         let subscription = cx.subscribe(&search, |this, _, event, cx| match event {
             InputEvent::Submitted => {
                 let query = this.picker_query(cx);
                 if let Some((id, _)) = this.summary_choices(&query, cx).into_iter().next() {
                     this.choose_summary(id, cx);
-                } else if let Some(item) = picker_items_for_locale(
-                    &this.templates,
-                    &query,
-                    crate::i18n::current_locale(cx),
-                )
-                .into_iter()
-                .next()
+                } else if this.can_apply_template(cx)
+                    && let Some(item) = picker_items_for_locale(
+                        &this.templates,
+                        &query,
+                        crate::i18n::current_locale(cx),
+                    )
+                    .into_iter()
+                    .next()
                 {
                     this.choose_template(item.id, cx);
                 }
@@ -1625,9 +1630,34 @@ impl NoteView {
             .collect()
     }
 
+    fn has_several_summaries(&self) -> bool {
+        super::summary_tabs(&self.tabs()).len() > 1
+    }
+
+    fn can_apply_template(&self, cx: &gpui::App) -> bool {
+        let shown_waits = self
+            .shown_summary()
+            .is_some_and(|id| self.summary_progress(&id, cx).0 || self.summary_unstored(&id, cx));
+        let note_waits = || {
+            self.mode == SessionMode::Finalizing
+                || self
+                    .session_id()
+                    .zip(SummaryJobs::try_global(cx))
+                    .is_some_and(|(session, jobs)| {
+                        let jobs = jobs.read(cx);
+                        jobs.claiming(session) || jobs.job(session).is_some_and(Slot::running)
+                    })
+        };
+        !shown_waits && !(self.has_several_summaries() && note_waits())
+    }
+
     fn choose_summary(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
         self.picker = None;
-        self.select_tab(super::NoteTab::Summary(id), cx);
+        let tab = super::NoteTab::Summary(id);
+        if self.tabs().contains(&tab) {
+            self.select_tab(tab, cx);
+        }
+        cx.notify();
     }
 
     fn summary_detail(&self, id: &str, cx: &gpui::App) -> SharedString {
@@ -1657,7 +1687,9 @@ impl NoteView {
 
     fn choose_template(&mut self, template: Option<Arc<str>>, cx: &mut Context<Self>) {
         self.picker = None;
-        if let Some(NoteTabTarget(document)) = self.active_summary_document(cx) {
+        if self.can_apply_template(cx)
+            && let Some(NoteTabTarget(document)) = self.active_summary_document(cx)
+        {
             self.generate_summary(document, Some(template.map(|id| id.to_string())), cx);
         }
         cx.notify();
@@ -2172,6 +2204,7 @@ impl NoteView {
             let is_used = item.id == used;
             div()
                 .id(("summary-template", index))
+                .debug_selector(move || format!("summary-template-{index}"))
                 .a11y_menu_check(item.title.to_string(), is_used)
                 .h_8()
                 .flex_shrink_0()
@@ -2227,7 +2260,9 @@ impl NoteView {
                                         .hover(move |style| style.text_color(colors.foreground))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             cx.stop_propagation();
-                                            this.regenerate(cx)
+                                            if this.can_apply_template(cx) {
+                                                this.regenerate(cx)
+                                            }
                                         }))
                                 },
                             )
@@ -2242,15 +2277,7 @@ impl NoteView {
                 .into_any_element()
         };
         let shown = self.shown_summary();
-        let several = super::summary_tabs(&self.tabs()).len() > 1;
-        let busy = self
-            .session_id()
-            .zip(SummaryJobs::try_global(cx))
-            .is_some_and(|(session, jobs)| jobs.read(cx).job(session).is_some_and(Slot::running));
-        let draft = shown
-            .as_ref()
-            .is_some_and(|id| self.summary_unstored(id, cx));
-        let can_generate = !several || !busy && !draft;
+        let can_generate = !self.has_several_summaries() || self.can_apply_template(cx);
         let choices = self.summary_choices(&query, cx);
         let summary_rows = choices.iter().enumerate().map(|(index, (id, title))| {
             let selected = shown.as_ref() == Some(id);

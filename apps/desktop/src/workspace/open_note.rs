@@ -8145,6 +8145,40 @@ mod tests {
     }
 
     #[gpui::test]
+    fn templates_wait_while_the_note_is_finalizing(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let session = fixture.open.summary.id.clone();
+        let idle = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                let jobs = summary::SummaryJobs::global(cx);
+                jobs.read(cx).job(&session).is_none()
+            })
+        };
+        note.update_in(cx, |note, window, cx| note.open_picker(window, cx));
+        settle(cx, |cx| cx.debug_bounds("summary-template-0").is_some());
+        let row = cx.debug_bounds("summary-template-0").unwrap().center();
+        note.update(cx, |note, _| note.mode = SessionMode::Finalizing);
+        cx.simulate_click(row, gpui::Modifiers::none());
+        assert!(idle(cx));
+
+        note.update_in(cx, |note, window, cx| note.open_picker(window, cx));
+        cx.simulate_input("auto");
+        assert!(cx.debug_bounds("summary-template-0").is_none());
+        cx.simulate_keystrokes("enter");
+        assert!(idle(cx));
+        note.read_with(cx, |note, _| assert!(note.picker.is_some()));
+        cx.simulate_keystrokes("backspace backspace backspace backspace");
+        settle(cx, |cx| cx.debug_bounds("saved-summary-1").is_some());
+        let second = cx.debug_bounds("saved-summary-1").unwrap().center();
+        cx.simulate_click(second, gpui::Modifiers::none());
+        note.read_with(cx, |note, _| {
+            assert_eq!(note.shown_summary().as_deref(), Some("second"))
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn a_failed_removal_leaves_the_opened_template_picker_on_its_summary(
         cx: &mut gpui::TestAppContext,
     ) {
