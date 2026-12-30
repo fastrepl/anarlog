@@ -544,10 +544,17 @@ pub struct Bubble {
     pub speaker: SharedString,
     pub text: SharedString,
     pub is_self: bool,
+    unnamed: bool,
     start_ms: i64,
     end_ms: i64,
     pub overlaps_previous: bool,
     pub overlaps_next: bool,
+}
+
+impl Bubble {
+    fn identity(&self) -> (bool, bool, SharedString) {
+        (self.is_self, self.unnamed, self.speaker.clone())
+    }
 }
 
 fn segment_text(segment: &LiveTranscriptSegment) -> String {
@@ -645,30 +652,25 @@ pub fn bubbles_for_locale(
                 .flatten()
                 .filter(|first| assigned.iter().all(|label| *label == Some(*first)));
             let split = shared.is_none() && assigned.iter().any(Option::is_some);
-            let remote = speakers.and_then(|speakers| speakers.remote.as_ref());
-            let (speaker, is_self) = if let Some((label, assigned_self)) = shared {
+            let (speaker, is_self, unnamed) = if let Some((label, assigned_self)) = shared {
                 if *assigned_self {
-                    (self_label.clone(), true)
+                    (self_label.clone(), true, false)
                 } else {
-                    (label.to_string(), false)
+                    (label.to_string(), false, false)
                 }
             } else if split {
-                (format!("Speaker {number}"), false)
+                (unknown_speaker(locale, number), false, true)
             } else if microphone_self {
-                (self_label.clone(), true)
-            } else if segment.key.channel == ChannelProfile::RemoteParty
-                && segment.key.speaker_human_id.is_none()
-                && let Some(remote) = remote
-            {
-                (remote.to_string(), false)
+                (self_label.clone(), true, false)
             } else {
-                (format!("Speaker {number}"), false)
+                (unknown_speaker(locale, number), false, true)
             };
             Some(Bubble {
                 id: segment.id.clone(),
                 speaker: speaker.into(),
                 text: text.into(),
                 is_self,
+                unnamed,
                 start_ms: segment.start_ms,
                 end_ms: segment.end_ms,
                 overlaps_previous: false,
@@ -680,6 +682,14 @@ pub fn bubbles_for_locale(
     bubbles
 }
 
+fn unknown_speaker(locale: &str, number: usize) -> String {
+    crate::i18n::tf_for(
+        locale,
+        "Speaker {number}",
+        &[("number", number.to_string().as_str())],
+    )
+}
+
 fn anonymous(key: &SegmentKey) -> SegmentKey {
     SegmentKey {
         speaker_human_id: None,
@@ -688,18 +698,14 @@ fn anonymous(key: &SegmentKey) -> SegmentKey {
 }
 
 fn mark_overlaps(bubbles: &mut [Bubble]) {
-    fn other(boundaries: &[(bool, SharedString, i64)], bubble: &Bubble) -> Option<i64> {
+    type Identity = (bool, bool, SharedString);
+    fn other(boundaries: &[(Identity, i64)], bubble: &Bubble) -> Option<i64> {
         boundaries
             .iter()
-            .find(|(is_self, speaker, _)| *is_self != bubble.is_self || *speaker != bubble.speaker)
-            .map(|boundary| boundary.2)
+            .find(|(identity, _)| *identity != bubble.identity())
+            .map(|boundary| boundary.1)
     }
-    fn rank(
-        boundaries: &mut Vec<(bool, SharedString, i64)>,
-        bubble: &Bubble,
-        value: i64,
-        largest: bool,
-    ) {
+    fn rank(boundaries: &mut Vec<(Identity, i64)>, bubble: &Bubble, value: i64, largest: bool) {
         let better = |candidate: i64, current: i64| {
             if largest {
                 candidate > current
@@ -709,13 +715,13 @@ fn mark_overlaps(bubbles: &mut [Bubble]) {
         };
         match boundaries
             .iter_mut()
-            .find(|(is_self, speaker, _)| *is_self == bubble.is_self && *speaker == bubble.speaker)
+            .find(|(identity, _)| *identity == bubble.identity())
         {
-            Some(existing) if better(value, existing.2) => existing.2 = value,
+            Some(existing) if better(value, existing.1) => existing.1 = value,
             Some(_) => {}
-            None => boundaries.push((bubble.is_self, bubble.speaker.clone(), value)),
+            None => boundaries.push((bubble.identity(), value)),
         }
-        boundaries.sort_by_key(|boundary| if largest { -boundary.2 } else { boundary.2 });
+        boundaries.sort_by_key(|boundary| if largest { -boundary.1 } else { boundary.1 });
         boundaries.truncate(2);
     }
     let mut latest_ends = Vec::new();
@@ -1034,9 +1040,7 @@ impl FloatingBar {
         let mut previous: Option<&Bubble> = None;
         let mut rows = Vec::new();
         for bubble in &self.bubbles {
-            let label = previous.is_none_or(|previous| {
-                previous.speaker != bubble.speaker || previous.is_self != bubble.is_self
-            });
+            let label = previous.is_none_or(|previous| previous.identity() != bubble.identity());
             rows.push(bubble_row(bubble, label, palette).into_any_element());
             previous = Some(bubble);
         }
@@ -1662,6 +1666,73 @@ mod tests {
         assert_eq!(later[0].speaker.as_ref(), "Speaker 3");
     }
 
+    #[test]
+    fn captions_number_voices_in_the_app_language_and_keep_saved_names() {
+        let named = |id: &str, name: &str| (id.to_owned(), (SharedString::from(name), false));
+        let speakers = NoteSpeakers {
+            assigned: [named("w1", "Speaker 2"), named("w2", "You")].into(),
+            ..Default::default()
+        };
+        let turn = |id: &str, channel, speaker, start: i64, word: Option<&str>| {
+            let mut segment = segment(id, channel, speaker, (start, start + 100), &["Hi"]);
+            Arc::get_mut(&mut segment).unwrap().words[0].id = word.map(Into::into);
+            segment
+        };
+        let segments = [
+            turn("mic", ChannelProfile::DirectMic, None, 0, None),
+            turn("a", ChannelProfile::RemoteParty, Some(0), 1000, None),
+            turn("b", ChannelProfile::RemoteParty, Some(1), 2000, Some("w1")),
+            turn("c", ChannelProfile::RemoteParty, Some(2), 3000, Some("w2")),
+        ];
+        let labels = |locale| {
+            bubbles_for_locale(
+                &segments,
+                &mut SpeakerLabeler::new(),
+                locale,
+                Some(&speakers),
+            )
+            .into_iter()
+            .map(|bubble| bubble.speaker.to_string())
+            .collect::<Vec<_>>()
+        };
+
+        assert_eq!(labels("ko"), ["나", "화자 2", "Speaker 2", "You"]);
+        assert_eq!(labels("en"), ["You", "Speaker 2", "Speaker 2", "You"]);
+    }
+
+    #[test]
+    fn a_contact_named_like_an_automatic_label_still_overlaps_that_voice() {
+        for (locale, name) in [("ko", "화자 2"), ("en", "Speaker 2")] {
+            let speakers = NoteSpeakers {
+                assigned: [("w1".to_owned(), (SharedString::from(name), false))].into(),
+                ..Default::default()
+            };
+            let mut named = segment(
+                "named",
+                ChannelProfile::RemoteParty,
+                Some(0),
+                (0, 2000),
+                &["Hi"],
+            );
+            Arc::get_mut(&mut named).unwrap().words[0].id = Some("w1".into());
+            let unnamed = segment(
+                "unnamed",
+                ChannelProfile::RemoteParty,
+                Some(1),
+                (1000, 3000),
+                &["Hello"],
+            );
+            let bubbles = bubbles_for_locale(
+                &[named, unnamed],
+                &mut SpeakerLabeler::new(),
+                locale,
+                Some(&speakers),
+            );
+            assert_eq!(bubbles[0].speaker, bubbles[1].speaker);
+            assert!(bubbles[0].overlaps_next && bubbles[1].overlaps_previous);
+        }
+    }
+
     #[gpui::test]
     fn live_captions_name_voices_as_the_recording_note_does(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();
@@ -1782,7 +1853,7 @@ mod tests {
                 "You",
                 "Ben Ortiz",
                 "Speaker 3",
-                "Ana Lima",
+                "Speaker 4",
                 "Speaker 2",
                 "Speaker 2",
             ],
@@ -1855,7 +1926,7 @@ mod tests {
                 "Ben Ortiz (You)",
                 "Ben Ortiz (You)",
                 "Speaker 3",
-                "Ana Lima",
+                "Speaker 4",
                 "Speaker 2",
                 "Speaker 2",
             ],
@@ -1986,11 +2057,11 @@ mod tests {
             cx,
             [
                 "Speaker 1",
-                "Ana Lima",
+                "Speaker 2",
                 "Speaker 3",
-                "Ana Lima",
-                "Ana Lima",
-                "Ana Lima",
+                "Speaker 4",
+                "Speaker 2",
+                "Speaker 2",
             ],
         );
         assert_eq!(selves(cx), [false; 6]);
@@ -2043,11 +2114,11 @@ mod tests {
             cx,
             [
                 "Ben Ortiz",
-                "Ana Lima",
+                "Speaker 2",
                 "Speaker 3",
-                "Ana Lima",
-                "Ana Lima",
-                "Ana Lima",
+                "Speaker 4",
+                "Speaker 2",
+                "Speaker 2",
             ],
         );
         assert_eq!(selves(cx), [false; 6]);

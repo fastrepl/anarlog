@@ -1187,6 +1187,15 @@ msgstr "Endre bilete"
 msgid "Change speaker"
 msgstr "Endre talar"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Talar: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Talar {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Endringar blir verande på denne eininga til du tek opp att synkroniseringa."
@@ -7571,8 +7580,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Noko gjekk gale. Kopier tekst som ikkje er lagra, og start så Anarlog på nytt."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Dette notatet blir ikkje lenger oppdatert. Kopier tekst som ikkje er lagra, og start så Anarlog på nytt."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Dette notatet blir ikkje lenger oppdatert. Kopier all teksten til ein annan app før du går ut av notatet."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7601,6 +7610,10 @@ msgstr "Dette notatet har inga mappe på denne eininga."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Det du har skrive, er ikkje lagra enno. Kopier det før du lèt att Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ingenting blei endra, fordi det ville blitt for mange nivå. Bruk færre nivå, og prøv igjen."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -9514,6 +9527,14 @@ msgstr "Dei festa fanene blir framleis lagra. Prøv å avslutte igjen når lagri
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Dei festa fanene er over grensa på 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Klarte ikkje å laste inn dei festa fanene dine. Den lagra lista kan ikkje lesast, så ho er ikkje endra."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Klarte ikkje å laste inn dei festa fanene dine. Start Anarlog på nytt for å prøve igjen."
 
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs
@@ -11749,3 +11770,11 @@ msgstr "Tale deler OpenRouter-nøkkelen frå Intelligens berre med openrouter.ai
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT-administratoren har slått av Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Lenkje"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Vis mindre"

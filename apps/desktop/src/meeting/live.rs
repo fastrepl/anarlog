@@ -14,9 +14,6 @@ use super::speaker::SelfIdentity;
 use super::store::{SessionTranscript, TranscriptStore};
 
 const NOTE_SPEAKER_INPUTS_SQL: &str = "SELECT
-    (SELECT json_group_array(json_array(p.human_id, p.display_name, p.source, h.name))
-       FROM session_participants p LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL
-      WHERE p.session_id = ?1 AND p.deleted_at IS NULL) AS participants,
     (SELECT json_group_array(json_array(t.id, t.source, t.metadata_json, t.content_revision, t.updated_at))
        FROM transcripts t WHERE t.session_id = ?1 AND t.deleted_at IS NULL) AS transcripts,
     (SELECT value_json FROM app_settings WHERE id = 'self_human_id') AS self_human,
@@ -25,7 +22,6 @@ const NOTE_SPEAKER_INPUTS_SQL: &str = "SELECT
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NoteSpeakers {
-    pub remote: Option<SharedString>,
     pub assigned: HashMap<String, (SharedString, bool)>,
     pub microphone_owner: HashMap<String, bool>,
     pub self_identity: SelfIdentity,
@@ -63,9 +59,6 @@ impl NoteSpeakers {
             }
         }
         Self {
-            remote: transcript
-                .sole_remote
-                .map(|remote| SharedString::from(remote.name)),
             assigned,
             microphone_owner,
             self_identity: me,

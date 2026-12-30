@@ -1911,7 +1911,7 @@ mod tests {
             ("is", 200.),
             ("ru", 190.),
         ] {
-            cx.update(|_, cx| crate::i18n::set_locale(locale, cx));
+            cx.update(|_, cx| cx.set_global(crate::i18n::LocaleState::new(locale)));
             cx.simulate_resize(gpui::size(px(width), px(1200.)));
             cx.update(|window, cx| window.draw(cx).clear(cx));
             let identity = cx.debug_bounds("contact-identity").unwrap();

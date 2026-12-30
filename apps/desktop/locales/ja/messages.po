@@ -1193,6 +1193,15 @@ msgstr "写真を変更"
 msgid "Change speaker"
 msgstr "話者を変更"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "話者：{name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "話者{number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "同期を再開するまで、変更はこのデバイスに保存されます。"
@@ -7561,8 +7570,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "問題が発生しました。保存されていないテキストをコピーしてから、Anarlogを再起動してください。"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "このノートの更新が止まりました。保存されていないテキストをコピーしてから、Anarlogを再起動してください。"
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "このノートの更新が止まりました。ノートを離れる前に、本文をすべて他のアプリにコピーしてください。"
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7591,6 +7600,10 @@ msgstr "このノートのフォルダは、このデバイスにはありませ
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "入力した内容はまだ保存されていません。Anarlogを閉じる前にコピーしてください。"
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "入れ子が深くなりすぎるため、変更されませんでした。階層を減らしてから、もう一度お試しください。"
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -9469,6 +9482,14 @@ msgstr "ピン留めしたタブを保存中です。保存が完了してから
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "ピン留めしたタブが64 KiBの上限を超えています。"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "ピン留めしたタブを読み込めませんでした。保存されたリストを読み取れないため、変更せずそのまま残しています。"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "ピン留めしたタブを読み込めませんでした。もう一度試すには、Anarlogを再起動してください。"
 
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
@@ -11487,3 +11508,7 @@ msgstr "「音声」で「AI」のOpenRouterキーを共用できるのは、接
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT管理者によってGoogle Antigravityがオフにされています。"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "リンク"

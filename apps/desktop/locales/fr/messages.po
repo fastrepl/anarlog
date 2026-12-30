@@ -1143,6 +1143,15 @@ msgstr "Changer la photo"
 msgid "Change speaker"
 msgstr "Changer d'intervenant"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Intervenant : {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Intervenant {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Les modifications restent sur cet appareil jusqu'à la reprise de la synchronisation."
@@ -7639,8 +7648,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Une erreur s'est produite. Copiez le texte non enregistré, puis redémarrez Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Cette note n'est plus mise à jour. Copiez le texte non enregistré, puis redémarrez Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Cette note n'est plus mise à jour. Copiez tout son texte dans une autre application avant de quitter la note."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7669,6 +7678,10 @@ msgstr "Cette note n'a pas de dossier sur cet appareil."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ce que vous avez saisi n'est pas encore enregistré. Copiez-le avant de fermer Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Rien n'a été modifié, car il y aurait trop de niveaux imbriqués. Utilisez moins de niveaux, puis réessayez."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -10893,6 +10906,14 @@ msgstr "Collez le code d'autorisation pour continuer."
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Les onglets épinglés dépassent la limite de 64 Kio."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Impossible de charger vos onglets épinglés. La liste enregistrée est illisible et n'a donc pas été modifiée."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Impossible de charger vos onglets épinglés. Redémarrez Anarlog pour réessayer."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
@@ -11801,3 +11822,11 @@ msgstr "Voix ne partage la clé OpenRouter d'Intelligence qu'avec openrouter.ai,
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Votre administrateur informatique a désactivé Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Lien"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Afficher moins"
