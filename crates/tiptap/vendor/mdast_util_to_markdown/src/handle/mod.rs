@@ -6,6 +6,7 @@ mod blockquote;
 mod r#break;
 mod code;
 mod definition;
+pub mod delete;
 pub mod emphasis;
 mod heading;
 pub mod html;
