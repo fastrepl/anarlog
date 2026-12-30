@@ -87,7 +87,7 @@ use crate::{
     },
     ui::{
         components::floating,
-        input::{InputEvent, TextInput},
+        input::{InputEvent, TextInput, TypeDictation},
         text::TextBuffer,
         theme::{Theme, radius, theme},
     },
@@ -245,6 +245,7 @@ pub struct NoteView {
     tab_room: Rc<Cell<(Pixels, Pixels)>>,
     summary_editors: HashMap<DocumentId, SummaryEditor>,
     shown_summary_gone: bool,
+    text_requested: bool,
     summary_locks: EditorReadOnlyLocks,
     transcript: Option<Entity<TranscriptView>>,
     details_task: Option<Task<()>>,
@@ -968,6 +969,7 @@ impl NoteView {
             tab_room: Rc::default(),
             summary_editors: HashMap::new(),
             shown_summary_gone: false,
+            text_requested: true,
             summary_locks: EditorReadOnlyLocks::empty(),
             transcript: None,
             details_task: None,
@@ -1690,6 +1692,7 @@ impl NoteView {
         self.live_hover = LiveHover::default();
         self.summary_editors.clear();
         self.shown_summary_gone = false;
+        self.text_requested = true;
         self.transcript = None;
         self.transcript_events.clear();
         self.transcript_state = (false, false);
@@ -3526,6 +3529,7 @@ impl NoteView {
         }
         self.view = Some(tab);
         self.shown_summary_gone = false;
+        self.text_requested = true;
         self.removing_summary = None;
         cx.notify();
     }
@@ -3690,9 +3694,12 @@ impl NoteView {
             _ => {
                 let title = self.title.read(cx).buffer.text.clone();
                 let focused = window.focused(cx);
+                let in_another_field = !self.text_requested
+                    && TypeDictation::has_field(window, cx)
+                    && !EditorPane::has_focus_in(window);
                 let editor =
                     self.open_summary_editor(&session.summary.id, document, title, window, cx);
-                if std::mem::take(&mut self.shown_summary_gone) {
+                if std::mem::take(&mut self.shown_summary_gone) || in_another_field {
                     match focused {
                         Some(focus) => focus.focus(window, cx),
                         None => window.blur(cx),
@@ -5281,6 +5288,7 @@ impl Render for NoteView {
                     .into_any_element()
             }),
         };
+        self.text_requested &= !ready || self.details_pending;
         for summary in self.summary_editors.values() {
             summary.editor.update(cx, |editor, cx| {
                 editor.set_title_date(title_date.clone(), cx)
@@ -10749,5 +10757,97 @@ mod tests {
                 assert_eq!(uploads(note), 0);
             })
             .unwrap();
+    }
+
+    #[gpui::test]
+    fn a_first_summary_leaves_the_keyboard_in_a_field_outside_the_note(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        struct Pane {
+            note: Entity<NoteView>,
+            chat: Entity<TextInput>,
+        }
+        impl Render for Pane {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .flex()
+                    .child(div().flex_1().child(self.note.clone()))
+                    .child(div().w(px(200.)).child(self.chat.clone()))
+            }
+        }
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let (pane, cx) = cx.add_window_view(|window, cx| Pane {
+            note: cx.new(|cx| NoteView::new(fixture.runtime.clone(), window, cx)),
+            chat: cx.new(|cx| TextInput::new("", cx)),
+        });
+        let (note, chat) = pane.read_with(cx, |pane, _| (pane.note.clone(), pane.chat.clone()));
+        let summary_is_focused = |id: &str, cx: &mut gpui::VisualTestContext| {
+            let id = DocumentId(id.into());
+            cx.update(|window, cx| {
+                let summary = note.read(cx).summary_editors.get(&id);
+                summary.is_some_and(|summary| summary.editor.focus_handle(cx).is_focused(window))
+            })
+        };
+        for typing in [true, false] {
+            let fresh = futures::executor::block_on(
+                fixture
+                    .runtime
+                    .create_note("Fresh".into())
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            let session = fresh.summary.id.clone();
+            let id = if typing { "typing" } else { "idle" };
+            note.update(cx, |note, cx| note.open(session.clone(), cx));
+            settle(cx, |cx| {
+                note.read_with(cx, |note, _| {
+                    note.session_id() == Some(&session) && note.details.is_welcome.is_some()
+                })
+            });
+            cx.update(|window, cx| {
+                if typing {
+                    chat.focus_handle(cx).focus(window, cx);
+                } else {
+                    window.blur(cx);
+                }
+            });
+            execute(
+                &fixture.runtime,
+                "INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+                 VALUES (?, ?, 'summary', '', 'prosemirror_json', ?, 0)",
+                vec![json!(id), json!(session), json!(summary_body("Fresh", "Made"))],
+            );
+            settle(cx, |cx| {
+                note.read_with(cx, |note, cx| {
+                    let summary = note.summary_editors.get(&DocumentId(id.into()));
+                    summary.is_some_and(|summary| summary.editor.read(cx).is_loaded())
+                })
+            });
+            assert_eq!(summary_is_focused(id, cx), !typing);
+            if typing {
+                cx.simulate_input("hello");
+                assert_eq!(
+                    chat.read_with(cx, |chat, _| chat.buffer.text.clone()),
+                    "hello"
+                );
+            }
+        }
+
+        for id in ["first", "second"] {
+            cx.update(|window, cx| chat.focus_handle(cx).focus(window, cx));
+            note.update(cx, |note, cx| match id {
+                "first" => note.open(fixture.open.summary.id.clone(), cx),
+                _ => note.select_tab(NoteTab::Summary(id.into()), cx),
+            });
+            settle(cx, |cx| {
+                note.read_with(cx, |note, _| {
+                    note.summary_editors.contains_key(&DocumentId(id.into()))
+                })
+            });
+            assert!(summary_is_focused(id, cx), "{id}");
+        }
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 }
