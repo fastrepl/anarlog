@@ -3375,7 +3375,7 @@ mod tests {
         let _ = futures::executor::block_on(runtime.shutdown());
     }
 
-    fn open_update_app(
+    fn open_app_with_settings(
         settings: &'static [(&'static str, &'static str)],
         cx: &mut gpui::TestAppContext,
     ) -> (
@@ -3437,11 +3437,61 @@ mod tests {
         let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
         gpui::VisualTestContext::from_window(window.into(), cx)
             .update(|window, _| window.activate_window());
+        (profile, runtime, window, app)
+    }
+
+    fn open_update_app(
+        settings: &'static [(&'static str, &'static str)],
+        cx: &mut gpui::TestAppContext,
+    ) -> (
+        tempfile::TempDir,
+        desktop_runtime::RuntimeHandle,
+        gpui::WindowHandle<ApplicationView>,
+        gpui::Entity<ApplicationView>,
+    ) {
+        let opened = open_app_with_settings(settings, cx);
         wait_until(cx, |cx| {
             cx.executor().advance_clock(Duration::from_millis(5));
             cx.read(|cx| crate::application::toasts::is_showing("missing-stt", cx))
         });
-        (profile, runtime, window, app)
+        opened
+    }
+
+    #[gpui::test]
+    fn a_setup_prompt_does_not_cover_the_pinned_tabs_warning(cx: &mut gpui::TestAppContext) {
+        use crate::application::{
+            PINS_FAILED_TOAST,
+            toasts::{dismiss, is_showing},
+        };
+
+        let _quit_guard = QUIT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let (_profile, runtime, window, app) =
+            open_app_with_settings(&[("gpui_pinned_tabs", "{synthetic")], cx);
+        let main_window: gpui::AnyWindowHandle = window.into();
+        wait_until(cx, |cx| cx.read(|cx| is_showing(PINS_FAILED_TOAST, cx)));
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| app.read(cx).notifications.automatic_updates().is_some())
+        });
+        cx.update_window(main_window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert!(
+            cx.read(|cx| !(is_showing(PINS_FAILED_TOAST, cx) && is_showing("missing-stt", cx))),
+            "one at a time"
+        );
+
+        cx.update(|cx| dismiss(PINS_FAILED_TOAST, cx));
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.read(|cx| is_showing("missing-stt", cx))
+        });
+
+        let _ =
+            cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+        let _ = futures::executor::block_on(runtime.shutdown());
     }
 
     #[gpui::test]

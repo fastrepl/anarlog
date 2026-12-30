@@ -1179,6 +1179,15 @@ msgstr "Zmeniť fotku"
 msgid "Change speaker"
 msgstr "Zmeniť rečníka"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Rečník: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Rečník {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Zmeny zostanú v tomto zariadení, kým synchronizáciu neobnovíte."
@@ -7483,8 +7492,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Niečo sa pokazilo. Skopírujte si neuložený text a potom reštartujte Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Táto poznámka sa prestala aktualizovať. Skopírujte si neuložený text a potom reštartujte Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Táto poznámka sa prestala aktualizovať. Skôr než ju opustíte, skopírujte si celý jej text do inej aplikácie."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11520,3 +11529,11 @@ msgstr "Rozpoznávanie reči zdieľa kľúč OpenRouter z Jazykových modelov le
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Správca IT vypol Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Odkaz"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Zobraziť menej"

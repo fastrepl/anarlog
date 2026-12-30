@@ -1179,6 +1179,15 @@ msgstr "Fotonu dəyişin"
 msgid "Change speaker"
 msgstr "Danışanı dəyişin"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Danışan: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Danışan {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Sinxronlaşdırmanı davam etdirənə qədər dəyişikliklər bu cihazda qalır."
@@ -7633,8 +7642,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog yenilənməlidir"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Bu qeydin yenilənməsi dayandı. Yadda saxlanmamış mətni kopyalayın, sonra Anarlog-u yenidən başladın."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Bu qeydin yenilənməsi dayandı. Qeyddən çıxmazdan əvvəl bütün mətnini başqa tətbiqə kopyalayın."
 
 #: src/application/startup.rs
 #: src/main.rs
@@ -11522,3 +11531,11 @@ msgstr "“Nitq” bölməsi “İntellekt”dəki OpenRouter açarından yalnı
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "İT administratorunuz Google Antigravity-ni söndürüb."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Keçid"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Daha az göstərin"

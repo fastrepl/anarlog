@@ -5952,6 +5952,210 @@ fn a_press_on_the_event_under_the_format_bar_opens_meeting_info_and_leaves_the_t
     app.until("the italic text stored", |_| italic().then_some(()));
 }
 
+fn open_two_paragraphs(app: &Harness) {
+    run_sql(
+        app,
+        r#"INSERT INTO session_documents (id, session_id, kind, body_format, body)
+         VALUES ('hiring-summary', 's-hiring', 'summary', 'prosemirror_json',
+         '{"type":"doc","content":[
+            {"type":"paragraph","content":[{"type":"text","text":"Everyone owns one area and reports back on Thursday with open questions for the team to settle before the release day ends, then shares the plan with support."}]},
+            {"type":"paragraph","content":[{"type":"text","text":"Pricing stays flat"}]}
+         ]}');"#,
+    );
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+}
+
+fn format_button(app: &Harness, label: &str) -> Option<gpui::accesskit::Rect> {
+    app.tree()
+        .try_find(Role::Toolbar, "Format selection")?
+        .try_find(Role::Button, label)?
+        .raw()
+        .bounds()
+}
+
+fn summary_contains(app: &Harness, text: &'static str) -> bool {
+    folder_rows(
+        app,
+        "SELECT body FROM session_documents WHERE id = 'hiring-summary'",
+    )[0]["body"]
+        .as_str()
+        .unwrap()
+        .contains(text)
+}
+
+#[test]
+fn the_format_bar_waits_for_release_and_sits_the_same_for_a_reversed_selection() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    let runs = app.tree().root().items(Role::MultilineTextInput)[0]
+        .items(Role::TextRun)
+        .iter()
+        .map(|run| run.raw().bounds().unwrap())
+        .collect::<Vec<_>>();
+    let (first, last) = (runs[0], runs[runs.len() - 1]);
+    let start = gpui::point(
+        gpui::px(first.x0 as f32 + 1.),
+        gpui::px(first.y0 as f32 + 8.),
+    );
+    let end = gpui::point(gpui::px(last.x1 as f32 - 1.), gpui::px(last.y1 as f32 - 8.));
+    let bars = [(start, end), (end, start)].map(|(from, to)| {
+        app.click(from);
+        app.pointer([
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position: from,
+                click_count: 1,
+                ..Default::default()
+            }),
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: to,
+                pressed_button: Some(gpui::MouseButton::Left),
+                ..Default::default()
+            }),
+        ]);
+        assert_eq!(format_button(&app, "Bold"), None);
+        app.pointer([gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+            position: to,
+            click_count: 1,
+            ..Default::default()
+        })]);
+        format_button(&app, "Bold").expect("the format bar after release")
+    });
+    assert_eq!(bars[0], bars[1]);
+}
+
+#[test]
+fn a_mark_that_rewraps_the_selection_leaves_its_button_under_the_pointer() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    app.keys(&["secondary-a"]);
+    app.click(center(format_button(&app, "Show more").unwrap()));
+    let code = format_button(&app, "Code").unwrap();
+    for on in [true, false, true] {
+        app.click(center(code));
+        assert_eq!(format_button(&app, "Code"), Some(code));
+        app.until("the toggled code", |_| {
+            (summary_contains(&app, r#"{"type":"code"}"#) == on).then_some(())
+        });
+    }
+    let italic = format_button(&app, "Italic").unwrap();
+    app.click(gpui::point(
+        gpui::px(italic.x1 as f32 + 1.),
+        center(italic).y,
+    ));
+    assert_eq!(format_button(&app, "Italic"), Some(italic));
+}
+
+#[test]
+fn a_double_click_on_show_more_adds_no_mark() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    app.keys(&["secondary-a"]);
+    let position = center(format_button(&app, "Show more").unwrap());
+    for click_count in [1, 2] {
+        app.pointer([
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position,
+                click_count,
+                ..Default::default()
+            }),
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position,
+                click_count,
+                ..Default::default()
+            }),
+        ]);
+    }
+    assert!(format_button(&app, "Show less").is_some());
+    let marked = app
+        .tree()
+        .find(Role::Toolbar, "Format selection")
+        .items(Role::Button)
+        .iter()
+        .any(|button| button.toggled() == Some(gpui::Toggled::True));
+    assert!(!marked);
+}
+
+#[test]
+fn a_double_click_on_show_less_keeps_the_selection() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    app.keys(&["secondary-a"]);
+    let selection = || {
+        app.tree().root().items(Role::MultilineTextInput)[0]
+            .raw()
+            .text_selection()
+            .copied()
+    };
+    let before = selection();
+    app.click(center(format_button(&app, "Show more").unwrap()));
+    let less = center(format_button(&app, "Show less").unwrap());
+    app.double_click(less);
+    let more = format_button(&app, "Show more").unwrap();
+    assert!(more.x1 < f64::from(less.x), "the bar left the pointer");
+    assert_eq!(selection(), before);
+}
+
+#[test]
+fn a_format_bar_scrolled_away_under_the_pointer_stays_away() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    let long = (0..80)
+        .map(|_| r#"{"type":"paragraph","content":[{"type":"text","text":"Background detail"}]}"#)
+        .collect::<Vec<_>>()
+        .join(",");
+    app.open(Route::Home);
+    run_sql(
+        &app,
+        format!(
+            r#"UPDATE session_documents SET body = '{{"type":"doc","content":[{long}]}}' WHERE id = 'hiring-summary'"#
+        )
+        .leak(),
+    );
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["secondary-home", "shift-down"]);
+    let bold = center(format_button(&app, "Bold").unwrap());
+    app.pointer([gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position: bold,
+        ..Default::default()
+    })]);
+    for _ in 0..12 {
+        app.pointer([gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+            position: bold,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-150.))),
+            ..Default::default()
+        })]);
+    }
+    assert_eq!(format_button(&app, "Bold"), None);
+}
+
+#[test]
+fn the_link_button_adds_https_to_a_typed_address_and_reopens_the_link_to_remove_it() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    app.keys(&["secondary-a", "left", "shift-right"]);
+    app.click(center(format_button(&app, "Link").unwrap()));
+    let tree = app.tree();
+    assert_eq!(tree.focused().label(), "Link URL");
+    app.set_value(tree.focus, "example.com/plan");
+    app.keys(&["enter"]);
+    app.until("the stored link", |_| {
+        summary_contains(&app, r#""href":"https://example.com/plan""#).then_some(())
+    });
+    app.click(center(format_button(&app, "Link").unwrap()));
+    let tree = app.tree();
+    assert_eq!(tree.focused().value(), Some("https://example.com/plan"));
+    let remove = tree
+        .find(Role::Group, "Link")
+        .find(Role::Button, "Remove")
+        .raw();
+    app.click(center(remove.bounds().unwrap()));
+    app.until("the removed link", |_| {
+        (!summary_contains(&app, "example.com")).then_some(())
+    });
+}
+
 #[test]
 fn a_press_on_retry_or_merge_under_the_format_bar_saves_the_note_and_leaves_the_text_plain() {
     const RETRY: &str = "Unsaved · Retry save";
@@ -5990,52 +6194,28 @@ fn a_press_on_retry_or_merge_under_the_format_bar_saves_the_note_and_leaves_the_
                 tree.try_find(Role::Button, MERGE).map(|_| ())
             });
         }
-        let marked = || {
-            app.tree()
-                .find(Role::Toolbar, "Format selection")
-                .items(Role::Button)
-                .iter()
-                .filter(|mark| mark.toggled() == Some(gpui::Toggled::True))
-                .map(|mark| mark.label().to_owned())
-                .collect::<Vec<_>>()
-        };
-        let under_a_mark = |vertically: bool| {
+        app.keys(&["secondary-a", "left", "shift-right"]);
+        let place = || {
             let tree = app.tree();
             let button = tree.find(Role::Button, target);
-            let at = center(button.raw().bounds().unwrap());
-            let (x, y) = (f64::from(f32::from(at.x)), f64::from(f32::from(at.y)));
-            tree.find(Role::Toolbar, "Format selection")
-                .items(Role::Button)
-                .iter()
-                .any(|mark| {
-                    let mark = mark.raw().bounds().unwrap();
-                    mark.x0 + 2. < x
-                        && x < mark.x1 - 2.
-                        && (!vertically || (mark.y0 < y && y < mark.y1))
-                })
-                .then_some((button.id, at))
+            let bar = tree
+                .try_find(Role::Toolbar, "Format selection")
+                .and_then(|bar| bar.raw().bounds());
+            (button.id, button.raw().bounds().unwrap(), bar)
         };
-        let covered = || {
-            app.keys(&["secondary-a", "left", "down"]);
-            (0..28)
-                .find_map(|_| {
-                    app.keys(&["shift-right"]);
-                    under_a_mark(false)
-                })
-                .expect("the button level with a formatting button");
-            (0..20)
-                .find_map(|_| {
-                    app.wheel(gpui::point(gpui::px(450.), gpui::px(300.)), -6.);
-                    under_a_mark(true)
-                })
-                .expect("the button behind a formatting button")
-        };
-
-        app.click(covered().1);
-        assert_eq!(marked().len(), 1);
-        app.keys(&["secondary-z"]);
-        let (button, _) = covered();
-        assert_eq!(marked(), Vec::<String>::new());
+        let (button, _, bar) = place();
+        let mut seen = vec![bar.expect("the format bar").y0];
+        for _ in 0..20 {
+            let (_, row, bar) = place();
+            if let Some(bar) = bar {
+                assert!(bar.x0 < row.x1 && row.x0 < bar.x1);
+                assert!(row.y1 <= bar.y0, "{row:?} {bar:?}");
+                seen.push(bar.y0);
+            }
+            app.wheel(gpui::point(gpui::px(450.), gpui::px(300.)), -6.);
+        }
+        seen.dedup();
+        assert!(seen.len() > 3, "the bar never moved in view: {seen:?}");
         run_sql(&app, "DROP TRIGGER fail_text;");
         app.press(button);
         let saved = serde_json::json!({
@@ -6053,7 +6233,6 @@ fn a_press_on_retry_or_merge_under_the_format_bar_saves_the_note_and_leaves_the_
             (stored == [saved.clone()] && tree.try_find(Role::Button, target).is_none())
                 .then_some(())
         });
-        assert_eq!(marked(), Vec::<String>::new());
     }
 }
 
@@ -11176,7 +11355,9 @@ fn a_note_that_stops_updating_says_what_to_do_until_a_failed_save_matters_more()
     use desktop_gpui::i18n;
     use gpui::accesskit::Live;
 
-    let stopped = "This note stopped updating. Copy any unsaved text, then restart Anarlog.";
+    let stopped = "This note stopped updating. Copy all its text to another app before you leave.";
+    let details = "Couldn't load the latest note details. Reopen this note to try again.";
+    let incomplete = "Some details of this note can't be shown.";
     let unsaved = "What you typed isn't saved yet. Copy it before you close Anarlog.";
     let warning = |app: &Harness, locale: &str, msgid: &str, tag: &str| {
         let (text, resolved) = i18n::tf_resolved_for(locale, msgid, &[]);
@@ -11202,9 +11383,16 @@ fn a_note_that_stops_updating_says_what_to_do_until_a_failed_save_matters_more()
         app.open(Route::Session(SessionId("stopped".into())));
         run_sql(
             &app,
+            "INSERT INTO session_participants (id, session_id, display_name)
+             VALUES ('unreadable', 'stopped', CAST(x'ff' AS TEXT));",
+        );
+        warning(&app, locale, details, tag);
+        run_sql(
+            &app,
             "UPDATE session_documents SET updated_at = CAST(x'ff' AS TEXT) WHERE id = 'stopped';",
         );
         warning(&app, locale, stopped, tag);
+        warning(&app, locale, incomplete, tag);
 
         run_sql(
             &app,
@@ -11215,8 +11403,23 @@ fn a_note_that_stops_updating_says_what_to_do_until_a_failed_save_matters_more()
         app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
         app.keys(&["h", "i"]);
         warning(&app, locale, unsaved, tag);
+        warning(&app, locale, incomplete, tag);
         let retry = i18n::t_for(locale, "Unsaved · Retry save");
         app.tree().find(Role::Button, &retry);
+
+        run_sql(
+            &app,
+            "DROP TRIGGER fail_text;
+             INSERT INTO sessions (id, title) VALUES ('blank', 'Blank');
+             INSERT INTO session_documents (id, session_id, kind, body_format, body)
+             VALUES ('blank', 'blank', 'note', 'prosemirror_json', hex(zeroblob(9000000)));
+             INSERT INTO session_participants (id, session_id, display_name)
+             VALUES ('unread', 'blank', CAST(x'ff' AS TEXT));",
+        );
+        app.open(Route::Session(SessionId("blank".into())));
+        warning(&app, locale, incomplete, tag);
+        let (stopped, _) = i18n::tf_resolved_for(locale, stopped, &[]);
+        assert!(app.tree().try_find(Role::Status, &stopped).is_none());
     }
 }
 
@@ -11446,6 +11649,89 @@ fn text_that_never_loads_is_not_shown_as_an_empty_draft() {
         );
         refused(main, "nodes", unknown);
     }
+}
+
+#[test]
+fn a_note_with_missing_details_says_to_reopen_it_only_when_no_text_would_be_lost() {
+    const REOPEN: &str = "Couldn't load the latest note details. Reopen this note to try again.";
+    const MISSING: &str = "Some details of this note can't be shown.";
+    const HOLD: &str = "CREATE TRIGGER hold_text BEFORE UPDATE ON session_documents
+         BEGIN SELECT RAISE(ABORT, 'held'); END;";
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    let shows = |what: &str, line: &str| {
+        app.until(what, |tree| {
+            let lines = tree
+                .root()
+                .items(Role::Status)
+                .into_iter()
+                .map(|status| status.label().to_owned())
+                .filter(|label| label == REOPEN || label == MISSING)
+                .collect::<Vec<_>>();
+            (!lines.is_empty() && lines.iter().all(|shown| shown == line)).then_some(())
+        })
+    };
+    let tab = |name: &str| app.press(app.tree().find(Role::Tab, name).id);
+    let write = || {
+        app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+        app.keys(&["h"]);
+    };
+    let retry = || {
+        app.until("the draft held back", |tree| {
+            tree.try_find(Role::Button, "Unsaved · Retry save")
+                .map(|retry| retry.id)
+        })
+    };
+
+    run_sql(
+        &app,
+        "INSERT INTO session_participants (id, session_id, display_name)
+         VALUES ('unreadable', 's-critique', CAST(x'ff' AS TEXT));",
+    );
+    shows("the failed details", REOPEN);
+
+    write();
+    shows("typing", MISSING);
+    shows("saved text", REOPEN);
+
+    run_sql(&app, HOLD);
+    write();
+    let save = retry();
+    tab("Memos");
+    shows("a failed save in another tab", MISSING);
+    run_sql(&app, "DROP TRIGGER hold_text;");
+    tab("Summary");
+    app.press(save);
+    shows("everything saved", REOPEN);
+
+    run_sql(
+        &app,
+        "INSERT INTO sessions (id, title, created_at)
+         VALUES ('unopened', 'Unopened', '2026-01-01T10:00:00.000Z');
+         INSERT INTO session_documents (id, session_id, kind, body_format, body)
+         VALUES ('unopened', 'unopened', 'note', 'prosemirror_json', '{');",
+    );
+    app.open(Route::Session(SessionId("unopened".into())));
+    run_sql(
+        &app,
+        "INSERT INTO session_participants (id, session_id, display_name)
+         VALUES ('unread', 'unopened', CAST(x'ff' AS TEXT));",
+    );
+    shows("text that never loaded", MISSING);
+    let date = app
+        .tree()
+        .root()
+        .items(Role::Button)
+        .into_iter()
+        .find(|button| button.label().ends_with("M"))
+        .unwrap()
+        .id;
+    app.press(date);
+    app.until("the failed Meeting info", |tree| {
+        let info = tree.try_find(Role::Group, "Meeting info")?;
+        let lines = info.items(Role::Status);
+        (!lines.is_empty()).then(|| assert_eq!(lines[0].label(), MISSING))
+    });
 }
 
 #[test]
@@ -12482,6 +12768,108 @@ fn settings_switches_keep_focus_when_the_language_loads_late() {
             });
             assert_eq!(app.tree().focus, korean, "{name}");
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn general_help_and_quit_buttons_keep_focus_when_the_language_changes() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.open(Route::Settings("app".into()));
+    let show = |locale: &str| {
+        app.app.update(|cx| {
+            cx.set_global(i18n::LocaleState::new(locale));
+            cx.refresh_windows();
+        });
+        app.settle();
+    };
+    for (row, label) in [
+        ("Documentation", "Open"),
+        ("Report a Bug", "Open"),
+        ("Suggest a Feature", "Open"),
+        ("Quit Anarlog", "Quit"),
+    ] {
+        let button = |locale: &str| {
+            app.tree()
+                .find(Role::Group, i18n::t_static(locale, row))
+                .find(Role::Button, i18n::t_static(locale, label))
+                .id
+        };
+        show("en");
+        app.focus(button("en"));
+        assert_eq!(app.tree().focus, button("en"), "{row}");
+        show("ko");
+        assert_eq!(app.tree().focus, button("ko"), "{row}");
+    }
+}
+
+#[test]
+fn the_tray_switch_keeps_focus_when_an_update_row_comes_or_goes() {
+    use desktop_gpui::contracts::ReadyUpdate;
+
+    let app = Harness::start();
+    app.open(Route::Settings("app".into()));
+    let name = if cfg!(target_os = "macos") {
+        "Show in menu bar"
+    } else {
+        "Show in system tray"
+    };
+    let check = |tree: crate::tree::Tree, shown: bool| {
+        assert_eq!(
+            tree.try_find(Role::Button, "Restart to Apply Update")
+                .is_some(),
+            shown
+        );
+        assert_eq!(
+            tree.focus,
+            tree.find(Role::Switch, name).id,
+            "row shown: {shown}"
+        );
+    };
+    app.focus(app.tree().find(Role::Switch, name).id);
+    let with_row = app.next_frame(|cx| {
+        cx.set_global(ReadyUpdate(Some("9.9.9".into())));
+        app.window
+            .update(cx, |_, _, cx| {
+                cx.spawn(async |this, cx| this.update(cx, |_, cx| cx.notify()))
+                    .detach()
+            })
+            .unwrap();
+    });
+    check(with_row, true);
+    app.settle();
+    check(app.tree(), false);
+}
+
+#[test]
+fn advanced_settings_open_from_the_keyboard() {
+    let app = Harness::start();
+    for (page, before) in [
+        ("app", "Full width"),
+        (
+            "notifications",
+            "Play a sound when a summary or sync finishes",
+        ),
+        ("meetings", "Summarize meetings automatically"),
+    ] {
+        app.open(Route::Settings(page.into()));
+        app.focus(app.tree().find(Role::Switch, before).id);
+        let on_advanced = || app.tree().focus == app.tree().find(Role::Button, "Advanced").id;
+        assert!(
+            (0..3).any(|_| {
+                app.keys(&["tab"]);
+                on_advanced()
+            }),
+            "{page}"
+        );
+        app.key_press("enter");
+        assert_eq!(app.tree().focused().expanded(), Some(true), "{page}");
+        app.keys(&["tab"]);
+        assert!(!on_advanced(), "{page}");
+        app.keys(&["shift-tab"]);
+        assert!(on_advanced(), "{page}");
     }
 }
 

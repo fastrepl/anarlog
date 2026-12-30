@@ -999,6 +999,15 @@ msgstr "Imaginem mutare"
 msgid "Change speaker"
 msgstr "Locutorem mutare"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Locutor: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Locutor {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Mutationes in hoc instrumento manent donec synchronizationem iterum incipias."
@@ -6104,8 +6113,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Aliquid male evenit. Exscribe textum nondum servatum, deinde Anarlog iterum incipe."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Haec nota renovari desiit. Exscribe textum nondum servatum, deinde Anarlog iterum incipe."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Haec nota renovari desiit. Exscribe totum textum in aliam app antequam notam relinquas."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11355,3 +11364,11 @@ msgstr "Vox clavem OpenRouter Intellegentiae solum cum openrouter.ai, eu.openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Administrator technologiae informationis Google Antigravity exstinxit."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Nexus"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Pauciora ostendere"

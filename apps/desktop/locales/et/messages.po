@@ -1179,6 +1179,15 @@ msgstr "Muuda fotot"
 msgid "Change speaker"
 msgstr "Muuda kõnelejat"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Kõneleja: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Kõneleja {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Muudatused jäävad sellesse seadmesse, kuni sünkroonimist jätkate."
@@ -7516,8 +7525,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Midagi läks valesti. Kopeerige salvestamata tekst ja taaskäivitage siis Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Selle märkme uuendamine katkes. Kopeerige salvestamata tekst ja taaskäivitage siis Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Selle märkme uuendamine katkes. Kopeerige kogu tekst teise rakendusse, enne kui märkmest lahkute."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11639,3 +11648,11 @@ msgstr "Hääl kasutab jaotise Tehisaru OpenRouteri võtit ainult aadressidega o
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Teie IT-administraator on Google Antigravity välja lülitanud."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Kuva vähem"
