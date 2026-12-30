@@ -13415,6 +13415,55 @@ fn clicking_discard_again_does_not_press_what_moves_under_it() {
 }
 
 #[test]
+fn returning_during_a_retry_keeps_the_space_discard_was_in() {
+    const TITLE: &str = "Enter template title";
+
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    resize(&app, 1000., 606.);
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    app.set_value(app.tree().find(Role::TextInput, TITLE).id, "Draft");
+    let discard = app.until("the failed save", |tree| {
+        tree.try_find(Role::Button, "Discard")?.raw().bounds()
+    });
+    run_sql(&app, "DROP TRIGGER fail_template;");
+    let release = hold_saves(&app);
+    app.set_value(app.tree().find(Role::TextInput, TITLE).id, "Retried");
+    app.open(Route::Home);
+    app.open(Route::Templates);
+    release();
+    app.until("the saved title in the list", |tree| {
+        let saved = tree.try_find(Role::Button, "Retried").is_some();
+        (saved && tree.try_find(Role::Button, "Discard").is_none()).then_some(())
+    });
+    app.scroll(-4000.);
+    let sections = || app.tree().root().items(Role::MultilineTextInput).len();
+    let before = sections();
+    app.click(center(discard));
+    assert_eq!(sections(), before);
+}
+
+#[test]
+fn a_late_add_section_press_does_not_change_the_template_opened_since() {
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    let late = app.tree().find(Role::Button, "Add Section").id;
+    app.press(app.tree().find(Role::Button, "Customer discovery").id);
+    let sections = || app.tree().root().items(Role::MultilineTextInput).len();
+    let before = sections();
+    app.press(late);
+    assert_eq!(sections(), before);
+    app.press(app.tree().find(Role::Button, "Add Section").id);
+    assert_eq!(sections(), before + 1);
+}
+
+#[test]
 fn copying_a_failed_template_takes_unfinished_text_and_ignores_an_empty_one() {
     const TITLE: &str = "Enter template title";
 

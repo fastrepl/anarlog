@@ -361,7 +361,7 @@ impl TemplatesView {
     pub fn suspend(&mut self, cx: &mut Context<Self>) {
         self.cancel.cancel();
         self.close_menu();
-        self.noticed = false;
+        self.noticed = self.form.as_ref().is_some_and(|form| form.failed.is_some());
         self.flush(cx).detach();
     }
 
@@ -2482,7 +2482,7 @@ impl TemplatesView {
                 view.child(
                     div().flex().child(
                         div()
-                            .id("add-section")
+                            .id(SharedString::from(format!("add-section-{}", form.id)))
                             .a11y_button("Add Section")
                             .a11y_press(cx, move |this, _, cx| this.insert_section(total, cx))
                             .track_focus(&self.add_section)
