@@ -274,6 +274,16 @@ fn replace_embeds_with_names(node: &mut Value, format: Format, names: &mut Vec<(
             json!({"type": "text", "text": name, "marks": [{"type": "code"}]})
         };
         *node = json!({"type": "paragraph", "content": [text]});
+    } else if format == Format::Text && node["type"] == "image" {
+        for name in ["alt", "src", "title"] {
+            if let Some(text) = node["attrs"][name].as_str().filter(|text| !text.is_empty()) {
+                let lines: Vec<_> = text
+                    .split('\n')
+                    .map(|line| placeholder(names, line.to_owned()))
+                    .collect();
+                node["attrs"][name] = json!(lines.join("\n"));
+            }
+        }
     } else {
         if format == Format::Text
             && node["type"] == "heading"
