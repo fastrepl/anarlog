@@ -661,7 +661,7 @@ pub async fn contacts(
     let found = rows(
         runtime,
         &cancellation,
-        "SELECT humans.id, humans.name, humans.email, humans.phone, humans.job_title, COALESCE(organizations.name, '') AS organization_name, humans.memo FROM humans LEFT JOIN organizations ON organizations.id = humans.organization_id AND organizations.deleted_at IS NULL WHERE humans.deleted_at IS NULL AND (?1 = '' OR lower(humans.name || char(10) || humans.email || char(10) || humans.phone || char(10) || humans.job_title || char(10) || humans.memo || char(10) || COALESCE(organizations.name, '') || char(10) || COALESCE((SELECT group_concat(additional_email.value, char(10)) FROM json_each(CASE WHEN json_valid(humans.metadata_json) AND json_type(humans.metadata_json, '$.additionalEmails') = 'array' THEN json_extract(humans.metadata_json, '$.additionalEmails') ELSE '[]' END) AS additional_email), '')) LIKE '%' || ?1 || '%') ORDER BY humans.created_at DESC, humans.id LIMIT ?2",
+        "SELECT humans.id, humans.name, humans.email, humans.phone, humans.job_title, COALESCE(organizations.name, '') AS organization_name, humans.memo FROM humans LEFT JOIN organizations ON organizations.id = humans.organization_id AND organizations.deleted_at IS NULL WHERE humans.deleted_at IS NULL AND (?1 = '' OR lower(humans.name || char(10) || humans.email || char(10) || humans.phone || char(10) || humans.job_title || char(10) || humans.memo || char(10) || COALESCE(organizations.name, '') || char(10) || COALESCE((SELECT group_concat(additional_email.value, char(10)) FROM json_each(CASE WHEN json_valid(humans.metadata_json) AND json_type(humans.metadata_json, '$.additionalEmails') = 'array' THEN json_extract(humans.metadata_json, '$.additionalEmails') ELSE '[]' END) AS additional_email), '') || char(10) || COALESCE((SELECT group_concat(additional_phone.value, char(10)) FROM json_each(CASE WHEN json_valid(humans.metadata_json) AND json_type(humans.metadata_json, '$.additionalPhones') = 'array' THEN json_extract(humans.metadata_json, '$.additionalPhones') ELSE '[]' END) AS additional_phone WHERE additional_phone.type = 'text'), '')) LIKE '%' || ?1 || '%') ORDER BY humans.created_at DESC, humans.id LIMIT ?2",
         vec![json!(needle), json!(limit)],
     )
     .await?;
@@ -829,6 +829,53 @@ mod tests {
             .map(|row| text(row, "id"))
             .collect::<Vec<_>>();
         assert_eq!(ids, ["in"]);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn contacts_are_found_by_extra_numbers_that_stay_out_of_the_results() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("contacts.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        r#"INSERT INTO humans (id, name, phone, metadata_json, deleted_at) VALUES
+                           ('ana', 'Ana', '206-555-0142', '{"additionalPhones":["425-555-0130","425-555-0131"],"phoneLabels":{"additional":{"425-555-0130":"home"}}}', NULL),
+                           ('bo', 'Bo', '', '{"additionalPhones":"425-555-0130"}', NULL),
+                           ('cy', 'Cy', '', '{"additionalPhones":[{"value":"425-555-0130"},null]}', NULL),
+                           ('di', 'Di', '', '{"additionalPhones":["425-555-0130"]', NULL),
+                           ('ed', 'Ed', '', '{"additionalPhones":["425-555-0130"]}', '2026-01-01T00:00:00Z'),
+                           ('fay', 'Fay', '', '{"additionalPhones":[7,"425-555-0199"]}', NULL)"#
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let person = |id: &str, name: &str, phone: Value| {
+            json!({
+                "id": id, "name": name, "email": null, "phone": phone,
+                "jobTitle": null, "organization": null, "memo": null,
+            })
+        };
+        let ana = person("ana", "Ana", json!("206-555-0142"));
+        let fay = person("fay", "Fay", Value::Null);
+        for (limit, expected) in [(5, json!([ana, fay])), (1, json!([ana]))] {
+            let found = contacts(&runtime, "425-555".into(), limit, CancellationToken::new())
+                .await
+                .unwrap();
+            assert_eq!(found["results"], expected);
+        }
         runtime.shutdown().await.unwrap();
     }
 

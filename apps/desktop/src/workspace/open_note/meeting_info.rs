@@ -526,8 +526,28 @@ pub(super) struct Candidate {
     id: Arc<str>,
     name: Arc<str>,
     email: Arc<str>,
-    phone: Arc<str>,
+    phones: Arc<str>,
     job_title: Arc<str>,
+}
+
+const CANDIDATES_SQL: &str = "SELECT id, name, email, job_title,
+    phone || char(10) || COALESCE((SELECT group_concat(value, char(10)) FROM json_each(
+        CASE WHEN json_valid(metadata_json) AND json_type(metadata_json, '$.additionalPhones') = 'array'
+        THEN json_extract(metadata_json, '$.additionalPhones') ELSE '[]' END) WHERE type = 'text'), '') AS phones
+  FROM humans WHERE deleted_at IS NULL ORDER BY name, email, id LIMIT 5000";
+
+fn candidates(rows: &[Value]) -> Vec<Candidate> {
+    let text =
+        |row: &Value, key: &str| -> Arc<str> { row[key].as_str().unwrap_or_default().into() };
+    rows.iter()
+        .map(|row| Candidate {
+            id: text(row, "id"),
+            name: text(row, "name"),
+            email: text(row, "email"),
+            phones: text(row, "phones"),
+            job_title: text(row, "job_title"),
+        })
+        .collect()
 }
 
 pub(super) fn options(input: &str, humans: &[Candidate], added: &[Arc<str>]) -> Vec<Candidate> {
@@ -536,7 +556,7 @@ pub(super) fn options(input: &str, humans: &[Candidate], added: &[Arc<str>]) -> 
         .iter()
         .filter(|human| !added.contains(&human.id))
         .filter(|human| {
-            [&human.name, &human.email, &human.phone]
+            [&human.name, &human.email, &human.phones]
                 .iter()
                 .any(|field| field.to_lowercase().contains(&search))
         })
@@ -554,7 +574,7 @@ pub(super) fn options(input: &str, humans: &[Candidate], added: &[Arc<str>]) -> 
                 id: "".into(),
                 name: trimmed.into(),
                 email: "".into(),
-                phone: "".into(),
+                phones: "".into(),
                 job_title: "".into(),
             },
         );
@@ -990,32 +1010,15 @@ impl MeetingInfo {
             .runtime
             .read(self.cancel.clone(), |services| async move {
                 services
-                .executor
-                .execute(
-                    "SELECT id, name, email, phone, job_title FROM humans WHERE deleted_at IS NULL
-                     ORDER BY name, email, id LIMIT 5000"
-                        .into(),
-                    vec![],
-                )
-                .await
-                .map_err(failure)
+                    .executor
+                    .execute(CANDIDATES_SQL.into(), vec![])
+                    .await
+                    .map_err(failure)
             });
         cx.spawn(async move |this, cx| {
             if let Ok(rows) = async { reply?.receive().await }.await {
                 let _ = this.update(cx, |this, cx| {
-                    let text = |row: &Value, key: &str| -> Arc<str> {
-                        row[key].as_str().unwrap_or_default().into()
-                    };
-                    this.humans = rows
-                        .iter()
-                        .map(|row| Candidate {
-                            id: text(row, "id"),
-                            name: text(row, "name"),
-                            email: text(row, "email"),
-                            phone: text(row, "phone"),
-                            job_title: text(row, "job_title"),
-                        })
-                        .collect();
+                    this.humans = candidates(&rows);
                     cx.notify();
                 });
             }
@@ -2491,7 +2494,7 @@ mod tests {
             id: id.into(),
             name: name.into(),
             email: email.into(),
-            phone: "".into(),
+            phones: "".into(),
             job_title: "".into(),
         }
     }
@@ -2517,6 +2520,52 @@ mod tests {
             ]
         );
         assert_eq!(names("mark", &[]), [("mark".into(), "Mark".into())]);
+    }
+
+    #[tokio::test]
+    async fn participant_search_finds_people_by_any_of_their_numbers() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let rows = runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        r#"INSERT INTO humans (id, name, phone, metadata_json, deleted_at) VALUES
+                           ('ana', 'Ana', '206-555-0142', '{"additionalPhones":["425-555-0130","425-555-0131"]}', NULL),
+                           ('bo', 'Bo', '', '{"additionalPhones":"425-555-0130"}', NULL),
+                           ('cy', 'Cy', '', '{"additionalPhones":[{"value":"425-555-0130"},null]}', NULL),
+                           ('di', 'Di', '', '{"additionalPhones":["425-555-0130"]', NULL),
+                           ('ed', 'Ed', '', '{"additionalPhones":["425-555-0130"]}', '2026-01-01T00:00:00Z'),
+                           ('fay', 'Fay', '', '{"additionalPhones":[7,"425-555-0199"]}', NULL)"#
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)?;
+                services
+                    .executor
+                    .execute(CANDIDATES_SQL.into(), vec![])
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let found = |number: &str| {
+            options(number, &candidates(&rows), &[])
+                .into_iter()
+                .map(|option| option.id.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(found("206-555"), ["", "ana"]);
+        assert_eq!(found("425-555"), ["", "ana", "fay"]);
+        runtime.shutdown().await.unwrap();
     }
 
     #[test]
