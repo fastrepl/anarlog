@@ -6646,7 +6646,12 @@ fn unsaved_text_stays_the_warning_when_updates_also_stop(cx: &mut TestAppContext
     interrupt_reads(&fixture);
     type_x(&editor, cx);
     settle(cx, |cx| {
-        editor.read_with(cx, |editor, _| editor.has_failed_save())
+        editor.read_with(cx, |editor, _| {
+            matches!(
+                editor.lifecycle,
+                DocumentLifecycle::Loaded(SyncState::SaveError { .. })
+            )
+        })
     });
     let unsaved = notice(&editor, cx);
     editor.update_in(cx, |editor, window, cx| {
