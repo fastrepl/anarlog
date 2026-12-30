@@ -2030,6 +2030,89 @@ impl Drop for HeldNotionSearches {
 }
 
 #[test]
+fn a_slow_automation_lookup_holds_up_neither_notes_nor_quitting() {
+    use desktop_gpui::workspace::automation_runner::AutomationClient;
+    use std::io::{BufRead as _, ErrorKind};
+
+    let app = Harness::start();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let client = AutomationClient::new(&address, "synthetic".into(), "Fixture".into()).unwrap();
+    let workspace = app.app.update(|cx| {
+        let window = app.window.update(cx, |root, _, _| root.workspace().clone());
+        window.unwrap()
+    });
+    app.app
+        .update(|cx| workspace.update(cx, |view, cx| view.set_automation_client(Some(client), cx)));
+    let asked = |request: &str| {
+        let (stream, _) = app.until(request, |_| listener.accept().ok());
+        stream.set_nonblocking(false).unwrap();
+        let mut line = String::new();
+        let mut reader = std::io::BufReader::new(stream);
+        reader.read_line(&mut line).unwrap();
+        assert!(line.starts_with(request), "{line}");
+        while line != "\r\n" {
+            line.clear();
+            assert!(reader.read_line(&mut line).unwrap() > 0);
+        }
+        reader.into_inner()
+    };
+    let nothing_asked = || {
+        app.settle();
+        let waiting = listener.accept().map(drop).map_err(|error| error.kind());
+        assert_eq!(waiting, Err(ErrorKind::WouldBlock));
+    };
+    let finishes = |work: futures::future::BoxFuture<'static, desktop_runtime::Result<()>>| {
+        let (sender, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(futures::executor::block_on(work).is_ok()));
+        let finished = finished.recv_timeout(std::time::Duration::from_secs(4));
+        assert_eq!(finished, Ok(true), "a running lookup holds nothing up");
+    };
+    let saves = || {
+        let note = app.runtime.create_note("Saved during a lookup".into());
+        finishes(Box::pin(async { note?.receive().await.map(drop) }));
+    };
+
+    for _ in 0..desktop_runtime::SERVICE_CAPACITY + 4 {
+        app.until("room for other network work", |_| {
+            let job = app
+                .runtime
+                .abandonable_service(|_| futures::future::pending::<desktop_runtime::Result<()>>());
+            job.ok()
+        });
+    }
+    app.open(Route::Automations);
+    let recaps = {
+        let tree = app.tree();
+        tree.find(Role::Button, "Post standup recaps, Enabled").id
+    };
+    app.focus(recaps);
+    app.key_press("enter");
+    let mut first = asked("GET /nango/connections ");
+    saves();
+    app.app
+        .update(|cx| workspace.update(cx, |view, cx| view.integrations_changed(cx)));
+    nothing_asked();
+    HeldNotionSearches::write(&mut first, 200, serde_json::json!({"connections": []}));
+    let mut second = asked("GET /nango/connections ");
+    let connected = serde_json::json!({"connections": [
+        {"integration_id": "slack", "connection_id": "slack", "status": "connected"},
+        {"integration_id": "linear", "connection_id": "linear", "status": "connected"}
+    ]});
+    HeldNotionSearches::write(&mut second, 200, connected);
+
+    let mut channels = asked("GET /messenger/slack/channels ");
+    saves();
+    nothing_asked();
+    HeldNotionSearches::write(&mut channels, 200, serde_json::json!({"channels": []}));
+    let _teams = asked("POST /ticket/linear/list-teams ");
+    saves();
+    let runtime = app.runtime.clone();
+    finishes(Box::pin(async move { runtime.shutdown().await }));
+}
+
+#[test]
 fn the_folders_header_creates_a_folder_and_takes_focus_back() {
     let app = Harness::start();
     app.open(Route::Folders);

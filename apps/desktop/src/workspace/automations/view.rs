@@ -95,6 +95,7 @@ pub struct AutomationsView {
     client: Option<AutomationClient>,
     signed_in: bool,
     connections: Option<Load<Vec<Connection>>>,
+    lookup_turn: Arc<tokio::sync::Mutex<()>>,
     opening: bool,
     targets: HashMap<TargetList, Load<Vec<Choice>>>,
     notion_turn: Arc<tokio::sync::Mutex<()>>,
@@ -174,6 +175,7 @@ impl AutomationsView {
             client: None,
             signed_in: false,
             connections: None,
+            lookup_turn: Arc::default(),
             opening: false,
             targets: HashMap::new(),
             notion_turn: Arc::default(),
@@ -784,11 +786,10 @@ impl AutomationsView {
             return;
         }
         self.connections = Some(Load::Loading);
-        let reply = self
-            .runtime
-            .submit(move |_| async move { client.connections().await });
+        let (runtime, turn) = (self.runtime.clone(), self.lookup_turn.clone());
+        let work = |client: AutomationClient| async move { client.connections().await };
         cx.spawn(async move |this, cx| {
-            let result = async { reply?.receive().await }.await;
+            let result = client.lookup(runtime, turn, work).await;
             let _ = this.update(cx, |this, cx| {
                 this.connections = Some(match result {
                     Ok(connections) => Load::Ready(connections),
@@ -809,7 +810,7 @@ impl AutomationsView {
         }
         self.targets.insert(kind.clone(), Load::Loading);
         let request = kind.clone();
-        let work = move |_| async move { client.targets(request).await };
+        let work = |client: AutomationClient| async move { client.targets(request).await };
         let session = matches!(kind, TargetList::Notion(..)).then(|| self.client_session.clone());
         let reply = if let Some(session) = session.clone() {
             let (runtime, turn) = (self.runtime.clone(), self.notion_turn.clone());
@@ -824,16 +825,16 @@ impl AutomationsView {
                 let _turn = turn.lock().await;
                 still_signed_in()?;
                 runtime
-                    .abandonable_service(move |services| async move {
+                    .abandonable_service(move |_| async move {
                         still_signed_in()?;
-                        work(services).await
+                        work(client).await
                     })?
                     .receive()
                     .await
             })
         } else {
-            let reply = self.runtime.submit(work);
-            Either::Right(async move { reply?.receive().await })
+            let (runtime, turn) = (self.runtime.clone(), self.lookup_turn.clone());
+            Either::Right(client.lookup(runtime, turn, work))
         };
         cx.spawn(async move |this, cx| {
             let result = reply.await;
