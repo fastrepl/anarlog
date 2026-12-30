@@ -2980,6 +2980,68 @@ fn backspace_after_a_smart_quote_keeps_the_typed_quote_out_of_inline_code() {
 }
 
 #[test]
+fn shortcuts_keep_the_characters_of_a_typed_address() {
+    let long = format!("https://a.invalid/{}", "a_b--".repeat(60));
+    let plain = |text: &str| json!([{"type":"text","text":text}]);
+    let bold = json!([{"type":"bold"}]);
+    for (typed, expected) in [
+        (
+            "HTTPS://a.invalid/_a_b__c__~~d~~*e*?q==1&r=+-(c)--1..2",
+            plain("HTTPS://a.invalid/_a_b__c__~~d~~*e*?q==1&r=+-(c)--1..2"),
+        ),
+        (&format!("{long} c_d"), plain(&format!("{long} c_d"))),
+        (
+            "a_b (https://a.invalid/c_d)",
+            plain("a_b (https://a.invalid/c_d)"),
+        ),
+        (
+            "<https://a.invalid/x>|https://b.invalid/c_d_e",
+            plain("<https://a.invalid/x>|https://b.invalid/c_d_e"),
+        ),
+        (
+            "==see https://a.invalid/?k=v==",
+            plain("==see https://a.invalid/?k=v=="),
+        ),
+        (
+            "a**see https://a.invalid/x**",
+            json!([
+                {"type":"text","text":"a"},
+                {"type":"text","text":"see https://a.invalid/x","marks":bold}
+            ]),
+        ),
+        (
+            "**see https://a.invalid/c_d** _e_ -> 1/2 \"ok\"",
+            json!([
+                {"type":"text","text":"see https://a.invalid/c_d","marks":bold},
+                {"type":"text","text":" "},
+                {"type":"text","text":"e","marks":[{"type":"italic"}]},
+                {"type":"text","text":" → ½ “ok”"}
+            ]),
+        ),
+        (
+            "a.invalid/c_d_e",
+            json!([
+                {"type":"text","text":"a.invalid/c"},
+                {"type":"text","text":"d","marks":[{"type":"italic"}]},
+                {"type":"text","text":"e"}
+            ]),
+        ),
+    ] {
+        let mut editor = fixture(json!({"type":"doc","content":[{"type":"paragraph"}]}));
+        for c in typed.chars() {
+            editor
+                .type_text(editor.selection.range(), &c.to_string())
+                .unwrap();
+        }
+        assert_eq!(
+            editor.document.root.value()["content"][0]["content"],
+            expected,
+            "{typed}"
+        );
+    }
+}
+
+#[test]
 fn select_all_navigation_and_partial_copy_normalize_structural_endpoints() {
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"paragraph","content":[{"type":"text","text":"alpha"}]},
