@@ -62,13 +62,13 @@ Transcription needs a live connection to transcription servers. [Granola's troub
 | Where notes live | AWS in the United States, plus a local cache | Local SQLite; recordings are separate local files |
 | Linux | No app. Browser can open shared notes. | Desktop beta (Debian 13, Ubuntu 24.04+, Arch, other glibc 2.39+) |
 | Audio after the call | Cached for transcription, then deleted | Configurable retention, with playback while kept |
-| Who transcribes and summarizes | Granola's selected providers | On-device STT on Apple Silicon, a local model server, BYOK, or Anarlog Cloud (US) |
+| Who transcribes and summarizes | Granola's selected providers | Apple Silicon on-device STT, a local model server, BYOK, or Anarlog Cloud (US) |
 
 Anarlog started as Hyprnote. It is the open-source, local-first AI meeting notetaker. Like Granola, it records from the microphone and from device audio. No bot joins the call. The community client is MIT-licensed; enterprise features are commercially licensed. It runs on macOS 15 or later, Windows 10 or 11 (beta), and Linux (beta). Local recording and notes do not require an account. Hosted AI, encrypted CloudSync, and sharing are Anarlog Pro features. Anarlog Cloud runs in the US. For Pro, CloudSync starts after encryption setup; turn it off in Settings > Sync.
 
 Processing is two independent choices. You can mix them; a local setting for one does not make the other local.
 
-- **Local.** Built-in on-device transcription is for supported Apple Silicon Macs. Summaries and chat can run through Ollama or LM Studio on the same machine. On Linux, storage is local, and you pick a local model server or a provider.
+- **Local.** Supported Apple Silicon Macs offer built-in on-device transcription. Summaries and chat can run through Ollama or LM Studio on the same machine. On Linux, storage is local, and you pick a local model server or a provider.
 - **Hosted Anarlog Cloud (US).** Optional. Audio for transcription goes to a hosted transcription vendor. Text and instructions for summaries go to a hosted intelligence vendor.
 - **BYOK.** The desktop app sends requests directly to the provider you configured. A remote provider is still remote processing. That provider's pricing, retention, and training policies apply. See [how a BYOK notetaker routes audio and text](/blog/byok-ai-notetaker/).
 
