@@ -363,7 +363,7 @@ impl TemplatesView {
     pub fn suspend(&mut self, cx: &mut Context<Self>) {
         self.cancel.cancel();
         self.close_menu();
-        self.noticed = self.form.as_ref().is_some_and(|form| form.failed.is_some());
+        self.noticed &= self.form.as_ref().is_some_and(Form::unsaved);
         self.flush(cx).detach();
     }
 
@@ -1030,8 +1030,8 @@ impl TemplatesView {
                 self.flush(cx).detach();
             }
         }
+        self.noticed &= self.selected.as_ref() == Some(&selection);
         self.selected = Some(selection);
-        self.noticed = false;
         self.created = None;
         if self.restoring {
             self.activate(cx);

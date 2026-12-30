@@ -14527,6 +14527,36 @@ fn discarding_right_after_returning_keeps_the_section_saved_on_leaving() {
 }
 
 #[test]
+fn retrying_from_the_list_keeps_the_space_discard_was_in() {
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    resize(&app, 1000., 606.);
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    let title = app.tree().find(Role::TextInput, "Enter template title").id;
+    app.set_value(title, "Draft");
+    let discard = app.until("the failed save", |tree| {
+        tree.try_find(Role::Button, "Discard")?.raw().bounds()
+    });
+    run_sql(&app, "DROP TRIGGER fail_template;");
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    app.until("the saved draft", |tree| {
+        tree.try_find(Role::Button, "Discard")
+            .is_none()
+            .then_some(())
+    });
+    app.scroll(-4000.);
+    let sections = || app.tree().root().items(Role::MultilineTextInput).len();
+    let before = sections();
+    app.click(center(discard));
+    assert_eq!(sections(), before);
+}
+
+#[test]
 fn picking_a_template_reads_the_list_again_when_that_failed_after_discard() {
     const TITLE: &str = "Enter template title";
 
