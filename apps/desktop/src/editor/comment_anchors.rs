@@ -1,7 +1,7 @@
 use std::{cell::LazyCell, collections::HashMap, ops::Range, sync::Arc};
 
 use super::{
-    document::{Document, NodeRef},
+    document::{Document, NodeId, NodeRef},
     model::Mapping,
     sequence::{Measured, Sequence},
 };
@@ -574,6 +574,27 @@ pub fn remap_anchors_through_mapping(
     remapped
 }
 
+pub fn remap_anchors_through_replacements(
+    anchors: &[ResolvedCommentAnchor],
+    mappings: &[Mapping],
+) -> Vec<ResolvedCommentAnchor> {
+    anchors
+        .iter()
+        .filter_map(|anchor| {
+            let range = mappings
+                .iter()
+                .try_fold(anchor.from..anchor.to, |range, mapping| {
+                    mapping.map_anchor(range)
+                })?;
+            Some(ResolvedCommentAnchor {
+                comment_id: anchor.comment_id.clone(),
+                from: range.start,
+                to: range.end,
+            })
+        })
+        .collect()
+}
+
 pub fn remap_anchors_through_change(
     anchors: &[ResolvedCommentAnchor],
     old: &NodeRef,
@@ -589,9 +610,11 @@ pub fn remap_anchors_through_change(
     let changed = |blocks: &Sequence<NodeRef>| {
         let changed = blocks.split(before).1;
         let len = changed.len() - after;
-        DocumentTextProjection::of(&changed.split(len).0)
+        changed.split(len).0
     };
-    let (old_text, new_text) = (changed(old), changed(new));
+    let (old_blocks, new_blocks) = (changed(old), changed(new));
+    let same_layout = old_end == new_end && textblocks(&old_blocks) == textblocks(&new_blocks);
+    let [old_text, new_text] = [&old_blocks, &new_blocks].map(DocumentTextProjection::of);
     let (was, now) = (old_text.text.as_str(), new_text.text.as_str());
     let caret = new_text.byte_index_at(caret.clamp(start, new_end) - start);
     let mut suffix = shared_bytes(was.chars().rev(), now[caret..].chars().rev());
@@ -624,9 +647,22 @@ pub fn remap_anchors_through_change(
         };
         position.map(|position| start + position)
     };
+    let [old_units, new_units] =
+        [was, now].map(|text| LazyCell::new(move || text.encode_utf16().collect::<Vec<_>>()));
+    let unchanged = |anchor: &ResolvedCommentAnchor| {
+        same_layout && anchor.from >= start && anchor.to <= old_end && {
+            let words = |text: &DocumentTextProjection| {
+                text.unit_at(anchor.from - start)..text.unit_at(anchor.to - start)
+            };
+            old_units[words(&old_text)] == new_units[words(&new_text)]
+        }
+    };
     let mut remapped: Vec<_> = anchors
         .iter()
         .filter_map(|anchor| {
+            if unchanged(anchor) {
+                return Some(anchor.clone());
+            }
             let (from, to) = (map(anchor.from, false)?, map(anchor.to, true)?);
             (from < to).then(|| ResolvedCommentAnchor {
                 comment_id: anchor.comment_id.clone(),
@@ -644,6 +680,27 @@ pub fn remap_anchors_through_change(
             ..start + new_text.end_pos_at_unit(inserted.end).unwrap_or(0)
     };
     (remapped, inserted)
+}
+
+fn textblocks(blocks: &Sequence<NodeRef>) -> Vec<(usize, NodeId, usize)> {
+    fn visit(node: &NodeRef, start: usize, found: &mut Vec<(usize, NodeId, usize)>) {
+        if node.is_textblock() || node.is_atom() {
+            found.push((start, node.id, node.units()));
+            return;
+        }
+        let mut start = start + 1;
+        node.children.visit(&mut |child| {
+            visit(child, start, found);
+            start += child.units();
+        });
+    }
+    let mut found = Vec::new();
+    let mut start = 0;
+    blocks.visit(&mut |child| {
+        visit(child, start, &mut found);
+        start += child.units();
+    });
+    found
 }
 
 pub fn restore_comment_anchors<'a>(
@@ -903,5 +960,31 @@ mod tests {
         let delete_mapping = model.last_mapping.clone().unwrap();
         let deleted = remap_anchors_through_mapping(&shifted, &delete_mapping);
         assert!(deleted.is_empty());
+    }
+
+    #[test]
+    fn keeps_anchors_beside_a_character_swapped_with_an_unknown_node() {
+        let unknown = json!({"type": "futureAtom"});
+        let before = doc(json!([{"type": "paragraph", "content": [
+            {"type": "text", "text": "beta q"},
+            unknown,
+            {"type": "text", "text": " beta"}
+        ]}]));
+        let anchors = [(1, 5), (9, 13)].map(|(from, to)| ResolvedCommentAnchor {
+            comment_id: "beta".into(),
+            from,
+            to,
+        });
+        let mut model = EditorModel::new(before.clone());
+        model.select(Selection { anchor: 6, head: 7 });
+        let copied = doc(json!([{"type": "paragraph", "content": [unknown]}]));
+        model.insert_slice(copied, true).unwrap();
+        let after = &model.document;
+        assert_eq!(after.units(), before.units());
+
+        for (old, new) in [(&before, after), (after, &before)] {
+            let (remapped, _) = remap_anchors_through_change(&anchors, &old.root, &new.root, 7);
+            assert_eq!(remapped, anchors);
+        }
     }
 }

@@ -28,6 +28,7 @@ use super::{
     comment_anchors::{
         CommentAnchor, EditorCommentEvent, EditorExternalEvent, ResolvedCommentAnchor,
         capture_comment_anchor, remap_anchors_through_change, remap_anchors_through_mapping,
+        remap_anchors_through_replacements,
     },
     document::{
         Document, EditResult, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH, image_accessible_label,
@@ -2013,12 +2014,19 @@ impl EditorPane {
             vec![current.clone()]
         };
         let before = model.revision;
+        let mut mappings = Vec::new();
         let result = model.transaction(|model| {
-            ranges
-                .iter()
-                .rev()
-                .try_for_each(|range| model.replace(range.clone(), replacement))
+            ranges.iter().rev().try_for_each(|range| {
+                model.replace(range.clone(), replacement)?;
+                mappings.extend(model.last_mapping.take());
+                Ok(())
+            })
         });
+        if result.is_ok() && self.comment_root.is_some() {
+            self.comment_anchors =
+                remap_anchors_through_replacements(&self.comment_anchors, &mappings);
+            self.comment_root = Some(model.document.root.clone());
+        }
         self.edited(before, result, cx);
         self.refresh_find();
         let resume = current.start + replacement.encode_utf16().count();

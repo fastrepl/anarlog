@@ -1196,6 +1196,75 @@ mod tests {
     }
 
     #[gpui::test]
+    fn replace_all_keeps_highlights_on_repeated_words_between_replacements(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("comment_replace.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let document = Document::parse(
+            json!({"type": "doc", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "x beta x beta x"}]}
+            ]})
+            .to_string()
+            .into(),
+        )
+        .unwrap();
+        let comments =
+            [(COMMENT_1, 3, 7), (COMMENT_2, 10, 14)].map(|(id, from, to)| ShareComment {
+                comment_id: id.into(),
+                is_author: true,
+                snapshot_content_revision: 1,
+                body: "Why beta?".into(),
+                anchor: capture_comment_anchor(&document, from, to),
+                created_at: "2026-07-21T10:00:00Z".into(),
+            });
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            let return_focus = cx.focus_handle();
+            EditorPane::external(context, document, false, return_focus, window, cx)
+        });
+        let controller =
+            cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(2), cx));
+        controller.update(cx, |controller, cx| {
+            controller.comments = comments.into();
+            controller.attach_editor(&editor, cx);
+        });
+        editor.update_in(cx, |editor, window, cx| editor.focus_at_start(window, cx));
+        cx.run_until_parked();
+
+        let highlighted = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                editor
+                    .comment_anchors()
+                    .iter()
+                    .map(|anchor| (anchor.from, anchor.to))
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(highlighted(cx), [(3, 7), (10, 14)]);
+        for (replacement, replaced) in [("y", [(3, 7), (10, 14)]), ("long", [(6, 10), (16, 20)])] {
+            editor.update(cx, |editor, cx| {
+                editor.find("x", Default::default(), cx);
+                editor.replace_found(replacement, true, cx);
+            });
+            cx.run_until_parked();
+            assert_eq!(highlighted(cx), replaced, "replaced with {replacement}");
+            cx.simulate_keystrokes("secondary-z");
+            assert_eq!(highlighted(cx), [(3, 7), (10, 14)], "undo {replacement}");
+        }
+
+        drop(controller);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn comments_popover_preserves_draft_across_refresh_delete_error_and_concurrent_typing(
         cx: &mut gpui::TestAppContext,
     ) {
