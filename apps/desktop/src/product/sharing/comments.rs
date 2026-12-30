@@ -1562,6 +1562,79 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_copy_pasted_beside_edited_words_does_not_take_their_highlight(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory
+                .path()
+                .join("a_copy_pasted_beside_edited_words_does_not_take_their_highlight.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let note = |text| {
+            let content =
+                json!([{"type": "paragraph", "content": [{"type": "text", "text": text}]}]);
+            Document::parse(
+                json!({"type": "doc", "content": content})
+                    .to_string()
+                    .into(),
+            )
+            .unwrap()
+        };
+        let comment = ShareComment {
+            comment_id: COMMENT_1.into(),
+            is_author: true,
+            snapshot_content_revision: 1,
+            body: "Why beta?".into(),
+            anchor: capture_comment_anchor(&note("beta"), 1, 5),
+            created_at: "2026-07-21T10:00:00Z".into(),
+        };
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let opened = note("beta");
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            let return_focus = cx.focus_handle();
+            EditorPane::external(context, opened, false, return_focus, window, cx)
+        });
+        let controller =
+            cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(2), cx));
+        controller.update(cx, |controller, cx| {
+            controller.comments = vec![comment];
+            controller.attach_editor(&editor, cx);
+        });
+        editor.update_in(cx, |editor, window, cx| editor.focus_at_start(window, cx));
+        cx.run_until_parked();
+        let highlighted = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                let anchors = editor.comment_anchors().iter();
+                anchors
+                    .map(|anchor| (anchor.from, anchor.to))
+                    .collect::<Vec<_>>()
+            })
+        };
+
+        for (keys, pasted, expected) in [
+            ("right right X right right", " beta", (1, 6)),
+            ("secondary-home", "beta ", (6, 11)),
+        ] {
+            cx.simulate_keystrokes(keys);
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(pasted.into()));
+            cx.simulate_keystrokes("secondary-v");
+            cx.run_until_parked();
+            assert_eq!(highlighted(cx), [expected], "{pasted:?}");
+            cx.simulate_keystrokes("secondary-z");
+            assert_eq!(highlighted(cx), [(1, 6)]);
+        }
+
+        drop(controller);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn comments_popover_preserves_draft_across_refresh_delete_error_and_concurrent_typing(
         cx: &mut gpui::TestAppContext,
     ) {

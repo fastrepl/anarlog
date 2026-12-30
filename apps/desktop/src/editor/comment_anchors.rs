@@ -906,7 +906,11 @@ pub fn restore_comment_anchors<'a>(
                 current_revision,
                 snapshot_revision,
             )
-            .filter(|range| range.from < inserted.end && range.to > inserted.start)
+            .filter(|range| {
+                range.from < inserted.end
+                    && range.to > inserted.start
+                    && held.is_none_or(|held| range.from < held.to && range.to > held.from)
+            })
         };
         let range = found.map(|range| (range.from, range.to));
         if let Some((from, to)) = range.or(held.map(|held| (held.from, held.to))) {
