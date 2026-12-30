@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    AnyElement, App, Bounds, BoxShadow, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
     KeyDownEvent, MouseDownEvent, Pixels, SharedString, Stateful, Window, canvas, deferred, div,
     point, prelude::*, px, svg,
 };
@@ -302,7 +302,7 @@ pub fn switch(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let (track, border, thumb) = switch_colors(checked, enabled, colors);
-    let focus = colors.accent;
+    let (focus, ring) = (colors.accent, colors.ring);
     div()
         .id(id)
         .role(gpui::Role::Switch)
@@ -329,7 +329,13 @@ pub fn switch(
         .when(enabled, |view| {
             view.tab_index(0)
                 .cursor_pointer()
-                .focus_visible(move |style| style.bg(focus))
+                .focus_visible(move |style| {
+                    style.bg(focus).shadow(vec![
+                        BoxShadow::new(px(0.), px(0.), ring)
+                            .spread_radius(px(1.))
+                            .inset(),
+                    ])
+                })
                 .on_click(move |event, window, cx| {
                     on_click(event, window, cx);
                     cx.stop_propagation();
