@@ -2800,7 +2800,7 @@ fn replacements_and_reverted_quotes_are_formatted_like_a_typed_key() {
 }
 
 #[test]
-fn formatting_chosen_after_a_smart_quote_survives_reverting_it() {
+fn formatting_chosen_after_a_shortcut_survives_reverting_it() {
     let mut editor = model("a ");
     editor.select(Selection::caret(3));
     editor.toggle_mark("bold").unwrap();
@@ -2814,6 +2814,23 @@ fn formatting_chosen_after_a_smart_quote_survives_reverting_it() {
             {"type":"text","text":"a "},
             {"type":"text","text":"\"","marks":[{"type":"bold"}]},
             {"type":"text","text":"x"}
+        ])
+    );
+
+    let mut editor = model("**x*");
+    editor.select(Selection::caret(5));
+    editor.toggle_mark("bold").unwrap();
+    editor.type_text(5..5, "*").unwrap();
+    editor.toggle_mark("bold").unwrap();
+    editor.toggle_mark("bold").unwrap();
+    editor.backspace_smart(true).unwrap();
+    editor.type_text(editor.selection.range(), "y").unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"],
+        json!([
+            {"type":"text","text":"**x*"},
+            {"type":"text","text":"*","marks":[{"type":"bold"}]},
+            {"type":"text","text":"y"}
         ])
     );
 }

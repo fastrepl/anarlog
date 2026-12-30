@@ -73,7 +73,7 @@ struct InputRuleUndo {
     trigger_range: Range<usize>,
     trigger_text: String,
     stored_marks: Option<Vec<Value>>,
-    next_marks: Option<Vec<Value>>,
+    marks_chosen: bool,
     revision: u64,
 }
 
@@ -552,7 +552,7 @@ impl EditorModel {
                 trigger_range: range.clone(),
                 trigger_text: text.to_owned(),
                 stored_marks,
-                next_marks: self.stored_marks.clone(),
+                marks_chosen: false,
                 revision: self.revision,
             });
         }
@@ -574,7 +574,7 @@ impl EditorModel {
             let chosen = model.stored_marks.take();
             model.stored_marks = rule.stored_marks;
             model.replace(rule.trigger_range, &rule.trigger_text)?;
-            if chosen != rule.next_marks {
+            if rule.marks_chosen {
                 model.stored_marks = chosen;
             }
             model.record(before, 4096);
@@ -1681,6 +1681,9 @@ impl EditorModel {
                 .unwrap_or_default();
             toggle_marks(&mut marks, kind, None);
             self.stored_marks = Some(marks);
+            if let Some(rule) = &mut self.last_input_rule {
+                rule.marks_chosen = true;
+            }
             self.typing = None;
             return Ok(());
         }
