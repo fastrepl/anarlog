@@ -30,7 +30,7 @@ use super::{
 };
 use crate::ui::a11y::Accessible;
 use crate::ui::{
-    components::{Button, ButtonVariant, floating},
+    components::{Button, ButtonVariant, floating, raised, raised_fill},
     theme::{Theme, monospace_font, radius, theme},
     wrapped_text::wrapped_text,
 };
@@ -2916,26 +2916,40 @@ impl CalendarView {
     }
 
     fn header(&self, title: String, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
-        let focus_ring = move |style: gpui::StyleRefinement| {
-            style.shadow(vec![
-                gpui::BoxShadow::new(px(0.), px(0.), colors.ring)
-                    .spread_radius(px(1.))
-                    .inset(),
-            ])
+        let refresh_surface = |id: &'static str| {
+            raised(div(), colors)
+                .id(id)
+                .track_focus(&self.refresh_focus)
+                .focus_visible(|style| style.border_color(colors.ring))
+                .flex_shrink_0()
+                .size(px(24.))
+                .rounded(radius::FULL)
+                .border_1()
+                .border_color(colors.border)
+                .flex()
+                .items_center()
+                .justify_center()
         };
         let segment = |id: &'static str| {
             div()
                 .id(id)
                 .tab_index(0)
-                .focus_visible(focus_ring)
+                .focus_visible(|style| {
+                    style.shadow(vec![
+                        gpui::BoxShadow::new(px(0.), px(0.), colors.ring)
+                            .spread_radius(px(1.))
+                            .inset(),
+                    ])
+                })
                 .h_full()
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover(move |style| style.bg(colors.accent))
+                .hover(move |style| style.bg(raised_fill(colors, true)))
+                .active(|style| style.pt(px(2.)))
         };
-        let divider = || div().w(px(1.)).h_full().bg(colors.accent);
+        let divider = || div().w(px(1.)).h_full().bg(colors.border);
         div()
             .min_h(px(HEADER_HEIGHT))
             .flex_shrink_0()
@@ -2969,17 +2983,8 @@ impl CalendarView {
                     )
                     .child(
                         if self.showing_refresh || self.sync.read(cx).status() != SyncStatus::Idle {
-                            div()
-                                .id("calendar-syncing")
+                            refresh_surface("calendar-syncing")
                                 .a11y_status("Syncing calendars", false)
-                                .flex_shrink_0()
-                                .track_focus(&self.refresh_focus)
-                                .focus_visible(focus_ring)
-                                .rounded(radius::FULL)
-                                .size(px(24.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
                                 .child(crate::meeting::widgets::spinner(
                                     "calendar-syncing",
                                     12.,
@@ -2988,20 +2993,12 @@ impl CalendarView {
                                 .into_any_element()
                         } else {
                             let refresh = crate::i18n::t_resolved("Refresh calendars", cx);
-                            div()
-                                .id("calendar-refresh")
+                            refresh_surface("calendar-refresh")
                                 .a11y_button(refresh.text)
                                 .a11y_language(refresh.locale)
-                                .flex_shrink_0()
-                                .track_focus(&self.refresh_focus)
-                                .focus_visible(focus_ring)
-                                .size(px(24.))
-                                .rounded(radius::FULL)
-                                .flex()
-                                .items_center()
-                                .justify_center()
                                 .cursor_pointer()
-                                .hover(move |style| style.bg(colors.accent))
+                                .hover(move |style| style.bg(raised_fill(colors, true)))
+                                .active(|style| style.pt(px(2.)))
                                 .child(icon("workspace/RefreshIcon.svg", 14., colors.foreground))
                                 .on_click(cx.listener(|this, _, _, cx| this.manual_refresh(cx)))
                                 .into_any_element()
@@ -3013,7 +3010,7 @@ impl CalendarView {
                     ),
             )
             .child(
-                div()
+                raised(div(), colors)
                     .h(px(28.))
                     .flex_shrink_0()
                     .flex()
@@ -3022,7 +3019,6 @@ impl CalendarView {
                     .overflow_hidden()
                     .border_1()
                     .border_color(colors.border)
-                    .bg(colors.card)
                     .child(
                         segment("calendar-previous")
                             .a11y_button("Previous")
