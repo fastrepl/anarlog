@@ -1,8 +1,13 @@
-use std::{cell::LazyCell, collections::HashMap, ops::Range, sync::Arc};
+use std::{
+    cell::LazyCell,
+    collections::{HashMap, HashSet},
+    ops::Range,
+    sync::{Arc, Weak},
+};
 
 use super::{
     clipboard::text_for_range,
-    document::{Document, NodeId, NodeRef},
+    document::{Document, Node, NodeId, NodeRef},
     model::Mapping,
     sequence::{Measured, Sequence},
 };
@@ -13,6 +18,7 @@ pub const ANCHOR_CONTEXT_LENGTH: usize = 64;
 pub const MAX_ANCHOR_QUOTE_LENGTH: usize = 1024;
 pub const MAX_ANCHOR_EXACT_BYTES: usize = 4096;
 pub const MAX_ANCHOR_CONTEXT_BYTES: usize = 256;
+const REMEMBERED_VERSIONS: usize = 128;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommentAnchor {
@@ -44,6 +50,7 @@ pub enum EditorCommentEvent {
         position: usize,
     },
     TextInserted(Range<usize>),
+    AnchorsRecalled(Range<usize>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -555,6 +562,104 @@ pub fn resolve_comment_anchors<'a>(
     resolved
 }
 
+type CommentOrder = Arc<HashMap<Arc<str>, usize>>;
+
+struct RememberedVersion {
+    root: Weak<Node>,
+    comments: CommentOrder,
+    anchors: Vec<ResolvedCommentAnchor>,
+}
+
+pub struct RecalledAnchors {
+    pub anchors: Vec<ResolvedCommentAnchor>,
+    pub moving: Vec<ResolvedCommentAnchor>,
+    pub has_new_comments: bool,
+}
+
+#[derive(Default)]
+pub struct CommentAnchorHistory {
+    comments: CommentOrder,
+    versions: Vec<RememberedVersion>,
+}
+
+impl CommentAnchorHistory {
+    pub fn set_comments(&mut self, ids: impl Iterator<Item = Arc<str>>) {
+        let comments = ids.enumerate().map(|(order, id)| (id, order)).collect();
+        if *self.comments != comments {
+            self.comments = Arc::new(comments);
+        }
+    }
+
+    pub fn remember(&mut self, root: &NodeRef, anchors: &[ResolvedCommentAnchor]) {
+        let root = Arc::downgrade(root);
+        let mut anchors = anchors.to_vec();
+        self.versions
+            .retain(|version| version.root.strong_count() > 0);
+        if let Some(index) = self.position(&root) {
+            let shown = comment_ids(&anchors);
+            let hidden = self.versions.remove(index).anchors.into_iter();
+            anchors.extend(hidden.filter(|anchor| !shown.contains(&anchor.comment_id)));
+        } else if self.versions.len() == REMEMBERED_VERSIONS {
+            self.versions.remove(0);
+        }
+        self.versions.push(RememberedVersion {
+            root,
+            comments: self.comments.clone(),
+            anchors,
+        });
+    }
+
+    pub fn recall(
+        &self,
+        root: &NodeRef,
+        held: &[ResolvedCommentAnchor],
+    ) -> Option<RecalledAnchors> {
+        let version = &self.versions[self.position(&Arc::downgrade(root))?];
+        let anchors: Vec<_> = version
+            .anchors
+            .iter()
+            .filter(|anchor| self.comments.contains_key(&anchor.comment_id))
+            .cloned()
+            .collect();
+        let recalled = comment_ids(&anchors);
+        let moving = held
+            .iter()
+            .filter(|anchor| !recalled.contains(&anchor.comment_id))
+            .cloned()
+            .collect();
+        let has_new_comments = !Arc::ptr_eq(&version.comments, &self.comments)
+            && self
+                .comments
+                .keys()
+                .any(|id| !version.comments.contains_key(id));
+        Some(RecalledAnchors {
+            anchors,
+            moving,
+            has_new_comments,
+        })
+    }
+
+    pub fn sort(&self, anchors: &mut [ResolvedCommentAnchor]) {
+        anchors.sort_by_key(|anchor| {
+            let order = self.comments.get(&anchor.comment_id);
+            (anchor.from, anchor.to, order.copied())
+        });
+    }
+
+    fn position(&self, root: &Weak<Node>) -> Option<usize> {
+        self.versions
+            .iter()
+            .position(|version| version.root.ptr_eq(root))
+    }
+}
+
+fn comment_ids(anchors: &[ResolvedCommentAnchor]) -> HashSet<Arc<str>> {
+    anchors
+        .iter()
+        .map(|anchor| anchor.comment_id.clone())
+        .collect()
+}
+
 pub fn remap_anchors_through_mapping(
     anchors: &[ResolvedCommentAnchor],
     mapping: &Mapping,
@@ -767,6 +872,7 @@ pub fn restore_comment_anchors<'a>(
     items: impl IntoIterator<Item = (Arc<str>, &'a CommentAnchor, Option<u64>)>,
     anchors: &[ResolvedCommentAnchor],
     inserted: Range<usize>,
+    recalled: bool,
 ) -> Vec<ResolvedCommentAnchor> {
     let projection = DocumentTextProjection::build(document);
     let text = projection.text.as_str();
@@ -784,7 +890,8 @@ pub fn restore_comment_anchors<'a>(
             ..text.ceil_char_boundary(end + quote.len());
         let intact = |held: &ResolvedCommentAnchor| {
             let words = projection.unit_at(held.from)..projection.unit_at(held.to);
-            held.to < inserted.start
+            recalled
+                || held.to < inserted.start
                 || held.from > inserted.end
                 || units[words].iter().copied().eq(quote.encode_utf16())
         };
@@ -1057,8 +1164,14 @@ mod tests {
 
         for held in [held, Vec::new()] {
             let (held, _) = remap_anchors_through_change(&held, &before.root, &after.root, 5);
-            let restored =
-                restore_comment_anchors(&after, Some(2), comments(), &held, 1..after.units());
+            let restored = restore_comment_anchors(
+                &after,
+                Some(2),
+                comments(),
+                &held,
+                1..after.units(),
+                false,
+            );
             let order: Vec<_> = restored.iter().map(|a| a.comment_id.as_ref()).collect();
             assert_eq!(order, ids);
             assert!(restored.iter().all(|a| (a.from, a.to) == (9, 13)));

@@ -26,8 +26,9 @@ use gpui::{
 use super::{
     clipboard,
     comment_anchors::{
-        CommentAnchor, EditorCommentEvent, EditorExternalEvent, ResolvedCommentAnchor,
-        capture_comment_anchor, remap_anchors_through_change, remap_anchors_through_mapping,
+        CommentAnchor, CommentAnchorHistory, EditorCommentEvent, EditorExternalEvent,
+        RecalledAnchors, ResolvedCommentAnchor, capture_comment_anchor,
+        remap_anchors_through_change, remap_anchors_through_mapping,
         remap_anchors_through_replacements,
     },
     document::{
@@ -360,6 +361,7 @@ pub struct EditorPane {
     pub(super) a11y_map: Rc<RefCell<super::accessibility::A11yEditorMap>>,
     pub(super) comment_anchors: Vec<ResolvedCommentAnchor>,
     comment_root: Option<super::document::NodeRef>,
+    comment_history: CommentAnchorHistory,
     pub(super) active_comment_id: Option<Arc<str>>,
     can_comment: bool,
 }
@@ -707,6 +709,7 @@ impl EditorPane {
             a11y_map: Rc::new(RefCell::new(super::accessibility::A11yEditorMap::default())),
             comment_anchors: Vec::new(),
             comment_root: None,
+            comment_history: CommentAnchorHistory::default(),
             active_comment_id: None,
             can_comment: false,
         }
@@ -1108,6 +1111,7 @@ impl EditorPane {
             a11y_map: Rc::new(RefCell::new(super::accessibility::A11yEditorMap::default())),
             comment_anchors: Vec::new(),
             comment_root: None,
+            comment_history: CommentAnchorHistory::default(),
             active_comment_id: None,
             can_comment: false,
         }
@@ -2986,12 +2990,19 @@ impl EditorPane {
             .map(|changes| &changes.id)
     }
 
+    pub fn set_comments(&mut self, ids: impl Iterator<Item = Arc<str>>) {
+        self.comment_history.set_comments(ids);
+    }
+
     pub fn set_comment_anchors(
         &mut self,
         anchors: Vec<ResolvedCommentAnchor>,
         cx: &mut Context<Self>,
     ) {
         self.comment_root = self.model.as_ref().map(|model| model.document.root.clone());
+        if let Some(root) = &self.comment_root {
+            self.comment_history.remember(root, &anchors);
+        }
         if self.comment_anchors != anchors {
             self.comment_anchors = anchors;
             cx.notify();
@@ -3364,8 +3375,27 @@ impl EditorPane {
                         && root.children.units() + mapping.inserted
                             == new.children.units() + mapping.old.len()
                 };
+                let recalled = self.comment_history.recall(new, &self.comment_anchors);
                 self.comment_anchors = if let Some(mapping) = mapping.filter(complete) {
                     remap_anchors_through_mapping(&self.comment_anchors, &mapping)
+                } else if let Some(RecalledAnchors {
+                    mut anchors,
+                    moving,
+                    has_new_comments,
+                }) = recalled
+                {
+                    let mut inserted = 0..0;
+                    if has_new_comments || !moving.is_empty() {
+                        let caret = model.selection.range().end;
+                        let (moved, added) =
+                            remap_anchors_through_change(&moving, root, new, caret);
+                        anchors.extend(moved);
+                        if has_new_comments {
+                            inserted = added;
+                        }
+                    }
+                    cx.emit(EditorCommentEvent::AnchorsRecalled(inserted));
+                    anchors
                 } else {
                     let caret = model.selection.range().end;
                     let (anchors, inserted) =
@@ -3375,6 +3405,8 @@ impl EditorPane {
                     }
                     anchors
                 };
+                self.comment_history.sort(&mut self.comment_anchors);
+                self.comment_history.remember(new, &self.comment_anchors);
                 *root = new.clone();
             }
             match &mut self.lifecycle {
