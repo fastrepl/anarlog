@@ -1187,6 +1187,15 @@ msgstr "Зургийг солих"
 msgid "Change speaker"
 msgstr "Яригчийг өөрчлөх"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Яригч: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Яригч {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Синкийг үргэлжлүүлэх хүртэл өөрчлөлтүүд энэ төхөөрөмж дээр үлдэнэ."
@@ -6605,8 +6614,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog-ийг шинэчлэх шаардлагатай"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Энэ тэмдэглэл шинэчлэгдэхээ больсон. Хадгалаагүй бичвэрээ хуулж аваад, дараа нь Anarlog-ийг дахин эхлүүлнэ үү."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Энэ тэмдэглэл шинэчлэгдэхээ больсон. Тэмдэглэлээс гарахаасаа өмнө бүх бичвэрийг нь өөр апп руу хуулж авна уу."
 
 #: src/product/onboarding/view/sections.rs
 msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat."
@@ -11789,3 +11798,11 @@ msgstr "Эх хувийг солих"
 #: src/meeting/upload.rs
 msgid "The transcript changed, so nothing was replaced."
 msgstr "Буулгасан бичвэр өөрчлөгдсөн тул юу ч солигдоогүй."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Холбоос"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Цөөн харуулах"

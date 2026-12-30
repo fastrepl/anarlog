@@ -1179,6 +1179,15 @@ msgstr "Тағйири акс"
 msgid "Change speaker"
 msgstr "Иваз кардани гӯянда"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Гӯянда: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Гӯяндаи {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Тағйирот то аз сар гирифтани ҳамоҳангсозӣ дар ҳамин дастгоҳ мемонад."
@@ -6735,8 +6744,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog бояд навсозӣ шавад"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Навсозии ин ёддошт қатъ шуд. Матни нигоҳдоштанашударо нусха бардоред, баъд Anarlog-ро бозоғозӣ кунед."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Навсозии ин ёддошт қатъ шуд. Пеш аз баромадан аз ёддошт тамоми матнашро ба барномаи дигар нусха бардоред."
 
 #: src/application/startup.rs
 msgid "Another Anarlog process is preparing your data, possibly finishing an update. The app will open automatically when it is ready."
@@ -11550,3 +11559,11 @@ msgstr "Иваз кардани аслӣ"
 #: src/meeting/upload.rs
 msgid "The transcript changed, so nothing was replaced."
 msgstr "Стенограмма тағйир ёфт, бинобар ин чизе иваз карда нашуд."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Пайванд"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Камтар нишон додан"

@@ -1007,6 +1007,15 @@ msgstr "Foto änneren"
 msgid "Change speaker"
 msgstr "Spriecher änneren"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Spriecher: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Spriecher {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "D'Ännerunge bleiwen op dësem Apparat, bis Dir d'Synchroniséierung weiderféiert."
@@ -6112,8 +6121,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Eppes ass schifgaangen. Kopéiert Text, deen net gespäichert ass, a start Anarlog duerno nei."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Dës Notiz gëtt net méi aktualiséiert. Kopéiert Text, deen net gespäichert ass, a start Anarlog duerno nei."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Dës Notiz gëtt net méi aktualiséiert. Kopéiert de ganzen Text an eng aner App, ier Dir d'Notiz verloosst."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11391,3 +11400,11 @@ msgstr "Original ersetzen"
 #: src/meeting/upload.rs
 msgid "The transcript changed, so nothing was replaced."
 msgstr "D'Transkript huet geännert, dofir gouf näischt ersat."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Manner weisen"

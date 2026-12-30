@@ -999,6 +999,15 @@ msgstr "Aldatu argazkia"
 msgid "Change speaker"
 msgstr "Aldatu hizlaria"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Hizlaria: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "{number}. hizlaria"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Aldaketak gailu honetan geratuko dira sinkronizazioari berrekin arte."
@@ -6104,8 +6113,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Zerbait gaizki joan da. Kopiatu gorde gabeko testua eta, ondoren, berrabiarazi Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Ohar hau ez da gehiago eguneratzen. Kopiatu gorde gabeko testua eta, ondoren, berrabiarazi Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Ohar hau ez da gehiago eguneratzen. Kopiatu testu osoa beste aplikazio batean oharretik irten aurretik."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11383,3 +11392,11 @@ msgstr "Ordeztu jatorrizkoa"
 #: src/meeting/upload.rs
 msgid "The transcript changed, so nothing was replaced."
 msgstr "Transkripzioa aldatu da; beraz, ez da ezer ordeztu."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Esteka"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Erakutsi gutxiago"

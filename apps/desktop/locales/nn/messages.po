@@ -1187,6 +1187,15 @@ msgstr "Endre bilete"
 msgid "Change speaker"
 msgstr "Endre talar"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Talar: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Talar {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Endringar blir verande på denne eininga til du tek opp att synkroniseringa."
@@ -7571,8 +7580,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Noko gjekk gale. Kopier tekst som ikkje er lagra, og start så Anarlog på nytt."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Dette notatet blir ikkje lenger oppdatert. Kopier tekst som ikkje er lagra, og start så Anarlog på nytt."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Dette notatet blir ikkje lenger oppdatert. Kopier all teksten til ein annan app før du går ut av notatet."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11789,3 +11798,11 @@ msgstr "Byt ut originalen"
 #: src/meeting/upload.rs
 msgid "The transcript changed, so nothing was replaced."
 msgstr "Transkripsjonen er endra, så ingenting vart bytt ut."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Lenkje"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Vis mindre"

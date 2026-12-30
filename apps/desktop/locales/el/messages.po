@@ -1187,6 +1187,15 @@ msgstr "Αλλαγή φωτογραφίας"
 msgid "Change speaker"
 msgstr "Αλλαγή ομιλητή"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Ομιλητής: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Ομιλητής {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Οι αλλαγές παραμένουν σε αυτή τη συσκευή μέχρι να συνεχίσετε τον συγχρονισμό."
@@ -6491,8 +6500,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Κάτι πήγε στραβά. Αντιγράψτε τυχόν μη αποθηκευμένο κείμενο και μετά επανεκκινήστε το Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Αυτή η σημείωση σταμάτησε να ενημερώνεται. Αντιγράψτε τυχόν μη αποθηκευμένο κείμενο και μετά επανεκκινήστε το Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Αυτή η σημείωση σταμάτησε να ενημερώνεται. Αντιγράψτε όλο το κείμενό της σε άλλη εφαρμογή προτού φύγετε από αυτήν."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11558,3 +11567,11 @@ msgstr "Αντικατάσταση αρχικής"
 #: src/meeting/upload.rs
 msgid "The transcript changed, so nothing was replaced."
 msgstr "Η μεταγραφή άλλαξε, οπότε δεν αντικαταστάθηκε τίποτα."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Σύνδεσμος"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Εμφάνιση λιγότερων"

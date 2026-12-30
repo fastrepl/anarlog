@@ -1179,6 +1179,15 @@ msgstr "Newid y llun"
 msgid "Change speaker"
 msgstr "Newid siaradwr"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Siaradwr: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Siaradwr {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Mae newidiadau'n aros ar y ddyfais hon nes i chi ailddechrau cysoni."
@@ -9576,8 +9585,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Aeth rhywbeth o'i le. Copïwch unrhyw destun sydd heb ei gadw, yna ailgychwynnwch Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Nid yw'r nodyn hwn yn cael ei ddiweddaru mwyach. Copïwch unrhyw destun sydd heb ei gadw, yna ailgychwynnwch Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Nid yw'r nodyn hwn yn cael ei ddiweddaru mwyach. Copïwch ei holl destun i ap arall cyn ei adael."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11662,3 +11671,11 @@ msgstr "Amnewid y gwreiddiol"
 #: src/meeting/upload.rs
 msgid "The transcript changed, so nothing was replaced."
 msgstr "Mae'r trawsgrifiad wedi newid, felly ni chafodd dim ei amnewid."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Dolen"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Dangos llai"

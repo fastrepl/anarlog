@@ -1179,6 +1179,15 @@ msgstr "Promijeni fotografiju"
 msgid "Change speaker"
 msgstr "Promijeni govornika"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Govornik: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Govornik {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Promjene ostaju na ovom uređaju dok ne nastavite sinhronizaciju."
@@ -9245,8 +9254,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Nešto nije u redu. Kopirajte nesačuvani tekst, a zatim ponovo pokrenite Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Ova bilješka se više ne ažurira. Kopirajte nesačuvani tekst, a zatim ponovo pokrenite Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Ova bilješka se više ne ažurira. Kopirajte sav njen tekst u drugu aplikaciju prije nego što je napustite."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11550,3 +11559,11 @@ msgstr "Zamijeni izvornik"
 #: src/meeting/upload.rs
 msgid "The transcript changed, so nothing was replaced."
 msgstr "Transkript je promijenjen, pa ništa nije zamijenjeno."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Prikaži manje"

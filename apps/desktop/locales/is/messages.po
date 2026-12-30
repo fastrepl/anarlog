@@ -1187,6 +1187,15 @@ msgstr "Skipta um mynd"
 msgid "Change speaker"
 msgstr "Skipta um mælanda"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Mælandi: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Mælandi {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Breytingar verða aðeins á þessu tæki þar til þú heldur samstillingu áfram."
@@ -7571,8 +7580,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Eitthvað fór úrskeiðis. Afritaðu óvistaðan texta og endurræstu svo Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Þessi glósa er hætt að uppfærast. Afritaðu óvistaðan texta og endurræstu svo Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Þessi glósa er hætt að uppfærast. Afritaðu allan textann í annað forrit áður en þú ferð úr glósunni."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11789,3 +11798,11 @@ msgstr "Skipta upprunalegu út"
 #: src/meeting/upload.rs
 msgid "The transcript changed, so nothing was replaced."
 msgstr "Uppskriftin breyttist og því var engu skipt út."
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Sýna minna"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Tengill"

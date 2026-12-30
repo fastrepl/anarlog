@@ -1143,6 +1143,15 @@ msgstr "Фотоны алыштыру"
 msgid "Change speaker"
 msgstr "Сөйләүчене үзгәртү"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Сөйләүче: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Сөйләүче {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Синхронлаштыруны дәвам иткәнче үзгәрешләр шушы җайланмада кала."
@@ -10096,8 +10105,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog кушымтасын яңартырга кирәк"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Бу язма башка яңартылмый. Сакланмаган текстны күчереп алыгыз, аннары Anarlog кушымтасын яңадан җибәрегез."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Бу язма башка яңартылмый. Язмадан чыкканчы аның бөтен текстын башка кушымтага күчереп алыгыз."
 
 #: src/application/startup.rs
 msgid "Another Anarlog process is preparing your data, possibly finishing an update. The app will open automatically when it is ready."
@@ -11755,3 +11764,11 @@ msgstr "Төп нөсхәне алыштыру"
 #: src/meeting/upload.rs
 msgid "The transcript changed, so nothing was replaced."
 msgstr "Транскрипт үзгәргән, шуңа күрә бернәрсә дә алыштырылмады."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Сылтама"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Азрак күрсәтү"

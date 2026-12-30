@@ -1187,6 +1187,15 @@ msgstr "Rasmni o'zgartirish"
 msgid "Change speaker"
 msgstr "So'zlovchini o'zgartirish"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "So'zlovchi: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "So'zlovchi {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Sinxronlashni davom ettirmaguningizcha o'zgarishlar shu qurilmada qoladi."
@@ -6584,8 +6593,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlogni yangilash kerak"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Bu qayd endi yangilanmayapti. Saqlanmagan matndan nusxa oling, keyin Anarlogni qayta ishga tushiring."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Bu qayd endi yangilanmayapti. Qayddan chiqishdan oldin butun matnidan boshqa ilovaga nusxa oling."
 
 #: src/product/onboarding/view/sections.rs
 msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat."
@@ -11558,3 +11567,11 @@ msgstr "Asl nusxani almashtirish"
 #: src/meeting/upload.rs
 msgid "The transcript changed, so nothing was replaced."
 msgstr "Transkript o'zgargan, shuning uchun hech narsa almashtirilmadi."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Havola"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Kamroq ko'rsatish"

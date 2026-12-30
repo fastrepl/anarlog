@@ -1187,6 +1187,15 @@ msgstr "Canvia la foto"
 msgid "Change speaker"
 msgstr "Canvia l'interlocutor"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Interlocutor: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Interlocutor {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Els canvis es queden en aquest dispositiu fins que reprenguis la sincronització."
@@ -8630,8 +8639,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Alguna cosa ha anat malament. Copia el text sense desar i, després, reinicia l'Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Aquesta nota ha deixat d'actualitzar-se. Copia el text sense desar i, després, reinicia l'Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Aquesta nota ha deixat d'actualitzar-se. Copia'n tot el text en una altra aplicació abans de sortir de la nota."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -12033,3 +12042,11 @@ msgstr "Substitueix l'original"
 #: src/meeting/upload.rs
 msgid "The transcript changed, so nothing was replaced."
 msgstr "La transcripció ha canviat, de manera que no s'ha substituït res."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Enllaç"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Mostra'n menys"

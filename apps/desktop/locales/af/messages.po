@@ -1179,6 +1179,15 @@ msgstr "Verander foto"
 msgid "Change speaker"
 msgstr "Verander spreker"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Spreker: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Spreker {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Veranderinge bly op hierdie toestel totdat jy sinkronisering hervat."
@@ -9776,8 +9785,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Iets het verkeerd geloop. Kopieer enige ongestoorde teks en herbegin dan Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Hierdie nota word nie meer bygewerk nie. Kopieer enige ongestoorde teks en herbegin dan Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Hierdie nota word nie meer bygewerk nie. Kopieer al die teks na 'n ander toepassing voordat jy die nota verlaat."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11550,3 +11559,11 @@ msgstr "Vervang oorspronklike"
 #: src/meeting/upload.rs
 msgid "The transcript changed, so nothing was replaced."
 msgstr "Die transkripsie het verander, so niks is vervang nie."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Skakel"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Wys minder"

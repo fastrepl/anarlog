@@ -1151,6 +1151,15 @@ msgstr "Suraty üýtgediň"
 msgid "Change speaker"
 msgstr "Gepleýäni üýtgediň"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Gepleýän: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Gepleýän {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Sinhronlaşdyrmany dowam etdirýänçäňiz üýtgeşmeler şu enjamda galýar."
@@ -10104,8 +10113,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlogy täzelemek gerek"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Bu belligiň täzelenmegi togtady. Ýatda saklanmadyk teksti göçürip alyň, soňra Anarlogy täzeden işe giriziň."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Bu belligiň täzelenmegi togtady. Bellikden çykmazdan öň ähli tekstini başga programma göçürip alyň."
 
 #: src/application/startup.rs
 msgid "Another Anarlog process is preparing your data, possibly finishing an update. The app will open automatically when it is ready."
@@ -11763,3 +11772,11 @@ msgstr "Asyl nusgany çalşyryň"
 #: src/meeting/upload.rs
 msgid "The transcript changed, so nothing was replaced."
 msgstr "Transkript üýtgedi, şonuň üçin hiç zat çalşyrylmady."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Baglanyşyk"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Azrak görkeziň"

@@ -78,6 +78,7 @@ const NATIVE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 const TITLE_UNSAVED_AT_QUIT: &str =
     "Save or restore the title and finish pending work before quitting.";
 pub(crate) const STARTUP_FAILED_TOAST: &str = "native-startup-failed";
+const PINS_FAILED_TOAST: &str = "pinned-tabs-failed";
 const LOCKED_BEFORE_RECORDING: &str =
     "Anarlog locked before recording started. Press Record again.";
 
@@ -432,7 +433,15 @@ impl ApplicationView {
                         workspace.set_pin_persistence(true);
                     });
                 }
-                Err(error) => this.status(pins::load_error(&error, cx), cx),
+                Err(error) => {
+                    let (message, locale) = pins::load_error(&error, cx);
+                    toasts::show(
+                        toasts::Toast::error(message)
+                            .locale(locale)
+                            .id(PINS_FAILED_TOAST),
+                        cx,
+                    );
+                }
             });
             let _ = this.update(cx, |_, cx| {
                 release_notes::offer_after_update(pins_runtime.clone(), cx)

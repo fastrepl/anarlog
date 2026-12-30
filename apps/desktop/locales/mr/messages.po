@@ -1143,6 +1143,15 @@ msgstr "फोटो बदला"
 msgid "Change speaker"
 msgstr "वक्ता बदला"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "वक्ता: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "वक्ता {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "तुम्ही सिंक पुन्हा सुरू करेपर्यंत बदल या डिव्हाइसवरच राहतात."
@@ -7685,8 +7694,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog अपडेट करणे आवश्यक आहे"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "ही नोट अपडेट होणे थांबले आहे. सेव्ह न झालेला मजकूर कॉपी करा, नंतर Anarlog रीस्टार्ट करा."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "ही नोट अपडेट होणे थांबले आहे. नोटमधून बाहेर पडण्यापूर्वी तिचा संपूर्ण मजकूर दुसऱ्या ॲपमध्ये कॉपी करा."
 
 #. Error shown in a summary, automation run line, chat bubble or chat tool row.
 #: src/workspace/automation_runner.rs
@@ -11896,3 +11905,11 @@ msgstr "मूळ बदला"
 #: src/meeting/upload.rs
 msgid "The transcript changed, so nothing was replaced."
 msgstr "ट्रान्सक्रिप्टमध्ये बदल झाला, त्यामुळे काहीही बदलले गेले नाही."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "दुवा"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "कमी दाखवा"
