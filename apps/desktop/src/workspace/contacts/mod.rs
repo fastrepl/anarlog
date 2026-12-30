@@ -589,6 +589,7 @@ impl Contacts {
             }
             return;
         }
+        self.finish_email(cx);
         self.menu = false;
         self.prompt = false;
         self.scroll = ScrollHandle::new();

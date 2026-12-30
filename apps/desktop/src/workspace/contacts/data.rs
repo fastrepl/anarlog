@@ -113,6 +113,7 @@ impl Labels {
             .map(|value| value.trim().to_lowercase())
             .collect::<HashSet<_>>();
         self.additional.retain(|value, _| kept.contains(value));
+        self.primary.take_if(|label| label.value != primary);
     }
 
     pub fn merge(&mut self, other: &Self) {

@@ -14912,6 +14912,86 @@ fn a_labelled_phone_number_added_by_keyboard_survives_edits_and_reopening() {
 }
 
 #[test]
+fn typing_past_an_extra_email_leaves_it_and_its_label_alone() {
+    let app = Harness::start();
+    folder_rows(
+        &app,
+        r#"UPDATE humans SET email = '', metadata_json = '{"additionalEmails":["sam@x.co","z@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}' WHERE id = 'h-maya'"#,
+    );
+    app.open(Route::Human("h-maya".into()));
+    let stored = || {
+        let row = &folder_rows(
+            &app,
+            "SELECT email, metadata_json FROM humans WHERE id = 'h-maya'",
+        )[0];
+        (row["email"].clone(), row["metadata_json"].clone())
+    };
+    let tree = app.tree();
+    let inputs = tree.root().items(Role::TextInput);
+    let email = inputs
+        .iter()
+        .find(|input| input.label() == "Email")
+        .unwrap();
+    app.focus(email.id);
+    app.keys(&["s", "a", "m", "@", "x", ".", "c", "o", "m"]);
+    app.key_press("tab");
+    assert_eq!(
+        stored(),
+        (
+            "sam@x.com".into(),
+            r#"{"additionalEmails":["sam@x.co","z@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}"#.into()
+        )
+    );
+
+    app.focus(email.id);
+    app.key_press("end");
+    app.key_press("backspace");
+    app.key_press("tab");
+    assert_eq!(
+        stored(),
+        (
+            "sam@x.co".into(),
+            r#"{"additionalEmails":["z@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}"#
+                .into()
+        )
+    );
+}
+
+#[test]
+fn leaving_a_typed_email_keeps_a_main_address_changed_elsewhere() {
+    let app = Harness::start();
+    folder_rows(
+        &app,
+        r#"UPDATE humans SET email = 'sam@x.c', metadata_json = '{"additionalEmails":["sam@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}' WHERE id = 'h-maya'"#,
+    );
+    app.open(Route::Human("h-maya".into()));
+    let tree = app.tree();
+    let inputs = tree.root().items(Role::TextInput);
+    let email = inputs
+        .iter()
+        .find(|input| input.label() == "Email")
+        .unwrap();
+    app.focus(email.id);
+    app.key_press("end");
+    app.keys(&["o"]);
+    app.settle();
+    folder_rows(
+        &app,
+        "UPDATE humans SET email = 'other@x.co' WHERE id = 'h-maya'",
+    );
+    app.key_press("tab");
+    let stored = &folder_rows(
+        &app,
+        "SELECT email, metadata_json FROM humans WHERE id = 'h-maya'",
+    )[0];
+    assert_eq!(stored["email"], "other@x.co");
+    assert_eq!(
+        stored["metadata_json"],
+        r#"{"additionalEmails":["sam@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}"#
+    );
+}
+
+#[test]
 fn a_label_chosen_for_a_primary_email_replaced_elsewhere_is_refused() {
     let app = Harness::start();
     let named = |role| {

@@ -89,6 +89,14 @@ pub enum Write {
         field: Field,
         value: String,
     },
+    TypeEmail {
+        id: String,
+        value: String,
+    },
+    FinishEmail {
+        id: String,
+        value: String,
+    },
     Entry {
         id: String,
         channel: Channel,
@@ -177,25 +185,18 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
                 .map_err(failure)?;
         }
         Write::UpdateHuman { id, field, value } => {
-            let channel = Channel::ALL
-                .into_iter()
-                .find(|channel| channel.field() == field);
-            let before = match channel {
-                Some(channel) => stored_entries(conn, channel, &id).await?,
-                None => None,
-            };
-            db::update_contact_fields(
-                conn,
-                "humans",
-                &[(field.assignment(), value.clone())],
-                now,
-                &id,
-            )
-            .await
-            .map_err(failure)?;
-            if let (Some(channel), Some(before)) = (channel, before) {
-                let after = before.clone().replace_primary(channel, value);
-                save_entries(conn, channel, &id, &before, &after, now).await?;
+            update_human(conn, &id, field, value, field == Field::Email, now).await?
+        }
+        Write::TypeEmail { id, value } => {
+            update_human(conn, &id, Field::Email, value, false, now).await?
+        }
+        Write::FinishEmail { id, value } => {
+            if let Some(before) = stored_entries(conn, Channel::Email, &id).await?
+                && before.primary == value
+                && before.has_additional(&value)
+            {
+                let after = before.clone().drop_duplicates();
+                save_entries(conn, Channel::Email, &id, &before, &after, now).await?;
             }
         }
         Write::Entry {
@@ -331,6 +332,37 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
     Ok(())
 }
 
+async fn update_human(
+    conn: &mut SqliteConnection,
+    id: &str,
+    field: Field,
+    value: String,
+    drop_duplicates: bool,
+    now: &str,
+) -> Result<()> {
+    let channel = Channel::ALL
+        .into_iter()
+        .find(|channel| channel.field() == field);
+    let before = match channel {
+        Some(channel) => stored_entries(conn, channel, id).await?,
+        None => None,
+    };
+    anlg_db_app::update_contact_fields(
+        conn,
+        "humans",
+        &[(field.assignment(), value.clone())],
+        now,
+        id,
+    )
+    .await
+    .map_err(failure)?;
+    if let (Some(channel), Some(before)) = (channel, before) {
+        let after = before.clone().replace_primary(value, drop_duplicates);
+        save_entries(conn, channel, id, &before, &after, now).await?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Entries {
     pub primary: String,
@@ -349,16 +381,21 @@ impl Entries {
         self.labels.retain(&self.primary, &self.additional);
     }
 
-    fn replace_primary(mut self, channel: Channel, value: String) -> Self {
+    fn replace_primary(mut self, value: String, drop_duplicates: bool) -> Self {
         self.drop_unused_labels();
         let from_is_additional = self.has_additional(&self.primary);
         self.labels
             .move_primary(&self.primary, &value, from_is_additional);
         self.primary = value;
-        if channel == Channel::Email {
-            self.additional =
-                anlg_db_app::normalize_additional_values(&self.primary, self.additional);
+        if drop_duplicates {
+            return self.drop_duplicates();
         }
+        self.drop_unused_labels();
+        self
+    }
+
+    fn drop_duplicates(mut self) -> Self {
+        self.additional = anlg_db_app::normalize_additional_values(&self.primary, self.additional);
         self.drop_unused_labels();
         self
     }
@@ -1178,6 +1215,32 @@ mod tests {
             assert_eq!(
                 sql(&runtime, "SELECT metadata_json AS value FROM humans").await,
                 r#"{"additionalEmails":["b@x.com"]}"#
+            );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn a_primary_label_left_by_an_older_version_does_not_come_back_when_its_address_does() {
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            sql(
+                &runtime,
+                r#"INSERT INTO humans (id, email, metadata_json) VALUES ('h', 'b@x.com', '{"emailLabels":{"primary":{"value":"a@x.com","label":"work"}}}')"#,
+            )
+            .await;
+            apply(
+                &runtime,
+                Write::UpdateHuman {
+                    id: "h".into(),
+                    field: Field::Email,
+                    value: "a@x.com".into(),
+                },
+            )
+            .await;
+            assert_eq!(
+                sql(&runtime, "SELECT metadata_json AS value FROM humans").await,
+                "{}"
             );
             runtime.shutdown().await.unwrap();
         });

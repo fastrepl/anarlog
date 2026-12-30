@@ -82,6 +82,7 @@ pub(super) struct PersonPage {
     synced: Human,
     entries: [EntryList; 2],
     label_menu: Option<LabelMenu>,
+    email_typed: bool,
     pub notes: Option<Vec<RelatedNote>>,
     notes_search: Entity<TextInput>,
     notes_newest: bool,
@@ -121,16 +122,26 @@ impl PersonPage {
                 subscriptions.push(cx.subscribe(&input, move |this, input, event, cx| {
                     if matches!(event, InputEvent::Changed) {
                         let value = input.read(cx).buffer.text.clone();
-                        this.write(
-                            Write::UpdateHuman {
-                                id: id.to_string(),
-                                field,
-                                value,
-                            },
-                            cx,
-                        );
+                        let id = id.to_string();
+                        let write = match field {
+                            Field::Email => {
+                                if let Some(page) = this.person_page() {
+                                    page.email_typed = true;
+                                }
+                                Write::TypeEmail { id, value }
+                            }
+                            _ => Write::UpdateHuman { id, field, value },
+                        };
+                        this.write(write, cx);
                     }
                 }));
+                if field == Field::Email {
+                    subscriptions.push(cx.on_focus_out(
+                        &input.focus_handle(cx),
+                        window,
+                        |this, _, _, cx| this.finish_email(cx),
+                    ));
+                }
                 (field, input)
             })
             .collect();
@@ -164,6 +175,7 @@ impl PersonPage {
             synced: human.clone(),
             entries: Channel::ALL.map(EntryList::new),
             label_menu: None,
+            email_typed: false,
             notes: None,
             notes_search,
             notes_newest: true,
@@ -348,6 +360,21 @@ impl Contacts {
             Page::Person(page) => Some(page),
             _ => None,
         }
+    }
+
+    pub(super) fn finish_email(&mut self, cx: &mut Context<Self>) {
+        let Some(page) = self.person_page() else {
+            return;
+        };
+        if !std::mem::take(&mut page.email_typed) {
+            return;
+        }
+        let id = page.id.to_string();
+        let Some((_, input)) = page.fields.iter().find(|(field, _)| *field == Field::Email) else {
+            return;
+        };
+        let value = input.read(cx).buffer.text.clone();
+        self.write(Write::FinishEmail { id, value }, cx);
     }
 
     fn commit_entry(&mut self, input: EntityId, cx: &mut Context<Self>) {
