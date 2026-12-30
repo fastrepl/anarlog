@@ -7582,8 +7582,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog को अपडेट करना ज़रूरी है"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "यह नोट अपडेट होना बंद हो गया है। जो टेक्स्ट सेव नहीं हुआ है उसे कॉपी करें, फिर Anarlog रीस्टार्ट करें।"
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "यह नोट अपडेट होना बंद हो गया है। इससे बाहर निकलने से पहले इसका पूरा टेक्स्ट किसी दूसरे ऐप में कॉपी कर लें।"
 
 #. Error shown in a summary, automation run line, chat bubble or chat tool row.
 #: src/workspace/automation_runner.rs
