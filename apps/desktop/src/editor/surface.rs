@@ -1042,29 +1042,51 @@ pub fn render_row(
     let marker_left = inset + indent - 24.;
     let marker_color = colors.foreground.opacity(0.65);
     let number = (!matches!(row.style.marker.as_str(), "" | "•" | "[ ]" | "[x]")).then(|| {
-        let marker = SharedString::from(row.style.marker.clone());
-        let run = window.text_style().to_run(marker.len());
-        let width = window
-            .text_system()
-            .shape_line(marker.clone(), px(font_size), &[run], None)
-            .width
-            / px(1.);
         let edge = font_size * 15. / 16.;
-        let in_cell = matches!(place, RowPlace::Cell { .. });
-        let overhang = if in_cell { 6. } else { 14. };
-        let mut fit = ((edge + overhang) / width).clamp(font_size.min(9.) / font_size, 1.);
-        if in_cell {
-            fit = fit.min((edge.max(21.) + overhang) / width);
-        }
-        let left = (edge - width * fit).max(-overhang);
-        let excess = left + width * fit - edge;
-        let shift = if in_cell { 0. } else { excess };
-        (marker, left, font_size * fit, shift)
+        let overhang = if matches!(place, RowPlace::Cell { .. }) {
+            6.
+        } else {
+            10.
+        };
+        let room = edge.max(21.) + overhang;
+        let split = |count: usize| {
+            let marker = &row.style.marker;
+            let lines = marker
+                .as_bytes()
+                .chunks(marker.len().div_ceil(count))
+                .map(|line| SharedString::from(String::from_utf8_lossy(line).into_owned()))
+                .collect::<Vec<_>>();
+            let width = lines
+                .iter()
+                .map(|line| {
+                    let run = window.text_style().to_run(line.len());
+                    window
+                        .text_system()
+                        .shape_line(line.clone(), px(font_size), &[run], None)
+                        .width
+                        / px(1.)
+                })
+                .fold(0., f32::max)
+                / font_size;
+            let limit = if count == 1 {
+                ((edge + overhang) / width).max(9.).min(font_size)
+            } else {
+                ((line_height + above + below) / count as f32).min(9.)
+            };
+            let size = limit.min(room / width);
+            (lines, (edge - width * size).max(-overhang), size)
+        };
+        (2..=4).fold(split(1), |best, count| {
+            if best.2 >= font_size.min(8.) {
+                return best;
+            }
+            let next = split(count);
+            if next.2 > best.2 { next } else { best }
+        })
     });
     let tick_length = number
         .as_ref()
-        .map_or(8., |(_, left, ..)| (left + 12.5).clamp(0., 8.));
-    let text_left = inset + indent + number.as_ref().map_or(0., |(.., shift)| *shift);
+        .map_or(8., |(_, left, _)| (left + 12.5).clamp(0., 8.));
 
     let text_stack = div()
         .relative()
@@ -1196,14 +1218,14 @@ pub fn render_row(
         .line_height(px(line_height))
         .pt(px(top))
         .pb(px(below))
-        .pl(px(text_left))
+        .pl(px(inset + indent))
         .pr(px(inset))
         .when(rule, |view| {
             view.child(
                 div()
                     .absolute()
                     .top(px(top))
-                    .left(px(text_left))
+                    .left(px(inset + indent))
                     .right(px(inset))
                     .h(px(1.))
                     .bg(colors.border),
@@ -1249,16 +1271,21 @@ pub fn render_row(
                 .w(px(3.))
                 .bg(colors.border)
         }))
-        .when_some(number, |view, (marker, left, size, _)| {
+        .when_some(number, |view, (lines, left, size)| {
+            let leading = if lines.len() == 1 { line_height } else { size };
             view.child(
                 div()
                     .absolute()
                     .left(px(marker_left + left))
-                    .top(px(first_line))
+                    .top(px(marker_center - lines.len() as f32 * leading / 2.))
+                    .flex()
+                    .flex_col()
+                    .items_end()
                     .whitespace_nowrap()
                     .text_size(px(size))
+                    .line_height(px(leading))
                     .text_color(marker_color)
-                    .child(marker),
+                    .children(lines),
             )
         })
         .when(!row.style.marker.is_empty(), |div| {
@@ -1350,7 +1377,7 @@ pub fn render_row(
                 div()
                     .absolute()
                     .top(px(first_line))
-                    .left(px(text_left + padding_x))
+                    .left(px(inset + indent + padding_x))
                     .text_color(colors.muted_foreground.opacity(0.6))
                     .child(placeholder),
             )
