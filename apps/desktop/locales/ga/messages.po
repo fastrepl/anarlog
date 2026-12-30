@@ -519,6 +519,10 @@ msgstr "Cuir gléas leis"
 msgid "Add email"
 msgstr "Cuir ríomhphost leis"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Cuir guthán leis"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Cuir comhad leis"
@@ -4033,6 +4037,22 @@ msgstr "guthán"
 msgid "Phone"
 msgstr "Guthán"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Obair"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Pearsanta"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Fón póca"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Baile"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Roghnaigh Anarlog Camera mar do cheamara. Níorbh fhéidir le Anarlog é a athrú in {app}."
@@ -4423,6 +4443,10 @@ msgstr "Bain an t-uathoibriú"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Bain an ríomhphost"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Bain an guthán"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

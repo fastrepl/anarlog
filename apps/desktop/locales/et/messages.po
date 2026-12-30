@@ -511,6 +511,10 @@ msgstr "Lisa seade"
 msgid "Add email"
 msgstr "Lisa e-posti aadress"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Lisa telefoninumber"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Lisa fail"
@@ -4025,6 +4029,22 @@ msgstr "telefon"
 msgid "Phone"
 msgstr "Telefon"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Töö"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Isiklik"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Mobiil"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Kodu"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Valige oma kaameraks Anarlog Camera. Anarlog ei saanud seda rakenduses {app} vahetada."
@@ -4367,6 +4387,10 @@ msgstr "Eemalda automatiseering"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Eemalda e-posti aadress"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Eemalda telefoninumber"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

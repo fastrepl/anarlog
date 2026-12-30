@@ -519,6 +519,10 @@ msgstr "Додај уред"
 msgid "Add email"
 msgstr "Додај е-пошта"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Додај телефон"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Додај датотека"
@@ -4033,6 +4037,22 @@ msgstr "телефон"
 msgid "Phone"
 msgstr "Телефон"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Работа"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Лична"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Мобилен"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Дом"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Изберете ја Anarlog Camera како камера. Anarlog не можеше да ја смени во {app}."
@@ -4423,6 +4443,10 @@ msgstr "Отстрани автоматизација"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Отстрани е-пошта"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Отстрани телефон"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

@@ -511,6 +511,10 @@ msgstr "Żid apparat"
 msgid "Add email"
 msgstr "Żid email"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Żid telefon"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Żid fajl"
@@ -4025,6 +4029,22 @@ msgstr "telefon"
 msgid "Phone"
 msgstr "Telefon"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Xogħol"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Personali"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Mowbajl"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Dar"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Agħżel Anarlog Camera bħala l-kamera tiegħek. Anarlog ma setax jaqlibha f'{app}."
@@ -4415,6 +4435,10 @@ msgstr "Neħħi l-awtomatizzazzjoni"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Neħħi l-email"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Neħħi t-telefon"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

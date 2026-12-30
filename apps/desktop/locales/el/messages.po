@@ -519,6 +519,10 @@ msgstr "Προσθήκη συσκευής"
 msgid "Add email"
 msgstr "Προσθήκη email"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Προσθήκη τηλεφώνου"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Προσθήκη αρχείου"
@@ -4033,6 +4037,22 @@ msgstr "τηλέφωνο"
 msgid "Phone"
 msgstr "Τηλέφωνο"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Εργασία"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Προσωπικό"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Κινητό"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Σπίτι"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Επιλέξτε το Anarlog Camera ως κάμερα. Το Anarlog δεν μπόρεσε να την αλλάξει στην εφαρμογή {app}."
@@ -4423,6 +4443,10 @@ msgstr "Αφαίρεση αυτοματισμού"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Αφαίρεση email"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Αφαίρεση τηλεφώνου"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

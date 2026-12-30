@@ -375,6 +375,10 @@ msgstr "添加设备"
 msgid "Add email"
 msgstr "添加邮箱"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "添加电话"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "添加文件"
@@ -3831,6 +3835,22 @@ msgstr "电话"
 msgid "Phone"
 msgstr "电话"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "工作"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "个人"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "手机"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "住宅"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Anarlog 无法在 {app} 中自动切换摄像头。请手动选择“Anarlog Camera”。"
@@ -4149,6 +4169,10 @@ msgstr "移除自动化"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "移除邮箱"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "移除电话"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

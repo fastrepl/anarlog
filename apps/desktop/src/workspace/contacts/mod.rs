@@ -75,7 +75,7 @@ pub struct Contacts {
     focus: FocusHandle,
     contacts_failed: bool,
     notes_failed: bool,
-    saving_emails: usize,
+    saving_entries: usize,
     watching: bool,
     watch_cancel: CancellationToken,
     notes_cancel: CancellationToken,
@@ -238,7 +238,7 @@ impl Contacts {
             focus: cx.focus_handle(),
             contacts_failed: false,
             notes_failed: false,
-            saving_emails: 0,
+            saving_entries: 0,
             watching: false,
             watch_cancel: CancellationToken::new(),
             notes_cancel: CancellationToken::new(),
@@ -315,24 +315,31 @@ impl Contacts {
             Write::Merge { .. } => Some(("contact_merged", "contact_details")),
             _ => None,
         };
-        let email = match &write {
-            Write::AdditionalEmail { id, row, rows, .. } => {
-                self.saving_emails += 1;
-                Some((id.clone(), *row, rows.clone()))
-            }
+        let entry = match &write {
+            Write::Entry {
+                id,
+                channel,
+                row,
+                rows,
+                ..
+            } => Some((id.clone(), *channel, Some(*row), rows.clone())),
+            Write::EntryLabel {
+                id, channel, rows, ..
+            } => Some((id.clone(), *channel, None, rows.clone())),
             _ => None,
         };
+        self.saving_entries += usize::from(entry.is_some());
         let reply = ops::submit(&self.runtime, write);
         cx.spawn(async move |this, cx| {
             let result = match reply {
                 Ok(reply) => reply.receive().await,
                 Err(error) => Err(error),
             };
-            if let Some((id, row, rows)) = email {
+            if let Some((id, channel, row, rows)) = entry {
                 let _ = this.update(cx, |this, cx| {
-                    this.saving_emails -= 1;
+                    this.saving_entries -= 1;
                     let refused = matches!(result, Err(ServiceError::Conflict));
-                    this.email_answered(&id, row, &rows, refused);
+                    this.entry_answered(&id, channel, row, &rows, refused);
                     cx.notify();
                 });
             }
@@ -576,8 +583,8 @@ impl Contacts {
                 && let Some(human) = self.data.human(&page.id)
             {
                 page.sync_fields(human, window, cx);
-                if self.saving_emails == 0 {
-                    page.sync_emails(human, window, cx);
+                if self.saving_entries == 0 {
+                    page.sync_entries(human, window, cx);
                 }
             }
             return;

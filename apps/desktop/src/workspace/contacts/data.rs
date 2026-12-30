@@ -1,9 +1,122 @@
-use std::{cmp::Ordering, collections::HashSet};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, HashSet},
+};
 
 use gpui::SharedString;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::i18n::{LocalizedText, t_resolved};
+
 pub const LOCAL_OWNER: &str = "00000000-0000-0000-0000-000000000000";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    Email,
+    Phone,
+}
+
+impl Channel {
+    pub const ALL: [Self; 2] = [Self::Email, Self::Phone];
+
+    pub fn labels(self) -> &'static [&'static str] {
+        match self {
+            Self::Email => &["work", "personal"],
+            Self::Phone => &["mobile", "work", "home"],
+        }
+    }
+
+    pub fn name(self, cx: &gpui::App) -> LocalizedText {
+        match self {
+            Self::Email => t_resolved("Email", cx),
+            Self::Phone => t_resolved("Phone", cx),
+        }
+    }
+}
+
+pub fn label_name(label: &str, cx: &gpui::App) -> Option<LocalizedText> {
+    match label {
+        "work" => Some(t_resolved("Work", cx)),
+        "personal" => Some(t_resolved("Personal label", cx)),
+        "mobile" => Some(t_resolved("Mobile", cx)),
+        "home" => Some(t_resolved("Home phone", cx)),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct PrimaryLabel {
+    value: String,
+    label: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Labels {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    primary: Option<PrimaryLabel>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    additional: BTreeMap<String, String>,
+}
+
+impl Labels {
+    pub fn is_empty(&self) -> bool {
+        self.primary.is_none() && self.additional.is_empty()
+    }
+
+    pub fn primary(&self, value: &str) -> Option<&str> {
+        match &self.primary {
+            Some(primary) if primary.value == value => Some(primary.label.as_str()),
+            _ => self.additional(value),
+        }
+        .filter(|label| !label.is_empty())
+    }
+
+    pub fn additional(&self, value: &str) -> Option<&str> {
+        self.additional
+            .get(&value.trim().to_lowercase())
+            .map(String::as_str)
+    }
+
+    pub fn set_primary(&mut self, value: &str, label: Option<&str>) {
+        self.primary =
+            (label.is_some() || self.additional(value).is_some()).then(|| PrimaryLabel {
+                value: value.to_owned(),
+                label: label.unwrap_or_default().to_owned(),
+            });
+    }
+
+    pub fn move_primary(&mut self, from: &str, to: &str) {
+        if let Some(primary) = self.primary.as_mut().filter(|label| label.value == from) {
+            primary.value = to.to_owned();
+        }
+    }
+
+    pub fn set_additional(&mut self, value: &str, label: Option<&str>) {
+        let value = value.trim().to_lowercase();
+        match label {
+            Some(label) => self.additional.insert(value, label.to_owned()),
+            None => self.additional.remove(&value),
+        };
+    }
+
+    pub fn retain(&mut self, primary: &str, additional: &[String]) {
+        let kept = std::iter::once(primary)
+            .chain(additional.iter().map(String::as_str))
+            .map(|value| value.trim().to_lowercase())
+            .collect::<HashSet<_>>();
+        self.additional.retain(|value, _| kept.contains(value));
+    }
+
+    pub fn merge(&mut self, other: &Self) {
+        for (value, label) in &other.additional {
+            self.additional
+                .entry(value.clone())
+                .or_insert_with(|| label.clone());
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Human {
@@ -21,6 +134,9 @@ pub struct Human {
     pub avatar: Option<SharedString>,
     pub summary: Vec<SharedString>,
     pub additional_emails: Vec<SharedString>,
+    pub additional_phones: Vec<SharedString>,
+    pub email_labels: Labels,
+    pub phone_labels: Labels,
 }
 
 impl Human {
@@ -49,6 +165,39 @@ impl Human {
             self.email.clone()
         } else {
             crate::i18n::t_shared("Unnamed", cx)
+        }
+    }
+
+    pub fn primary(&self, channel: Channel) -> &SharedString {
+        match channel {
+            Channel::Email => &self.email,
+            Channel::Phone => &self.phone,
+        }
+    }
+
+    pub fn additional(&self, channel: Channel) -> &[SharedString] {
+        match channel {
+            Channel::Email => &self.additional_emails,
+            Channel::Phone => &self.additional_phones,
+        }
+    }
+
+    pub fn labels(&self, channel: Channel) -> &Labels {
+        match channel {
+            Channel::Email => &self.email_labels,
+            Channel::Phone => &self.phone_labels,
+        }
+    }
+
+    pub fn set_additional(
+        &mut self,
+        channel: Channel,
+        additional: Vec<SharedString>,
+        labels: Labels,
+    ) {
+        match channel {
+            Channel::Email => (self.additional_emails, self.email_labels) = (additional, labels),
+            Channel::Phone => (self.additional_phones, self.phone_labels) = (additional, labels),
         }
     }
 
@@ -192,7 +341,8 @@ impl ContactsData {
             .filter(|human| {
                 query.is_empty()
                     || [&human.name, &human.email, &human.phone]
-                        .iter()
+                        .into_iter()
+                        .chain(&human.additional_phones)
                         .any(|value| value.to_lowercase().contains(&query))
             })
             .collect::<Vec<_>>();
@@ -336,6 +486,10 @@ fn flag(row: &Value, key: &str) -> bool {
         .is_some_and(|value| value == true || value.as_i64().is_some_and(|number| number != 0))
 }
 
+fn json<T: serde::de::DeserializeOwned>(row: &Value, key: &str) -> Option<T> {
+    serde_json::from_str(row.get(key)?.as_str()?).ok()
+}
+
 fn strings(value: &Value) -> Vec<SharedString> {
     value
         .as_array()
@@ -374,12 +528,18 @@ pub const CONTACTS_SQL: &str = "SELECT 'human' AS kind, id, created_at, organiza
     CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.contactSummary') END AS summary,
     CASE WHEN json_valid(metadata_json) AND json_type(metadata_json, '$.additionalEmails') = 'array'
         THEN json_extract(metadata_json, '$.additionalEmails') END AS additional_emails,
+    CASE WHEN json_valid(metadata_json) AND json_type(metadata_json, '$.additionalPhones') = 'array'
+        THEN json_extract(metadata_json, '$.additionalPhones') END AS additional_phones,
+    CASE WHEN json_valid(metadata_json) AND json_type(metadata_json, '$.emailLabels') = 'object'
+        THEN json_extract(metadata_json, '$.emailLabels') END AS email_labels,
+    CASE WHEN json_valid(metadata_json) AND json_type(metadata_json, '$.phoneLabels') = 'object'
+        THEN json_extract(metadata_json, '$.phoneLabels') END AS phone_labels,
     0 AS team_workspace
   FROM humans WHERE deleted_at IS NULL
   UNION ALL
   SELECT 'organization', id, created_at, '', name, '', '', '', '', memo, pinned, pin_order,
     CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.avatarDataUrl') END,
-    NULL, NULL,
+    NULL, NULL, NULL, NULL, NULL,
     CASE WHEN json_valid(metadata_json)
         THEN COALESCE(json_extract(metadata_json, '$.teamWorkspace'), 0) ELSE 0 END
   FROM organizations WHERE deleted_at IS NULL
@@ -395,12 +555,12 @@ pub const CONTACTS_SQL: &str = "SELECT 'human' AS kind, id, created_at, organiza
       SELECT owner_user_id, updated_at, 2 FROM chat_groups
       WHERE owner_user_id <> '' AND deleted_at IS NULL
     ) ORDER BY source_priority, updated_at DESC, user_id LIMIT 1
-  ), ''), '', '', '', '', '', '', '', '', 0, NULL, NULL, NULL, NULL, 0
+  ), ''), '', '', '', '', '', '', '', '', 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0
   UNION ALL
-  SELECT 'self_human', COALESCE(value_json, ''), '', '', '', '', '', '', '', '', 0, NULL, NULL, NULL, NULL, 0
+  SELECT 'self_human', COALESCE(value_json, ''), '', '', '', '', '', '', '', '', 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0
   FROM app_settings WHERE id = 'self_human_id'
   UNION ALL
-  SELECT 'self_owner', COALESCE(json_extract(value_json, '$.owner'), ''), COALESCE(json_extract(value_json, '$.human'), ''), '', '', '', '', '', '', '', 0, NULL, NULL, NULL, NULL, 0
+  SELECT 'self_owner', COALESCE(json_extract(value_json, '$.owner'), ''), COALESCE(json_extract(value_json, '$.human'), ''), '', '', '', '', '', '', '', 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0
   FROM app_settings WHERE id = 'self_human_owner' AND json_valid(value_json)";
 
 pub fn decode(rows: &[Value]) -> ContactsData {
@@ -425,11 +585,14 @@ pub fn decode(rows: &[Value]) -> ContactsData {
                 pin_order: row["pin_order"].as_i64(),
                 avatar: optional(row, "avatar"),
                 summary: summary(row),
-                additional_emails: row["additional_emails"]
-                    .as_str()
-                    .and_then(|json| serde_json::from_str::<Value>(json).ok())
+                additional_emails: json::<Value>(row, "additional_emails")
                     .map(|value| strings(&value))
                     .unwrap_or_default(),
+                additional_phones: json::<Value>(row, "additional_phones")
+                    .map(|value| strings(&value))
+                    .unwrap_or_default(),
+                email_labels: json(row, "email_labels").unwrap_or_default(),
+                phone_labels: json(row, "phone_labels").unwrap_or_default(),
             }),
             Some("organization") => data.organizations.push(Organization {
                 id: text(row, "id"),

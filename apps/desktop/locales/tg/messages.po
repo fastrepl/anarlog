@@ -511,6 +511,10 @@ msgstr "Иловаи дастгоҳ"
 msgid "Add email"
 msgstr "Иловаи почта"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Иловаи телефон"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Иловаи файл"
@@ -4025,6 +4029,22 @@ msgstr "телефон"
 msgid "Phone"
 msgstr "Телефон"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Кор"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Шахсӣ"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Мобилӣ"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Хона"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Anarlog Camera-ро ҳамчун камераи худ интихоб кунед. Anarlog онро дар {app} иваз карда натавонист."
@@ -4415,6 +4435,10 @@ msgstr "Хориҷ кардани автоматикунонӣ"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Хориҷ кардани почта"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Хориҷ кардани телефон"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

@@ -519,6 +519,10 @@ msgstr "Pridėti įrenginį"
 msgid "Add email"
 msgstr "Pridėti el. paštą"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Pridėti telefoną"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Pridėti failą"
@@ -4033,6 +4037,22 @@ msgstr "telefonas"
 msgid "Phone"
 msgstr "Telefonas"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Darbas"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Asmeninis"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Mobilusis"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Namai"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Pasirinkite „Anarlog Camera“ kaip savo kamerą. „Anarlog“ nepavyko jos perjungti programoje „{app}“."
@@ -4375,6 +4395,10 @@ msgstr "Pašalinti automatizaciją"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Pašalinti el. paštą"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Pašalinti telefoną"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

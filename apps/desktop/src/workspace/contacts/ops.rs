@@ -7,6 +7,8 @@ use desktop_runtime::{Reply, Result, RuntimeHandle, ServiceError};
 use serde_json::Value;
 use sqlx::{SqliteConnection, SqlitePool};
 
+use super::data::{Channel, Labels};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Human,
@@ -31,6 +33,29 @@ pub enum Field {
     LinkedIn,
     Memo,
     Organization,
+}
+
+impl Channel {
+    fn field(self) -> Field {
+        match self {
+            Self::Email => Field::Email,
+            Self::Phone => Field::Phone,
+        }
+    }
+
+    fn additional_key(self) -> &'static str {
+        match self {
+            Self::Email => "additionalEmails",
+            Self::Phone => "additionalPhones",
+        }
+    }
+
+    fn labels_key(self) -> &'static str {
+        match self {
+            Self::Email => "emailLabels",
+            Self::Phone => "phoneLabels",
+        }
+    }
 }
 
 impl Field {
@@ -64,12 +89,21 @@ pub enum Write {
         field: Field,
         value: String,
     },
-    AdditionalEmail {
+    Entry {
         id: String,
+        channel: Channel,
         row: u64,
-        email: String,
+        value: String,
+        label: Option<String>,
         wanted: Vec<String>,
-        rows: Arc<Mutex<EmailRows>>,
+        rows: Arc<Mutex<EntryRows>>,
+    },
+    EntryLabel {
+        id: String,
+        channel: Channel,
+        row: Option<u64>,
+        label: Option<String>,
+        rows: Arc<Mutex<EntryRows>>,
     },
     RenameOrganization {
         id: String,
@@ -109,7 +143,7 @@ pub fn submit(runtime: &RuntimeHandle, write: Write) -> Result<Reply<()>> {
 pub async fn apply(pool: &SqlitePool, write: Write) -> Result<()> {
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let rows = match &write {
-        Write::AdditionalEmail { rows, .. } => Some(rows.clone()),
+        Write::Entry { rows, .. } | Write::EntryLabel { rows, .. } => Some(rows.clone()),
         _ => None,
     };
     let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await.map_err(failure)?;
@@ -142,6 +176,13 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
                 .map_err(failure)?;
         }
         Write::UpdateHuman { id, field, value } => {
+            let channel = Channel::ALL
+                .into_iter()
+                .find(|channel| channel.field() == field);
+            let before = match channel {
+                Some(channel) => stored_entries(conn, channel, &id).await?,
+                None => None,
+            };
             db::update_contact_fields(
                 conn,
                 "humans",
@@ -151,43 +192,51 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
             )
             .await
             .map_err(failure)?;
-            if field == Field::Email {
-                let stored = stored_additional_emails(conn, &id).await?;
-                let normalized = db::normalize_additional_emails(&value, stored.iter().cloned());
-                if normalized != stored {
-                    save_additional_emails(conn, &id, &normalized, now).await?;
+            if let (Some(channel), Some(before)) = (channel, before) {
+                let mut after = before.clone();
+                after.labels.move_primary(&before.primary, &value);
+                if channel == Channel::Email {
+                    after.additional = db::normalize_additional_values(&value, after.additional);
                 }
+                save_entries(conn, channel, &id, &before, &after, now).await?;
             }
         }
-        Write::AdditionalEmail {
+        Write::Entry {
             id,
+            channel,
             row,
-            email,
+            value,
+            label,
             wanted,
             rows,
         } => {
             rows.lock().unwrap().saving = None;
-            let primary: Option<String> =
-                sqlx::query_scalar("SELECT email FROM humans WHERE id = ? AND deleted_at IS NULL")
-                    .bind(&id)
-                    .fetch_optional(&mut *conn)
-                    .await
-                    .map_err(failure)?;
-            let Some(primary) = primary else {
-                return if email.is_empty() {
+            let Some(before) = stored_entries(conn, channel, &id).await? else {
+                return if value.is_empty() {
                     Ok(())
                 } else {
                     Err(ServiceError::Conflict)
                 };
             };
-            let stored = stored_additional_emails(conn, &id).await?;
-            let emails =
-                rows.lock()
-                    .unwrap()
-                    .edit(&primary, stored.clone(), row, &wanted, &email)?;
-            if emails != stored {
-                save_additional_emails(conn, &id, &emails, now).await?;
-            }
+            let after = rows
+                .lock()
+                .unwrap()
+                .edit(before.clone(), row, &wanted, &value, label)?;
+            save_entries(conn, channel, &id, &before, &after, now).await?;
+        }
+        Write::EntryLabel {
+            id,
+            channel,
+            row,
+            label,
+            rows,
+        } => {
+            rows.lock().unwrap().saving = None;
+            let before = stored_entries(conn, channel, &id)
+                .await?
+                .ok_or(ServiceError::Conflict)?;
+            let after = rows.lock().unwrap().label(before.clone(), row, label)?;
+            save_entries(conn, channel, &id, &before, &after, now).await?;
         }
         Write::RenameOrganization { id, name } => {
             db::update_contact_fields(conn, "organizations", &[("name = ?", name)], now, &id)
@@ -283,16 +332,78 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
     Ok(())
 }
 
-#[derive(Debug, Default)]
-pub struct EmailRows {
-    stored: HashMap<u64, String>,
-    saving: Option<(HashMap<u64, String>, EmailChange)>,
-    saved: Vec<EmailChange>,
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Entries {
+    pub primary: String,
+    pub additional: Vec<String>,
+    pub labels: Labels,
 }
 
-type EmailChange = (Option<String>, String);
+impl Entries {
+    fn change(mut self, change: &EntryChange) -> Self {
+        match change {
+            EntryChange::Value {
+                replaced,
+                value,
+                label,
+            } => {
+                let label = match replaced {
+                    Some(replaced) => self.labels.additional(replaced).map(str::to_owned),
+                    None => label.clone(),
+                };
+                let place = self
+                    .additional
+                    .iter()
+                    .position(|stored| Some(stored) == replaced.as_ref());
+                match place {
+                    Some(index) => self.additional[index].clone_from(value),
+                    None => self.additional.push(value.clone()),
+                }
+                self.additional =
+                    anlg_db_app::normalize_additional_values(&self.primary, self.additional);
+                if label.is_some()
+                    && self
+                        .additional
+                        .iter()
+                        .any(|stored| same_value(stored, value))
+                {
+                    self.labels.set_additional(value, label.as_deref());
+                }
+                self.labels.retain(&self.primary, &self.additional);
+            }
+            EntryChange::Label {
+                value: Some(value),
+                label,
+            } => self.labels.set_additional(value, label.as_deref()),
+            EntryChange::Label { value: None, label } => {
+                self.labels.set_primary(&self.primary, label.as_deref())
+            }
+        }
+        self
+    }
+}
 
-impl EmailRows {
+#[derive(Debug, Default)]
+pub struct EntryRows {
+    stored: HashMap<u64, String>,
+    saving: Option<(HashMap<u64, String>, EntryChange)>,
+    saved: Vec<EntryChange>,
+}
+
+#[derive(Debug)]
+enum EntryChange {
+    Value {
+        replaced: Option<String>,
+        value: String,
+        label: Option<String>,
+    },
+    Label {
+        value: Option<String>,
+        label: Option<String>,
+    },
+}
+
+impl EntryRows {
     pub fn new(rows: impl IntoIterator<Item = (u64, String)>) -> Self {
         Self {
             stored: rows.into_iter().collect(),
@@ -304,61 +415,62 @@ impl EmailRows {
         self.stored.remove(&row);
     }
 
-    pub fn show_saved(&mut self, primary: &str, emails: Vec<String>) -> Vec<String> {
-        self.saved.drain(..).fold(emails, |emails, change| {
-            change_email(primary, emails, &change)
-        })
+    pub fn show_saved(&mut self, entries: Entries) -> Entries {
+        self.saved
+            .drain(..)
+            .fold(entries, |entries, change| entries.change(&change))
     }
 
     fn edit(
         &mut self,
-        primary: &str,
-        emails: Vec<String>,
+        entries: Entries,
         row: u64,
         wanted: &[String],
-        email: &str,
-    ) -> Result<Vec<String>> {
-        for address in self.stored.values_mut() {
-            if !emails.contains(address) {
-                address.clear();
-            }
-        }
-        let held = |address: &str| {
+        value: &str,
+        label: Option<String>,
+    ) -> Result<Entries> {
+        self.clear_gone(&entries.additional);
+        let held = |stored: &str| {
             self.stored
                 .iter()
-                .any(|(other, stored)| *other != row && same_email(stored, address))
+                .any(|(other, value)| *other != row && same_value(value, stored))
         };
         let replaced = match self.stored.get(&row) {
-            Some(address) if address.is_empty() => {
-                if !email.is_empty() && !emails.iter().any(|stored| stored == email) {
+            Some(stored) if stored.is_empty() => {
+                if !value.is_empty() && !entries.additional.iter().any(|stored| stored == value) {
                     return Err(ServiceError::Conflict);
                 }
-                if !email.is_empty() && !held(email) {
-                    self.stored.insert(row, email.to_owned());
+                if !value.is_empty() && !held(value) {
+                    self.stored.insert(row, value.to_owned());
                 }
-                return Ok(emails);
+                return Ok(entries);
             }
-            Some(address) if held(address) => None,
-            Some(address) if wanted.iter().any(|wanted| same_email(wanted, address)) => {
-                if !email.is_empty() {
+            Some(stored) if held(stored) => None,
+            Some(stored) if wanted.iter().any(|wanted| same_value(wanted, stored)) => {
+                if !value.is_empty() {
                     return Err(ServiceError::Conflict);
                 }
                 self.stored.remove(&row);
-                return Ok(emails);
+                return Ok(entries);
             }
-            address => address.cloned(),
+            stored => stored.cloned(),
         };
-        let change = (replaced, email.to_owned());
-        let emails = change_email(primary, emails, &change);
+        let change = EntryChange::Value {
+            replaced,
+            value: value.to_owned(),
+            label,
+        };
+        let entries = entries.change(&change);
         let mut rows = self.stored.clone();
-        match emails.iter().find(|stored| same_email(stored, email)) {
+        match entries
+            .additional
+            .iter()
+            .find(|stored| same_value(stored, value))
+        {
             Some(stored) => {
                 rows.insert(row, stored.clone());
-                for address in rows
-                    .values_mut()
-                    .filter(|address| same_email(address, stored))
-                {
-                    address.clone_from(stored);
+                for value in rows.values_mut().filter(|value| same_value(value, stored)) {
+                    value.clone_from(stored);
                 }
             }
             None => {
@@ -366,7 +478,37 @@ impl EmailRows {
             }
         }
         self.saving = Some((rows, change));
-        Ok(emails)
+        Ok(entries)
+    }
+
+    fn label(
+        &mut self,
+        entries: Entries,
+        row: Option<u64>,
+        label: Option<String>,
+    ) -> Result<Entries> {
+        self.clear_gone(&entries.additional);
+        let value = row
+            .map(|row| {
+                self.stored
+                    .get(&row)
+                    .filter(|stored| !stored.is_empty())
+                    .cloned()
+                    .ok_or(ServiceError::Conflict)
+            })
+            .transpose()?;
+        let change = EntryChange::Label { value, label };
+        let entries = entries.change(&change);
+        self.saving = Some((self.stored.clone(), change));
+        Ok(entries)
+    }
+
+    fn clear_gone(&mut self, additional: &[String]) {
+        for value in self.stored.values_mut() {
+            if !additional.contains(value) {
+                value.clear();
+            }
+        }
     }
 
     fn committed(&mut self) {
@@ -377,51 +519,106 @@ impl EmailRows {
     }
 }
 
-fn same_email(left: &str, right: &str) -> bool {
+fn same_value(left: &str, right: &str) -> bool {
     left.to_lowercase() == right.to_lowercase()
 }
 
-fn change_email(
-    primary: &str,
-    mut emails: Vec<String>,
-    (replaced, email): &EmailChange,
-) -> Vec<String> {
-    match emails
-        .iter()
-        .position(|stored| Some(stored) == replaced.as_ref())
-    {
-        Some(index) => emails[index].clone_from(email),
-        None => emails.push(email.clone()),
+fn entries_from_metadata(channel: Channel, primary: String, metadata_json: &str) -> Entries {
+    let metadata = serde_json::from_str::<Value>(metadata_json).unwrap_or_default();
+    Entries {
+        primary,
+        additional: metadata[channel.additional_key()]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|value| value.as_str().map(str::to_owned))
+            .collect(),
+        labels: serde_json::from_value(metadata[channel.labels_key()].clone()).unwrap_or_default(),
     }
-    anlg_db_app::normalize_additional_emails(primary, emails)
 }
 
-async fn stored_additional_emails(conn: &mut SqliteConnection, id: &str) -> Result<Vec<String>> {
-    let metadata: Option<String> =
-        sqlx::query_scalar("SELECT metadata_json FROM humans WHERE id = ? AND deleted_at IS NULL")
-            .bind(id)
-            .fetch_optional(&mut *conn)
-            .await
-            .map_err(failure)?;
-    Ok(anlg_db_app::human_additional_emails_from_metadata(
-        metadata.as_deref().unwrap_or("{}"),
-    ))
-}
-
-async fn save_additional_emails(
+async fn stored_entries(
     conn: &mut SqliteConnection,
+    channel: Channel,
     id: &str,
-    emails: &[String],
+) -> Result<Option<Entries>> {
+    let stored: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT email, phone, metadata_json FROM humans WHERE id = ? AND deleted_at IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(failure)?;
+    Ok(stored.map(|(email, phone, metadata)| {
+        let primary = match channel {
+            Channel::Email => email,
+            Channel::Phone => phone,
+        };
+        entries_from_metadata(channel, primary, &metadata)
+    }))
+}
+
+fn entries_metadata(
+    channel: Channel,
+    before: &Entries,
+    after: &Entries,
+) -> Result<Vec<(&'static str, Option<String>)>> {
+    let mut changes = Vec::new();
+    if after.additional != before.additional {
+        let json = (!after.additional.is_empty())
+            .then(|| serde_json::to_string(&after.additional))
+            .transpose()
+            .map_err(failure)?;
+        changes.push((channel.additional_key(), json));
+    }
+    if after.labels != before.labels {
+        let json = (!after.labels.is_empty())
+            .then(|| serde_json::to_string(&after.labels))
+            .transpose()
+            .map_err(failure)?;
+        changes.push((channel.labels_key(), json));
+    }
+    Ok(changes)
+}
+
+async fn save_entries(
+    conn: &mut SqliteConnection,
+    channel: Channel,
+    id: &str,
+    before: &Entries,
+    after: &Entries,
     now: &str,
 ) -> Result<()> {
-    let json = (!emails.is_empty())
-        .then(|| serde_json::to_string(emails))
-        .transpose()
-        .map_err(failure)?;
-    anlg_db_app::update_human_additional_emails(conn, json.as_deref(), now, id)
-        .await
-        .map_err(failure)?;
+    let changes = entries_metadata(channel, before, after)?;
+    if !changes.is_empty() {
+        anlg_db_app::update_human_metadata(conn, &changes, now, id)
+            .await
+            .map_err(failure)?;
+    }
     Ok(())
+}
+
+fn merge_entries(primary: &Entries, other: &Entries) -> Entries {
+    let mut merged = primary.clone();
+    if merged.primary.trim().is_empty() {
+        merged.primary = other.primary.clone();
+        if let Some(label) = other.labels.primary(&other.primary) {
+            merged.labels.set_primary(&other.primary, Some(label));
+        }
+    } else {
+        merged.additional.push(other.primary.clone());
+        if let Some(label) = other.labels.primary(&other.primary)
+            && merged.labels.additional(&other.primary).is_none()
+        {
+            merged.labels.set_additional(&other.primary, Some(label));
+        }
+    }
+    merged.additional.extend(other.additional.iter().cloned());
+    merged.additional =
+        anlg_db_app::normalize_additional_values(&merged.primary, merged.additional);
+    merged.labels.merge(&other.labels);
+    merged.labels.retain(&merged.primary, &merged.additional);
+    merged
 }
 
 fn merge_text(primary: &str, duplicate: &str) -> String {
@@ -470,21 +667,21 @@ async fn merge(
     } else {
         &primary.organization_id
     };
-    let mut emails = db::human_additional_emails_from_metadata(&primary.metadata_json);
-    let email = if primary.email.trim().is_empty() {
-        other.email.clone()
-    } else {
-        emails.push(other.email.clone());
-        primary.email.clone()
-    };
-    emails.extend(db::human_additional_emails_from_metadata(
-        &other.metadata_json,
-    ));
-    let emails = db::normalize_additional_emails(&email, emails);
-    let emails = (!emails.is_empty())
-        .then(|| serde_json::to_string(&emails))
-        .transpose()
-        .map_err(failure)?;
+    let mut metadata = Vec::new();
+    let [email, phone] = [
+        (Channel::Email, &primary.email, &other.email),
+        (Channel::Phone, &primary.phone, &other.phone),
+    ]
+    .map(|(channel, primary_value, other_value)| {
+        let before = entries_from_metadata(channel, primary_value.clone(), &primary.metadata_json);
+        let other = entries_from_metadata(channel, other_value.clone(), &other.metadata_json);
+        let merged = merge_entries(&before, &other);
+        entries_metadata(channel, &before, &merged).map(|changes| {
+            metadata.extend(changes);
+            merged.primary
+        })
+    });
+    let (email, phone) = (email?, phone?);
     db::tombstone_duplicate_participant_mappings(conn, now, duplicate_id, primary_id)
         .await
         .map_err(failure)?;
@@ -496,11 +693,11 @@ async fn merge(
         conn,
         &merge_text(&primary.job_title, &other.job_title),
         &merge_text(&primary.linkedin_username, &other.linkedin_username),
-        &merge_text(&primary.phone, &other.phone),
+        &phone,
         &merge_text(&primary.memo, &other.memo),
         organization,
         &email,
-        emails.as_deref(),
+        &metadata,
         now,
         primary_id,
     )
@@ -708,10 +905,12 @@ mod tests {
             for email in ["a@x.com", " A@X.com ", "b@x.com", ""] {
                 apply(
                     &runtime,
-                    Write::AdditionalEmail {
+                    Write::Entry {
                         id: "h".into(),
+                        channel: Channel::Email,
                         row: 1,
-                        email: email.into(),
+                        value: email.into(),
+                        label: None,
                         wanted: Vec::new(),
                         rows: Default::default(),
                     },
@@ -744,6 +943,161 @@ mod tests {
     }
 
     #[test]
+    fn labels_follow_the_number_they_were_chosen_for() {
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            sql(
+                &runtime,
+                r#"INSERT INTO humans (id, phone, metadata_json) VALUES ('h', '+1 206 555 0142', '{"avatarDataUrl":"photo","additionalPhones":["+44 20 7946 0958","02-312-3456"]}')"#,
+            )
+            .await;
+            let rows = Arc::new(Mutex::new(EntryRows::new([
+                (1, "+44 20 7946 0958".into()),
+                (2, "02-312-3456".into()),
+            ])));
+            let label = |row, label: Option<&str>| {
+                submit(
+                    &runtime,
+                    Write::EntryLabel {
+                        id: "h".into(),
+                        channel: Channel::Phone,
+                        row,
+                        label: label.map(str::to_owned),
+                        rows: rows.clone(),
+                    },
+                )
+                .unwrap()
+                .receive()
+            };
+            let edit = |row, value: &str, label: &str, wanted: &[&str]| {
+                submit(
+                    &runtime,
+                    Write::Entry {
+                        id: "h".into(),
+                        channel: Channel::Phone,
+                        row,
+                        value: value.into(),
+                        label: Some(label.into()),
+                        wanted: wanted.iter().map(ToString::to_string).collect(),
+                        rows: rows.clone(),
+                    },
+                )
+                .unwrap()
+                .receive()
+            };
+            let shown = || async {
+                let rows = runtime
+                    .submit(|services| async move {
+                        services
+                            .executor
+                            .execute(super::super::data::CONTACTS_SQL.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap();
+                let data = super::super::data::decode(&rows);
+                let human = data.human("h").unwrap();
+                assert_eq!(human.avatar.as_deref(), Some("photo"));
+                std::iter::once((&human.phone, human.phone_labels.primary(&human.phone)))
+                    .chain(
+                        human
+                            .additional_phones
+                            .iter()
+                            .map(|phone| (phone, human.phone_labels.additional(phone))),
+                    )
+                    .map(|(phone, label)| format!("{phone} {}", label.unwrap_or("-")))
+                    .collect::<Vec<_>>()
+            };
+
+            label(None, Some("mobile")).await.unwrap();
+            label(Some(1), Some("work")).await.unwrap();
+            label(Some(2), Some("home")).await.unwrap();
+            for typed in ["+1 206 555 014", "02-312-3456", "+82 10 1234 5678"] {
+                apply(
+                    &runtime,
+                    Write::UpdateHuman {
+                        id: "h".into(),
+                        field: Field::Phone,
+                        value: typed.into(),
+                    },
+                )
+                .await;
+            }
+            edit(1, "02-312-3456", "work", &["02-312-3456"])
+                .await
+                .unwrap();
+            edit(2, "+44 20 7946 0958", "home", &["02-312-3456"])
+                .await
+                .unwrap();
+            assert_eq!(
+                shown().await,
+                [
+                    "+82 10 1234 5678 mobile",
+                    "02-312-3456 work",
+                    "+44 20 7946 0958 home"
+                ]
+            );
+
+            sql(
+                &runtime,
+                r#"UPDATE humans SET phone = '+1 555 0100', metadata_json = json_set(metadata_json, '$.additionalPhones', json('["02-312-3456","+33 1 23 45 67 89"]'))"#,
+            )
+            .await;
+            assert_eq!(
+                shown().await,
+                ["+1 555 0100 -", "02-312-3456 work", "+33 1 23 45 67 89 -"]
+            );
+            assert!(matches!(
+                label(Some(2), Some("home")).await,
+                Err(ServiceError::Conflict)
+            ));
+            label(Some(1), None).await.unwrap();
+            assert_eq!(
+                shown().await,
+                ["+1 555 0100 -", "02-312-3456 -", "+33 1 23 45 67 89 -"]
+            );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn merging_contacts_keeps_every_number_and_its_label() {
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            for statement in [
+                r#"INSERT INTO humans (id, email, phone, metadata_json) VALUES ('a', 'a@x.com', '1', '{"additionalPhones":["2"],"phoneLabels":{"additional":{"2":"work"}}}')"#,
+                r#"INSERT INTO humans (id, email, phone, metadata_json) VALUES ('b', 'b@x.com', '3', '{"additionalPhones":["2","4"],"emailLabels":{"primary":{"value":"b@x.com","label":"personal"}},"phoneLabels":{"primary":{"value":"3","label":"mobile"},"additional":{"2":"home","4":"home"}}}')"#,
+            ] {
+                sql(&runtime, statement).await;
+            }
+            apply(
+                &runtime,
+                Write::Merge {
+                    selected: "a".into(),
+                    duplicate: "b".into(),
+                },
+            )
+            .await;
+            assert_eq!(
+                sql(&runtime, "SELECT phone || ' ' || json_extract(metadata_json, '$.additionalPhones') AS value FROM humans WHERE id = 'a'").await,
+                r#"1 ["2","3","4"]"#
+            );
+            assert_eq!(
+                sql(&runtime, "SELECT json_extract(metadata_json, '$.phoneLabels') AS value FROM humans WHERE id = 'a'").await,
+                r#"{"additional":{"2":"work","3":"mobile","4":"home"}}"#
+            );
+            assert_eq!(
+                sql(&runtime, "SELECT json_extract(metadata_json, '$.emailLabels') AS value FROM humans WHERE id = 'a'").await,
+                r#"{"additional":{"b@x.com":"personal"}}"#
+            );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
     fn an_email_edit_spares_newer_addresses_and_deleted_contacts() {
         block_on(async {
             let (_directory, runtime) = start().await;
@@ -755,12 +1109,14 @@ mod tests {
             let edit = |stored: &[&str], email: &str| {
                 submit(
                     &runtime,
-                    Write::AdditionalEmail {
+                    Write::Entry {
                         id: "h".into(),
+                        channel: Channel::Email,
                         row: 1,
-                        email: email.into(),
+                        value: email.into(),
+                        label: None,
                         wanted: Vec::new(),
-                        rows: Arc::new(Mutex::new(EmailRows::new(
+                        rows: Arc::new(Mutex::new(EntryRows::new(
                             stored.iter().map(|email| (1, email.to_string())),
                         ))),
                     },
@@ -815,17 +1171,19 @@ mod tests {
                     r#"UPDATE humans SET metadata_json = '{"additionalEmails":["a@x.com","b@x.com"]}'"#,
                 )
                 .await;
-                let rows = Arc::new(Mutex::new(EmailRows::new([
+                let rows = Arc::new(Mutex::new(EntryRows::new([
                     (1, "a@x.com".into()),
                     (2, "b@x.com".into()),
                 ])));
                 let edit = |row, email: &str| {
                     submit(
                         &runtime,
-                        Write::AdditionalEmail {
+                        Write::Entry {
                             id: "h".into(),
+                            channel: Channel::Email,
                             row,
-                            email: email.into(),
+                            value: email.into(),
+                            label: None,
                             wanted: vec!["b@x.com".into()],
                             rows: rows.clone(),
                         },
@@ -863,17 +1221,19 @@ mod tests {
             ] {
                 sql(&runtime, statement).await;
             }
-            let rows = Arc::new(Mutex::new(EmailRows::new([
+            let rows = Arc::new(Mutex::new(EntryRows::new([
                 (1, "a@x.com".into()),
                 (2, "b@x.com".into()),
             ])));
             let edit = |row, email: &str| {
                 submit(
                     &runtime,
-                    Write::AdditionalEmail {
+                    Write::Entry {
                         id: "h".into(),
+                        channel: Channel::Email,
                         row,
-                        email: email.into(),
+                        value: email.into(),
+                        label: None,
                         wanted: Vec::new(),
                         rows: rows.clone(),
                     },

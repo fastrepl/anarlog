@@ -521,6 +521,10 @@ msgstr "デバイスを追加"
 msgid "Add email"
 msgstr "メールアドレスを追加"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "電話番号を追加"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "ファイルを追加"
@@ -4071,6 +4075,22 @@ msgstr "電話番号"
 msgid "Phone"
 msgstr "電話番号"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "勤務先"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "個人"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "携帯電話"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "自宅"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "カメラとしてAnarlog Cameraを選択してください。Anarlogは{app}でカメラを切り替えられませんでした。"
@@ -4417,6 +4437,10 @@ msgstr "自動化を外す"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "メールアドレスを削除"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "電話番号を削除"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

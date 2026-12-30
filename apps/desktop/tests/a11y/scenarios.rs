@@ -8930,7 +8930,7 @@ fn leaving_a_page_right_after_escape_does_not_block_the_next_escape() {
 #[test]
 fn escape_closes_a_dropdown_before_leaving_contacts_or_automations() {
     let app = Harness::start();
-    resize(&app, 910., 1000.);
+    resize(&app, 910., 1100.);
     let contacts = (Route::Contacts, "Maya Chen");
     let automations = (Route::Automations, "Post standup recaps");
     for ((route, row), role, trigger) in [
@@ -14836,6 +14836,79 @@ fn changing_a_contact_email_keeps_the_others_while_an_earlier_change_saves() {
     app.double_click(shown("c@x.example").1);
     assert_eq!(stored(), r#"["n@x.ex"]"#);
     shown("n@x.ex");
+}
+
+#[test]
+fn a_labelled_phone_number_added_by_keyboard_survives_edits_and_reopening() {
+    let app = Harness::start();
+    app.open(Route::Human("h-maya".into()));
+    let phones = |tree: &crate::tree::Tree| {
+        let named = |role| {
+            tree.root()
+                .items(role)
+                .into_iter()
+                .filter(|item| item.label() == "Phone")
+                .map(|item| (item.id, item.value().unwrap_or_default().to_owned()))
+                .collect::<Vec<_>>()
+        };
+        (named(Role::ComboBox), named(Role::TextInput))
+    };
+    let shows = |expected: &[(&str, &str)]| {
+        app.until(&format!("{expected:?}"), |tree| {
+            let (labels, numbers) = phones(tree);
+            let shown = labels.iter().zip(&numbers);
+            (labels.len() == numbers.len()
+                && shown
+                    .map(|((_, label), (_, number))| (label.as_str(), number.as_str()))
+                    .eq(expected.iter().copied()))
+            .then_some((labels, numbers))
+        })
+    };
+    let choose = |select, steps: usize, option: &str| {
+        app.focus(select);
+        app.key_press("enter");
+        app.key_press("escape");
+        let tree = app.tree();
+        assert!(tree.root().items(Role::ListBoxOption).is_empty());
+        assert_eq!(tree.focused().id, select);
+        app.key_press("enter");
+        for _ in 0..steps {
+            app.key_press("down");
+        }
+        let tree = app.tree();
+        let options = tree.root().items(Role::ListBoxOption);
+        assert!(options.iter().any(|item| item.label() == option));
+        assert!(options.is_sorted_by_key(|item| item.raw().bounds().unwrap().y0));
+        app.key_press("enter");
+        assert!(app.tree().root().items(Role::ListBoxOption).is_empty());
+    };
+
+    app.press(app.tree().find(Role::Button, "Add phone").id);
+    app.keys(&["0", "2", "-", "3", "1", "2"]);
+    app.key_press("enter");
+    let (labels, _) = shows(&[("", "+1 (206) 555-0142"), ("", "02-312")]);
+    choose(labels[0].0, 1, "Mobile");
+    choose(labels[1].0, 2, "Work");
+    let (_, numbers) = shows(&[("Mobile", "+1 (206) 555-0142"), ("Work", "02-312")]);
+
+    app.focus(numbers[0].0);
+    app.key_press("end");
+    app.keys(&["9"]);
+    app.key_press("tab");
+    app.key_press("tab");
+    app.key_press("end");
+    app.keys(&["7"]);
+    app.key_press("enter");
+    let edited = [("Mobile", "+1 (206) 555-01429"), ("Work", "02-3127")];
+    shows(&edited);
+
+    app.open(Route::Templates);
+    app.open(Route::Human("h-maya".into()));
+    let (labels, _) = shows(&edited);
+    choose(labels[1].0, 2, "Phone");
+    app.open(Route::Templates);
+    app.open(Route::Human("h-maya".into()));
+    shows(&[("Mobile", "+1 (206) 555-01429"), ("", "02-3127")]);
 }
 
 #[test]

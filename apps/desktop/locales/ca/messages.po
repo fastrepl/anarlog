@@ -519,6 +519,10 @@ msgstr "Afegeix un dispositiu"
 msgid "Add email"
 msgstr "Afegeix un correu"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Afegeix un telèfon"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Afegeix un fitxer"
@@ -4033,6 +4037,22 @@ msgstr "telèfon"
 msgid "Phone"
 msgstr "Telèfon"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Feina"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Personal"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Mòbil"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Casa"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Tria Anarlog Camera com a càmera. L'Anarlog no l'ha pogut canviar a {app}."
@@ -4423,6 +4443,10 @@ msgstr "Elimina l'automatització"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Elimina el correu"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Elimina el telèfon"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

@@ -511,6 +511,10 @@ msgstr "Legg eind til"
 msgid "Add email"
 msgstr "Legg teldupost til"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Legg telefonnummar til"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Legg fílu til"
@@ -4025,6 +4029,22 @@ msgstr "telefon"
 msgid "Phone"
 msgstr "Telefon"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Arbeiði"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Privat"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Fartelefon"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Heima"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Vel Anarlog Camera sum myndatól. Anarlog kundi ikki skifta tað í {app}."
@@ -4367,6 +4387,10 @@ msgstr "Tak sjálvvirking burtur"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Tak teldupost burtur"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Tak telefonnummar burtur"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

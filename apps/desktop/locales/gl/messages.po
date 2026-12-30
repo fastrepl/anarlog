@@ -371,6 +371,10 @@ msgstr "Engadir un dispositivo"
 msgid "Add email"
 msgstr "Engadir correo"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Engadir teléfono"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Engadir un ficheiro"
@@ -3782,6 +3786,22 @@ msgstr "teléfono"
 msgid "Phone"
 msgstr "Teléfono"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Traballo"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Persoal"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Móbil"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Casa"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Escolle Anarlog Camera como cámara. Anarlog non puido cambiala en {app}."
@@ -4148,6 +4168,10 @@ msgstr "Retirar a automatización"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Retirar o correo electrónico"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Retirar o teléfono"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

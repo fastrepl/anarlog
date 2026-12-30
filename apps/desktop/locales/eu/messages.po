@@ -363,6 +363,10 @@ msgstr "Gehitu gailua"
 msgid "Add email"
 msgstr "Gehitu helbidea"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Gehitu telefonoa"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Gehitu fitxategia"
@@ -3774,6 +3778,22 @@ msgstr "telefonoa"
 msgid "Phone"
 msgstr "Telefonoa"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Lana"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Pertsonala"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Mugikorra"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Etxea"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Aukeratu Anarlog Camera kamera gisa. Anarlogek ezin izan du {app} aplikazioan aldatu."
@@ -4140,6 +4160,10 @@ msgstr "Kendu automatizazioa"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Kendu helbide elektronikoa"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Kendu telefonoa"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

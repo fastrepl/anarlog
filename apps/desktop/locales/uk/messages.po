@@ -574,6 +574,10 @@ msgstr "Додайте кожен домен ел. пошти, який вико
 msgid "Add email"
 msgstr "Додати ел. адресу"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Додати телефон"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Додати файл"
@@ -7152,6 +7156,22 @@ msgstr "Виберіть постачальника транскрибуванн
 msgid "Phone"
 msgstr "Телефон"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Робота"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Особиста"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Мобільний"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Домашній"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Виберіть Anarlog Camera як камеру. Anarlog не вдалося перемкнути її в {app}."
@@ -7846,6 +7866,10 @@ msgstr "Вилучити {domain}"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Вилучити ел. адресу"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Вилучити телефон"
 
 #: src/product/providers.rs
 msgid "Remove key"

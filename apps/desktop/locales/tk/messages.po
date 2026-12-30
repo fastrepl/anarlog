@@ -483,6 +483,10 @@ msgstr "Enjam goşuň"
 msgid "Add email"
 msgstr "E-poçta goşuň"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Telefon goşuň"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Faýl goşuň"
@@ -3993,6 +3997,22 @@ msgstr "telefon"
 msgid "Phone"
 msgstr "Telefon"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Iş"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Şahsy"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Mobil"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Öý"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Kameraňyz hökmünde Anarlog Camera-ny saýlaň. Anarlog ony {app} programmasynda çalşyryp bilmedi."
@@ -4383,6 +4403,10 @@ msgstr "Awtomatlaşdyrmany aýryň"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "E-poçtany aýryň"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Telefony aýryň"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"
