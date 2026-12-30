@@ -14991,45 +14991,57 @@ fn leaving_a_typed_email_keeps_a_main_address_changed_elsewhere() {
     );
 }
 
+fn leave_a_note_unsaved(app: &Harness) {
+    run_sql(
+        app,
+        "CREATE TRIGGER fail_text BEFORE UPDATE ON session_documents
+         BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+    );
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["h", "i"]);
+}
+
+fn quit(app: &Harness) {
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| root.request_quit(cx))
+            .unwrap()
+    })
+}
+
+fn refuse_to_quit(app: &Harness) {
+    quit(app);
+    app.platform.deactivate(app.window.into());
+    app.until("the refused quit", |tree| {
+        tree.root()
+            .items(Role::Alert)
+            .iter()
+            .any(|alert| alert.label().starts_with("Quit paused: "))
+            .then_some(())
+    });
+}
+
+fn quit_and_read(app: &Harness, query: &'static str) -> (String, String) {
+    quit(app);
+    app.until("the app to quit", |_| app.platform.quit.get().then_some(()));
+    let library = app._profile.path().join("library.sqlite");
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}?mode=ro", library.display()))
+            .await
+            .unwrap();
+        sqlx::query_as(query).fetch_one(&pool).await.unwrap()
+    })
+}
+
 #[test]
 fn quitting_finishes_a_typed_email_only_once_the_app_closes() {
-    use desktop_gpui::product::account::{self, Account, Claims, User};
-
     let app = Harness::start();
-    app.app.update(|cx| {
-        account::set(
-            Account {
-                user: Some(User {
-                    id: "user-pro".into(),
-                    email: None,
-                    created_at: None,
-                }),
-                claims: Some(Claims {
-                    entitlements: vec!["hyprnote_pro".into()],
-                    ..Claims::default()
-                }),
-                ..Account::default()
-            },
-            cx,
-        )
-    });
+    leave_a_note_unsaved(&app);
     run_sql(
         &app,
-        r#"UPDATE humans SET email = 'sam@x.c', metadata_json = '{"additionalEmails":["sam@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}' WHERE id = 'h-maya';
-           CREATE TRIGGER fail_template BEFORE UPDATE ON templates
-           BEGIN SELECT RAISE(ABORT, 'refused'); END;"#,
+        r#"UPDATE humans SET email = 'sam@x.c', metadata_json = '{"additionalEmails":["sam@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}' WHERE id = 'h-maya';"#,
     );
-    let quit = || {
-        app.app.update(|cx| {
-            app.window
-                .update(cx, |root, _, cx| root.request_quit(cx))
-                .unwrap()
-        })
-    };
-    app.open(Route::Templates);
-    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
-    let title = app.tree().find(Role::TextInput, "Enter template title").id;
-    app.set_value(title, "Kept draft");
     app.open(Route::Human("h-maya".into()));
     let tree = app.tree();
     let inputs = tree.root().items(Role::TextInput);
@@ -15041,15 +15053,7 @@ fn quitting_finishes_a_typed_email_only_once_the_app_closes() {
     app.key_press("end");
     app.keys(&["o"]);
 
-    quit();
-    app.platform.deactivate(app.window.into());
-    app.until("the refused quit", |tree| {
-        tree.root()
-            .items(Role::Alert)
-            .iter()
-            .any(|alert| alert.label().starts_with("Quit paused: "))
-            .then_some(())
-    });
+    refuse_to_quit(&app);
     let stored = &folder_rows(
         &app,
         "SELECT email, metadata_json FROM humans WHERE id = 'h-maya'",
@@ -15060,19 +15064,11 @@ fn quitting_finishes_a_typed_email_only_once_the_app_closes() {
         r#"{"additionalEmails":["sam@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}"#
     );
 
-    run_sql(&app, "DROP TRIGGER fail_template;");
-    quit();
-    app.until("the app to quit", |_| app.platform.quit.get().then_some(()));
-    let library = app._profile.path().join("library.sqlite");
-    let stored: (String, String) = tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}?mode=ro", library.display()))
-            .await
-            .unwrap();
-        sqlx::query_as("SELECT email, metadata_json FROM humans WHERE id = 'h-maya'")
-            .fetch_one(&pool)
-            .await
-            .unwrap()
-    });
+    run_sql(&app, "DROP TRIGGER fail_text;");
+    let stored = quit_and_read(
+        &app,
+        "SELECT email, metadata_json FROM humans WHERE id = 'h-maya'",
+    );
     assert_eq!(
         stored,
         (
@@ -15080,6 +15076,41 @@ fn quitting_finishes_a_typed_email_only_once_the_app_closes() {
             r#"{"emailLabels":{"additional":{"sam@x.co":"work"}}}"#.into()
         )
     );
+}
+
+#[test]
+fn quitting_saves_the_extra_number_being_typed() {
+    for (stored, adding, saved) in [
+        (r#"["20","200"]"#, false, r#"["2007","200"]"#),
+        (r#"["200"]"#, true, r#"["200","2007"]"#),
+    ] {
+        let app = Harness::start();
+        leave_a_note_unsaved(&app);
+        let numbers = |stored: &str| -> &'static str {
+            format!(r#"UPDATE humans SET phone = '100', metadata_json = '{{"additionalPhones":{stored}}}' WHERE id = 'h-maya'"#).leak()
+        };
+        run_sql(&app, numbers(stored));
+        app.open(Route::Human("h-maya".into()));
+        if adding {
+            app.focus(app.tree().find(Role::Button, "Add phone").id);
+            app.key_press("enter");
+            app.keys(&["2", "0", "0"]);
+        } else {
+            let tree = app.tree();
+            let inputs = tree.root().items(Role::TextInput);
+            let number = inputs.iter().find(|input| input.value() == Some("20"));
+            app.focus(number.unwrap().id);
+            app.key_press("end");
+            app.keys(&["0"]);
+        }
+
+        refuse_to_quit(&app);
+        let query = "SELECT phone, json_extract(metadata_json, '$.additionalPhones') AS extra FROM humans WHERE id = 'h-maya'";
+        assert_eq!(folder_rows(&app, query)[0]["extra"], stored);
+        app.keys(&["7"]);
+        run_sql(&app, "DROP TRIGGER fail_text;");
+        assert_eq!(quit_and_read(&app, query), ("100".into(), saved.into()));
+    }
 }
 
 #[test]

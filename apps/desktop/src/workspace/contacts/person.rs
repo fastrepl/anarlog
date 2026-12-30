@@ -9,7 +9,7 @@ use super::{
     Contacts, ContactsEvent, Dismissal, Page, avatar,
     data::{Channel, Human, RelatedNote, label_name, note_date, visible_notes},
     dropdown, focus_input, icon_button, menu_trigger,
-    ops::{Entries, EntryRows, Field, Kind, Write},
+    ops::{Entries, EntryRows, Field, Kind, Write, same_value},
     radio_item, red, related_note_label, text_sm, text_xs,
 };
 use crate::product::controls;
@@ -334,8 +334,10 @@ fn entry_row(
     });
     let entity = input.entity_id();
     let handle = input.focus_handle(cx).tab_stop(true);
-    let blur = cx.on_focus_out(&handle, window, move |this, _, _, cx| {
-        this.commit_entry(entity, cx)
+    let blur = cx.on_focus_out(&handle, window, move |this, _, window, cx| {
+        if !this.typing_a_duplicate(entity, window, cx) {
+            this.commit_entry(entity, cx)
+        }
     });
     let submit = cx.subscribe_in(&input, window, |this, input, event, window, cx| {
         if matches!(event, InputEvent::Submitted) {
@@ -378,7 +380,53 @@ impl Contacts {
         self.finish_email(cx);
     }
 
-    pub(crate) fn finish_email(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn finish_edits(&mut self, cx: &mut Context<Self>) {
+        self.finish_email(cx);
+        let Some(page) = self.person_page() else {
+            return;
+        };
+        let inputs = page
+            .entries
+            .iter()
+            .flat_map(|list| list.rows.iter().chain(&list.draft))
+            .map(|row| row.input.entity_id())
+            .collect::<Vec<_>>();
+        for input in inputs {
+            self.commit_entry(input, cx);
+        }
+    }
+
+    fn typing_a_duplicate(&mut self, input: EntityId, window: &Window, cx: &Context<Self>) -> bool {
+        let Some(page) = self.person_page() else {
+            return false;
+        };
+        let primary = |channel: Channel| {
+            page.fields
+                .iter()
+                .find(|(field, _)| *field == channel.field())
+                .map(|(_, input)| input.read(cx).buffer.text.as_str())
+        };
+        page.entries.iter().any(|list| {
+            let row = list
+                .rows
+                .iter()
+                .chain(&list.draft)
+                .find(|row| row.input.entity_id() == input);
+            row.is_some_and(|row| {
+                let typed = row.input.read(cx).buffer.text.as_str();
+                row.input.focus_handle(cx).is_focused(window)
+                    && list
+                        .rows
+                        .iter()
+                        .filter(|other| other.input != row.input)
+                        .map(|other| other.committed.as_ref())
+                        .chain(primary(list.channel))
+                        .any(|other| same_value(other, typed))
+            })
+        })
+    }
+
+    fn finish_email(&mut self, cx: &mut Context<Self>) {
         let Some(page) = self.person_page() else {
             return;
         };

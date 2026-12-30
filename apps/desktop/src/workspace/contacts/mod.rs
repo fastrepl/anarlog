@@ -590,7 +590,7 @@ impl Contacts {
             }
             return;
         }
-        self.finish_email(cx);
+        self.finish_edits(cx);
         self.menu = false;
         self.prompt = false;
         self.scroll = ScrollHandle::new();

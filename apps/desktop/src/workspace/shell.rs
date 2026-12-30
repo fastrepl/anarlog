@@ -1108,7 +1108,7 @@ impl WorkspaceView {
 
     pub(crate) fn finish_contact_edit(&mut self, cx: &mut Context<Self>) {
         if let Some(contacts) = &self.contacts {
-            contacts.update(cx, |contacts, cx| contacts.finish_email(cx));
+            contacts.update(cx, |contacts, cx| contacts.finish_edits(cx));
         }
     }
 
