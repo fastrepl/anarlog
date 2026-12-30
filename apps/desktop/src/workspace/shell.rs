@@ -470,20 +470,19 @@ impl WorkspaceView {
             cx.emit(event.clone())
         });
         let summary_links = cx.subscribe(&note, |this, _, event: &EditorEvent, cx| match event {
-            EditorEvent::OpenLink(url)
-                if url.starts_with("https://")
-                    || url.starts_with("http://")
-                    || url.starts_with("mailto:") =>
-            {
-                cx.open_url(url)
+            EditorEvent::OpenLink(url) => {
+                if let Some(address) = crate::editor::system_address(url) {
+                    cx.open_url(&address)
+                } else {
+                    this.set_status(
+                        crate::i18n::t_resolved(
+                            "This link scheme is not supported by the native preview.",
+                            cx,
+                        ),
+                        cx,
+                    )
+                }
             }
-            EditorEvent::OpenLink(_) => this.set_status(
-                crate::i18n::t_resolved(
-                    "This link scheme is not supported by the native preview.",
-                    cx,
-                ),
-                cx,
-            ),
             EditorEvent::MentionHuman(id) => this.open_route(Route::Human(id.0.clone()), false, cx),
             _ => {}
         });
