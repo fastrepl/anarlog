@@ -291,7 +291,12 @@ impl EntryList {
             wanted: self
                 .rows
                 .iter()
-                .map(|row| row.committed.to_string())
+                .map(|row| {
+                    (
+                        row.committed.to_string(),
+                        row.label.as_ref().map(ToString::to_string),
+                    )
+                })
                 .collect(),
             rows: self.record.clone(),
         }

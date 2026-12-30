@@ -103,7 +103,7 @@ pub enum Write {
         row: u64,
         value: String,
         label: Option<String>,
-        wanted: Vec<String>,
+        wanted: Vec<(String, Option<String>)>,
         rows: Arc<Mutex<EntryRows>>,
     },
     EntryLabel {
@@ -405,6 +405,7 @@ impl Entries {
         match change {
             EntryChange::Value {
                 replaced,
+                left_unlabelled,
                 value,
                 label,
             } => {
@@ -424,6 +425,13 @@ impl Entries {
                     anlg_db_app::normalize_additional_values(&self.primary, self.additional);
                 if label.is_some() && self.has_additional(value) {
                     self.labels.set_additional(value, label.as_deref());
+                    if let Some(left) = left_unlabelled
+                        && !same_value(left, value)
+                        && !same_value(left, &self.primary)
+                        && self.labels.additional(left) == label.as_deref()
+                    {
+                        self.labels.set_additional(left, None);
+                    }
                 }
                 self.drop_unused_labels();
             }
@@ -453,6 +461,7 @@ pub struct EntryRows {
 enum EntryChange {
     Value {
         replaced: Option<String>,
+        left_unlabelled: Option<String>,
         value: String,
         label: Option<String>,
     },
@@ -488,7 +497,7 @@ impl EntryRows {
         &mut self,
         entries: Entries,
         row: u64,
-        wanted: &[String],
+        wanted: &[(String, Option<String>)],
         value: &str,
         label: Option<String>,
     ) -> Result<Entries> {
@@ -498,6 +507,7 @@ impl EntryRows {
                 .iter()
                 .any(|(other, value)| *other != row && same_value(value, stored))
         };
+        let mut left_unlabelled = None;
         let replaced = match self.stored.get(&row) {
             Some(stored) if stored.is_empty() => {
                 if !value.is_empty() && !entries.additional.iter().any(|stored| stored == value) {
@@ -508,8 +518,18 @@ impl EntryRows {
                 }
                 return Ok(entries);
             }
-            Some(stored) if held(stored) => None,
-            Some(stored) if wanted.iter().any(|wanted| same_value(wanted, stored)) => {
+            Some(stored) if held(stored) => {
+                let mut labels = wanted
+                    .iter()
+                    .filter(|(wanted, _)| same_value(wanted, stored))
+                    .map(|(_, label)| label)
+                    .peekable();
+                if labels.peek().is_some() && labels.all(Option::is_none) {
+                    left_unlabelled = Some(stored.clone());
+                }
+                None
+            }
+            Some(stored) if wanted.iter().any(|(wanted, _)| same_value(wanted, stored)) => {
                 if !value.is_empty() {
                     return Err(ServiceError::Conflict);
                 }
@@ -520,6 +540,7 @@ impl EntryRows {
         };
         let change = EntryChange::Value {
             replaced,
+            left_unlabelled,
             value: value.to_owned(),
             label,
         };
@@ -1048,7 +1069,10 @@ mod tests {
                         row,
                         value: value.into(),
                         label: Some(label.into()),
-                        wanted: wanted.iter().map(ToString::to_string).collect(),
+                        wanted: wanted
+                            .iter()
+                            .map(|value| (value.to_string(), Some("work".into())))
+                            .collect(),
                         rows: rows.clone(),
                     },
                 )
@@ -1467,7 +1491,7 @@ mod tests {
                             row,
                             value: email.into(),
                             label: None,
-                            wanted: vec!["b@x.com".into()],
+                            wanted: vec![("b@x.com".into(), None)],
                             rows: rows.clone(),
                         },
                     )
@@ -1486,6 +1510,67 @@ mod tests {
                     )
                     .await,
                     kept
+                );
+            }
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn swapping_two_emails_before_the_first_is_saved_keeps_each_rows_label() {
+        const LABELLED_ELSEWHERE: &str = r#"UPDATE humans SET metadata_json = json_set(metadata_json, '$.emailLabels.additional."b@x.com"', 'other')"#;
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            sql(&runtime, "INSERT INTO humans (id) VALUES ('h')").await;
+            for (first, second, between, saved) in [
+                (None, Some("work"), "SELECT 1", r#"{"a@x.com":"work"}"#),
+                (Some("work"), None, "SELECT 1", r#"{"b@x.com":"work"}"#),
+                (
+                    None,
+                    Some("work"),
+                    LABELLED_ELSEWHERE,
+                    r#"{"a@x.com":"work","b@x.com":"other"}"#,
+                ),
+            ] {
+                sql(
+                    &runtime,
+                    r#"UPDATE humans SET metadata_json = '{"additionalEmails":["a@x.com","b@x.com"]}'"#,
+                )
+                .await;
+                let rows = Arc::new(Mutex::new(EntryRows::new([
+                    (1, "a@x.com".into()),
+                    (2, "b@x.com".into()),
+                ])));
+                let label = |row, label: Option<&str>| Write::EntryLabel {
+                    id: "h".into(),
+                    channel: Channel::Email,
+                    primary: String::new(),
+                    row: Some(row),
+                    label: label.map(str::to_owned),
+                    rows: rows.clone(),
+                };
+                let edit =
+                    |row, email: &str, label: Option<&str>, other: Option<&str>| Write::Entry {
+                        id: "h".into(),
+                        channel: Channel::Email,
+                        row,
+                        value: email.into(),
+                        label: label.map(str::to_owned),
+                        wanted: vec![("b@x.com".into(), other.map(str::to_owned))],
+                        rows: rows.clone(),
+                    };
+                apply(&runtime, label(1, first)).await;
+                apply(&runtime, label(2, second)).await;
+                apply(&runtime, edit(1, "b@x.com", first, second)).await;
+                sql(&runtime, between).await;
+                apply(&runtime, edit(2, "a@x.com", second, first)).await;
+                assert_eq!(
+                    sql(
+                        &runtime,
+                        "SELECT json_extract(metadata_json, '$.emailLabels.additional') AS value FROM humans"
+                    )
+                    .await,
+                    saved
                 );
             }
             runtime.shutdown().await.unwrap();
