@@ -12705,22 +12705,41 @@ fn an_update_row_keeps_the_focused_general_control_in_view_unless_scrolled_away(
         let bounds = tree.focused().raw().bounds().unwrap();
         bounds.y0 >= 0. && bounds.y1 <= 600.
     };
-    let update = |version: Option<&str>| {
-        app.app
-            .update(|cx| cx.set_global(ReadyUpdate(version.map(Into::into))));
-        app.settle();
+    let has_row = |tree: crate::tree::Tree| {
+        tree.try_find(Role::Button, "Restart to Apply Update")
+            .is_some()
     };
-    for version in [Some("9.9.9"), None, Some("9.9.9")] {
-        update(version);
-        assert!(shown(), "{version:?}");
-    }
+    let row_goes_and_returns = || {
+        let without_row = app.next_frame(|cx| {
+            cx.set_global(ReadyUpdate(None));
+            app.window
+                .update(cx, |_, _, cx| {
+                    cx.spawn(async |this, cx| this.update(cx, |_, cx| cx.notify()))
+                        .detach()
+                })
+                .unwrap()
+        });
+        assert!(!has_row(without_row));
+        app.settle();
+        assert!(has_row(app.tree()));
+    };
+    assert!(!has_row(app.tree()));
+    assert!(shown());
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| root.show_ready_update("9.9.9", cx))
+            .unwrap()
+    });
+    app.settle();
+    assert!(has_row(app.tree()));
+    assert!(shown());
+    row_goes_and_returns();
+    assert!(shown());
 
     app.scroll(400.);
     assert!(!shown());
-    for version in [None, Some("9.9.9")] {
-        update(version);
-        assert!(!shown(), "{version:?}");
-    }
+    row_goes_and_returns();
+    assert!(!shown());
     app.key_press("shift-tab");
     app.key_press("tab");
     assert!(shown());
