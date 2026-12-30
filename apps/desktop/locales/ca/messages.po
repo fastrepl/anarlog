@@ -1187,6 +1187,15 @@ msgstr "Canvia la foto"
 msgid "Change speaker"
 msgstr "Canvia l'interlocutor"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Interlocutor: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Interlocutor {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Els canvis es queden en aquest dispositiu fins que reprenguis la sincronització."
@@ -8630,8 +8639,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Alguna cosa ha anat malament. Copia el text sense desar i, després, reinicia l'Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Aquesta nota ha deixat d'actualitzar-se. Copia el text sense desar i, després, reinicia l'Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Aquesta nota ha deixat d'actualitzar-se. Copia'n tot el text en una altra aplicació abans de sortir de la nota."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -8664,6 +8673,10 @@ msgstr "Aquesta nota no té cap carpeta en aquest dispositiu."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "El que has escrit encara no s'ha desat. Copia-ho abans de tancar l'Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "No s'ha canviat res perquè hi hauria massa nivells imbricats. Fes servir menys nivells i torna-ho a provar."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -12019,3 +12032,11 @@ msgstr "Veu comparteix la clau d'OpenRouter d'Intel·ligència només amb openro
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "L'administrador de TI ha desactivat Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Enllaç"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Mostra'n menys"

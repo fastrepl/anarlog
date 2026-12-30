@@ -1187,6 +1187,15 @@ msgstr "Spremeni fotografijo"
 msgid "Change speaker"
 msgstr "Spremeni govorca"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Govorec: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Govorec {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Spremembe ostanejo v tej napravi, dokler ne nadaljujete sinhronizacije."
@@ -9253,8 +9262,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Nekaj je šlo narobe. Kopirajte neshranjeno besedilo in nato znova zaženite Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Ta zapisek se ne posodablja več. Kopirajte neshranjeno besedilo in nato znova zaženite Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Ta zapisek se ne posodablja več. Preden ga zapustite, kopirajte vse njegovo besedilo v drugo aplikacijo."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -9287,6 +9296,10 @@ msgstr "Ta zapisek v tej napravi nima mape."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "To, kar ste vnesli, še ni shranjeno. Kopirajte to, preden zaprete Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Nič ni bilo spremenjeno, ker bi bilo gnezdenje pregloboko. Uporabite manj ravni in poskusite znova."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11544,3 +11557,11 @@ msgstr "Glas deli ključ OpenRouter iz razdelka Inteligenca samo z openrouter.ai
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Vaš skrbnik IT je izklopil Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Povezava"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Pokaži manj"

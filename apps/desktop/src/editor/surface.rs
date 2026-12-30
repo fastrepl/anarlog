@@ -20,7 +20,7 @@ use crate::ui::{
         hit_test_wrapped_line, position_in_wrapped_line, range_rects_in_wrapped_line,
         visual_row_for_index, visual_row_x, wrapped_visual_rows,
     },
-    theme::{radius, text_selection, theme},
+    theme::{MEDIUM, is_dark, radius, text_selection, theme},
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -847,6 +847,23 @@ pub fn render_row(
         _ => (16., 24.),
     };
     let (row, chips) = super::app_link::reserve(row, &base, px(font_size), colors, window, cx);
+    let is_right_to_left = |c| {
+        matches!(
+            c,
+            '\u{590}'..='\u{8ff}'
+                | '\u{200f}'
+                | '\u{fb1d}'..='\u{fdff}'
+                | '\u{fe70}'..='\u{fefc}'
+                | '\u{10800}'..='\u{10fff}'
+                | '\u{1e800}'..='\u{1efff}'
+        )
+    };
+    let right_to_left = row.text.contains(is_right_to_left);
+    let starts_right_to_left = row
+        .text
+        .chars()
+        .find(|c| c.is_alphabetic() || *c == '\u{200f}')
+        .is_some_and(is_right_to_left);
     let mut runs = Vec::new();
     let mut fills: Vec<(Range<usize>, gpui::Hsla, Pixels)> = Vec::new();
     for span in &row.spans {
@@ -865,6 +882,22 @@ pub fn render_row(
             len: span.bytes.len(),
             ..base.clone()
         };
+        let has_mark = |kind: &str| span.marks.iter().any(|mark| mark["type"] == kind);
+        let link = has_mark("link");
+        let blue_link = link && (right_to_left || has_mark("underline"));
+        if link {
+            run.color = match (blue_link, is_dark(window)) {
+                (false, _) => colors.foreground,
+                (true, false) => gpui::rgb(0x2563eb).into(),
+                (true, true) => gpui::rgb(0x60a5fa).into(),
+            };
+            run.font.weight = MEDIUM;
+            run.underline = (!starts_right_to_left).then(|| UnderlineStyle {
+                thickness: px(1.),
+                color: Some(gpui::rgb(0x3b82f6).into()),
+                wavy: false,
+            });
+        }
         let mut fill_mark = |color, radius| match fills.last_mut() {
             Some((range, last, _)) if *last == color && range.end == span.bytes.start => {
                 range.end = span.bytes.end
@@ -879,15 +912,12 @@ pub fn render_row(
                     run.font.family = crate::ui::theme::monospace_font(cx);
                     fill_mark(colors.muted, radius::SM);
                 }
-                "link" | "underline" => {
-                    run.underline = Some(UnderlineStyle {
+                "underline" => {
+                    run.underline.get_or_insert(UnderlineStyle {
                         thickness: px(1.),
                         color: None,
                         wavy: false,
                     });
-                    if mark["type"] == "link" {
-                        run.color = gpui::rgb(0x2563eb).into();
-                    }
                 }
                 "strike" => {
                     run.strikethrough = Some(StrikethroughStyle {
@@ -901,7 +931,7 @@ pub fn render_row(
                         window.appearance(),
                         gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
                     ) {
-                        run.color = gpui::rgb(0x1c1917).into();
+                        run.color = gpui::rgb(if blue_link { 0x2563eb } else { 0x1c1917 }).into();
                     }
                 }
                 _ => {}

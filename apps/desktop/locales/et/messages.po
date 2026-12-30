@@ -1179,6 +1179,15 @@ msgstr "Muuda fotot"
 msgid "Change speaker"
 msgstr "Muuda kõnelejat"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Kõneleja: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Kõneleja {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Muudatused jäävad sellesse seadmesse, kuni sünkroonimist jätkate."
@@ -7516,8 +7525,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Midagi läks valesti. Kopeerige salvestamata tekst ja taaskäivitage siis Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Selle märkme uuendamine katkes. Kopeerige salvestamata tekst ja taaskäivitage siis Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Selle märkme uuendamine katkes. Kopeerige kogu tekst teise rakendusse, enne kui märkmest lahkute."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7550,6 +7559,10 @@ msgstr "Sellel märkmel pole selles seadmes kausta."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Teie kirjutatu pole veel salvestatud. Kopeerige see enne Anarlogi sulgemist."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Midagi ei muudetud, sest tasemeid oleks liiga palju. Kasutage vähem tasemeid ja proovige uuesti."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11653,3 +11666,11 @@ msgstr "Hääl kasutab jaotise Tehisaru OpenRouteri võtit ainult aadressidega o
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Teie IT-administraator on Google Antigravity välja lülitanud."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Kuva vähem"

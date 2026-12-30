@@ -1151,6 +1151,15 @@ msgstr "फ़ोटो बदलें"
 msgid "Change speaker"
 msgstr "वक्ता बदलें"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "वक्ता: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "वक्ता {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "जब तक आप सिंक फिर से शुरू नहीं करते, बदलाव इसी डिवाइस पर रहते हैं।"
@@ -7573,8 +7582,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog को अपडेट करना ज़रूरी है"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "यह नोट अपडेट होना बंद हो गया है। जो टेक्स्ट सेव नहीं हुआ है उसे कॉपी करें, फिर Anarlog रीस्टार्ट करें।"
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "यह नोट अपडेट होना बंद हो गया है। इससे बाहर निकलने से पहले इसका पूरा टेक्स्ट किसी दूसरे ऐप में कॉपी कर लें।"
 
 #. Error shown in a summary, automation run line, chat bubble or chat tool row.
 #: src/workspace/automation_runner.rs
@@ -8529,6 +8538,10 @@ msgstr "इस डिवाइस पर इस नोट का कोई फ�
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "आपका टाइप किया गया टेक्स्ट अभी सेव नहीं हुआ है। Anarlog बंद करने से पहले उसे कॉपी कर लें।"
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "कुछ नहीं बदला गया, क्योंकि इसमें बहुत ज़्यादा स्तर हो जाते। कम स्तर रखें, फिर दोबारा कोशिश करें।"
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11890,3 +11903,11 @@ msgstr "वॉइस, इंटेलिजेंस की OpenRouter कुं
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "आपके IT एडमिन ने Google Antigravity बंद कर दिया है।"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "लिंक"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "कम दिखाएँ"

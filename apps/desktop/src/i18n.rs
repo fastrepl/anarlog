@@ -876,6 +876,9 @@ pub fn unsaved_text_error(
     with_reason(error, UNSAVED_TEXT, cx)
 }
 
+pub(crate) const NESTED_TOO_DEEPLY: &str =
+    "Nothing changed because that would be nested too deeply. Use fewer levels, then try again.";
+
 const DETACHED_TEXT: &str =
     "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog.";
 

@@ -1187,6 +1187,15 @@ msgstr "Změnit fotku"
 msgid "Change speaker"
 msgstr "Změnit mluvčího"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Mluvčí: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Mluvčí {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Změny zůstanou v tomto zařízení, dokud synchronizaci neobnovíte."
@@ -7491,8 +7500,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Něco se pokazilo. Zkopírujte si neuložený text a pak restartujte Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Tato poznámka se přestala aktualizovat. Zkopírujte si neuložený text a pak restartujte Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Tato poznámka se přestala aktualizovat. Než ji opustíte, zkopírujte si celý její text do jiné aplikace."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7525,6 +7534,10 @@ msgstr "Tato poznámka nemá na tomto zařízení složku."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "To, co jste napsali, ještě není uloženo. Než Anarlog zavřete, zkopírujte si to."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Nic se nezměnilo, protože vnoření by bylo příliš hluboké. Použijte méně úrovní a zkuste to znovu."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11542,3 +11555,11 @@ msgstr "Rozpoznávání řeči sdílí klíč OpenRouter z Jazykových modelů j
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Správce IT vypnul Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Odkaz"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Zobrazit méně"

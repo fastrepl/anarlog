@@ -1179,6 +1179,15 @@ msgstr "Cambiar la fòto"
 msgid "Change speaker"
 msgstr "Cambiar de locutor"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Locutor : {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Locutor {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Las modificacions demòran sus aqueste aparelh fins que reprengatz la sincronizacion."
@@ -7611,8 +7620,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Quicòm a mal virat. Copiatz lo tèxt pas salvat, puèi reaviatz Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Aquesta nòta es pas mai mesa a jorn. Copiatz lo tèxt pas salvat, puèi reaviatz Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Aquesta nòta es pas mai mesa a jorn. Copiatz tot lo tèxt dins una autra aplicacion abans de sortir de la nòta."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7645,6 +7654,10 @@ msgstr "Aquesta nòta a pas de dossièr sus aqueste aparelh."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Çò qu'avètz picat es pas encara salvat. Copiatz-o abans de tampar Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Res es pas estat cambiat perque i auriá tròp de nivèls imbricats. Utilizatz mens de nivèls, puèi tornatz ensajar."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11767,3 +11780,11 @@ msgstr "Votz parteja la clau OpenRouter d'Intelligéncia sonque amb openrouter.a
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Vòstre administrator informatic a desactivat Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Ligam"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Afichar mens"

@@ -1007,6 +1007,15 @@ msgstr "Cambiar a foto"
 msgid "Change speaker"
 msgstr "Cambiar o falante"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Falante: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Falante {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Os cambios quedan neste dispositivo ata que retomes a sincronización."
@@ -6112,8 +6121,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Algo saíu mal. Copia o texto sen gardar e despois reinicia Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Esta nota deixou de actualizarse. Copia o texto sen gardar e despois reinicia Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Esta nota deixou de actualizarse. Copia todo o seu texto noutra aplicación antes de saír da nota."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -6146,6 +6155,10 @@ msgstr "Esta nota non ten cartafol neste dispositivo."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "O que escribiches aínda non se gardou. Cópiao antes de pechar Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Non se cambiou nada porque habería demasiados niveis aniñados. Usa menos niveis e téntao de novo."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11377,3 +11390,11 @@ msgstr "Voz só comparte a chave de OpenRouter de Intelixencia con openrouter.ai
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "O teu administrador de TI desactivou Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Ligazón"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Mostrar menos"
