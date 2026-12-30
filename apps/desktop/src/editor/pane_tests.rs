@@ -4408,6 +4408,87 @@ fn unmark_text_on_clean_or_read_only_editor_does_not_publish_to_journal(cx: &mut
 }
 
 #[gpui::test]
+fn erasing_a_composing_letter_gives_the_keys_back_and_keeps_undo_steps(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+
+    let (fixture, cx) = fixture(cx, vec![paragraph("abc")]);
+    let editor = fixture.editor.clone();
+    let mark = |cx: &mut VisualTestContext, text: &str| {
+        editor.update_in(cx, |editor, window, cx| {
+            editor.replace_and_mark_text_in_range(None, text, None, window, cx);
+        });
+    };
+    cx.update(|window, cx| editor.focus_handle(cx).focus(window, cx));
+    frame(cx);
+    cx.simulate_keystrokes("secondary-end");
+
+    mark(cx, "ㅎ");
+    mark(cx, "");
+    block_on(editor.update(cx, |editor, _| editor.flush()))
+        .unwrap()
+        .unwrap();
+    cx.simulate_keystrokes("backspace left enter");
+    assert_eq!(texts(&editor, cx), ["a", "b"]);
+    cx.simulate_keystrokes("secondary-z secondary-z");
+    assert_eq!(texts(&editor, cx), ["abc"]);
+
+    cx.simulate_keystrokes("secondary-end shift-left shift-left");
+    for text in ["", "ㅎ", "", "ㅎ", "하", "한", ""] {
+        mark(cx, text);
+    }
+    editor.update_in(cx, |editor, window, cx| {
+        editor.replace_text_in_range(None, "한", window, cx);
+    });
+    assert_eq!(texts(&editor, cx), ["a한"]);
+    cx.simulate_keystrokes("secondary-z");
+    mark(cx, "");
+    assert_eq!(texts(&editor, cx), ["abc"]);
+
+    mark(cx, "ㅎ");
+    mark(cx, "");
+    cx.simulate_keystrokes("left right");
+    mark(cx, "ㅎ");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(texts(&editor, cx), ["a"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["abc"]);
+
+    mark(cx, "ㅎ");
+    mark(cx, "");
+    editor.update_in(cx, |editor, window, cx| editor.unmark_text(window, cx));
+    mark(cx, "ㅎ");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(texts(&editor, cx), ["a"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["abc"]);
+
+    mark(cx, "ㅎ");
+    mark(cx, "");
+    let refused = "x".repeat(1024 * 1024 + 1);
+    mark(cx, &refused);
+    editor.update_in(cx, |editor, window, cx| {
+        editor.replace_text_in_range(None, &refused, window, cx);
+    });
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["abc"]);
+
+    mark(cx, "ㅎ");
+    mark(cx, "");
+    assert_eq!(texts(&editor, cx), ["a"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["abc"]);
+
+    cx.simulate_keystrokes("secondary-end");
+    mark(cx, "ㅎ");
+    editor.update_in(cx, |editor, window, cx| {
+        editor.replace_and_mark_text_in_range(Some(2..5), "", None, window, cx);
+    });
+    assert_eq!(texts(&editor, cx), ["a"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["abc"]);
+}
+
+#[gpui::test]
 fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on_unlock(
     cx: &mut TestAppContext,
 ) {
