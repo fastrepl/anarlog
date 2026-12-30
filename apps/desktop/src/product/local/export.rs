@@ -377,6 +377,7 @@ fn typed_text(
             &links[..]
         }
     };
+    let is_blank_line = |space: &str| space.replace("\r\n", "\n").matches(['\r', '\n']).count() > 1;
     let mut parts: Vec<(&[Value], String)> = Vec::new();
     let mut push = |marks, text: &str| match parts.last_mut() {
         _ if text.is_empty() => {}
@@ -387,10 +388,9 @@ fn typed_text(
     let mut end = 0;
     for line in LINE.find_iter(&text) {
         let space = &text[end..line.start()];
-        let is_blank_line = space.replace("\r\n", "\n").matches(['\r', '\n']).count() > 1;
         if end == 0 {
             push(edge(space), space);
-        } else if is_blank_line && !marks.is_empty() {
+        } else if is_blank_line(space) && !marks.is_empty() {
             let is_first = reopening.is_none();
             let (close, open, size) =
                 reopening.get_or_insert_with(|| reopen_format(&marks, first_name, names));
@@ -425,7 +425,15 @@ fn typed_text(
         push(&marks, &placeholder(names, literal));
         end = line.end();
     }
-    push(edge(&text[end..]), &text[end..]);
+    let space = &text[end..];
+    if end == 0 && !is_blank_line(space) {
+        push(&links, space);
+    } else {
+        if end == 0 && !links.is_empty() {
+            push(&links, &placeholder(names, "&nbsp;".into()));
+        }
+        push(edge(space), space);
+    }
     parts
         .into_iter()
         .map(|(marks, text)| json!({"type": "text", "text": text, "marks": marks}))

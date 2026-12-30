@@ -3281,6 +3281,50 @@ fn exports_keep_a_line_break_in_a_heading_apart_after_the_repeat_limit() {
 }
 
 #[test]
+fn exports_keep_links_whose_label_is_only_line_breaks() {
+    let url = "https://example.invalid/icon";
+    let breaks = ["\n", "\r\n", " \n ", "\n\n", "\n  \n"];
+    let blocks: Vec<_> = breaks
+        .iter()
+        .map(|label| {
+            json!({"type":"paragraph","content":[
+                {"type":"text","text":"before"},
+                {"type":"text","text":label,"marks":[{"type":"link","attrs":{"href":url}}]},
+                {"type":"text","text":"after"}
+            ]})
+        })
+        .collect();
+    let mut meeting = data::parse("md", "Pasted", "").unwrap().remove(0);
+    meeting.documents[0]["body_format"] = json!("prosemirror_json");
+    meeting.documents[0]["body"] = json!(json!({"type":"doc","content":blocks}).to_string());
+
+    for format in [Format::Markdown, Format::Pdf] {
+        let options = ExportOptions {
+            format,
+            memo: true,
+            summary: false,
+            ..Default::default()
+        };
+        let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
+        let output = input.memo_md.unwrap();
+        let rendered = anlg_tiptap::md_to_tiptap_json(&output).unwrap();
+        let nodes = rendered["content"].as_array().unwrap().iter();
+        let nodes: Vec<_> = nodes
+            .flat_map(|block| block["content"].as_array().unwrap())
+            .collect();
+        let links = nodes
+            .iter()
+            .filter(|node| node["marks"][0]["attrs"]["href"] == url);
+        assert_eq!(links.count(), breaks.len(), "{format:?}: {output}");
+        let text: String = nodes
+            .iter()
+            .map(|node| node["text"].as_str().unwrap())
+            .collect();
+        assert!(!text.contains(['[', ']']), "{format:?}: {output}");
+    }
+}
+
+#[test]
 fn storage_move_checks_containment_tampering_and_rolls_back_pointer() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");
