@@ -34,6 +34,7 @@ use crate::{
             shared_attachments::{load_published_session_audio_id, load_session_share_attachments},
             shared_view::{SharedNoteAttachment, parse_attachments},
         },
+        controls,
         services::Scope,
         settings::{self, Setting},
     },
@@ -1004,20 +1005,6 @@ fn status(text: impl Into<SharedString>, colors: Theme) -> Div {
         .child(text.into())
 }
 
-pub(super) fn select_list(width: f32, colors: Theme) -> Div {
-    div()
-        .min_w(px(width.max(128.)))
-        .p_1()
-        .flex()
-        .flex_col()
-        .rounded(radius::LG)
-        .border_1()
-        .border_color(colors.border)
-        .bg(colors.popover)
-        .text_color(colors.popover_foreground)
-        .shadow_md()
-}
-
 pub(super) fn select_item(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
@@ -1034,7 +1021,7 @@ pub(super) fn select_item(
         .relative()
         .w_full()
         .py(px(6.))
-        .pl_3()
+        .pl_2()
         .pr_8()
         .flex()
         .items_center()
@@ -1060,7 +1047,7 @@ pub(super) fn select_item(
             item.child(
                 div()
                     .absolute()
-                    .right_3()
+                    .right(px(6.))
                     .top_0()
                     .bottom_0()
                     .flex()
@@ -1075,38 +1062,40 @@ pub(super) fn select_item(
 }
 
 fn separator(colors: Theme) -> Div {
-    div().mx(px(-4.)).my_1().h(px(1.)).bg(colors.muted)
+    div().flex_shrink_0().my_1().h(px(1.)).bg(colors.border)
 }
 
 impl SharePopover {
-    fn menu_layer(&self, menu: Div, align_end: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn select_menu(
+        &self,
+        id: SharedString,
+        value: Div,
+        options: Vec<AnyElement>,
+        align_end: bool,
+        colors: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let entity = cx.entity();
-        div()
-            .absolute()
-            .top_full()
-            .when(align_end, |view| view.right_0())
-            .when(!align_end, |view| view.left_0())
-            .child(
-                deferred(
-                    anchored()
-                        .anchor(if align_end {
-                            gpui::Anchor::TopRight
-                        } else {
-                            gpui::Anchor::TopLeft
-                        })
-                        .snap_to_window_with_margin(px(8.))
-                        .child(
-                            div()
-                                .id("share-menu")
-                                .relative()
-                                .mt_1()
-                                .occlude()
-                                .child(menu)
-                                .child(track(entity, |areas, bounds| areas.menu = Some(bounds))),
-                        ),
+        let height = controls::options_height(options.len());
+        let connection = controls::connection(id, height, window, cx);
+        let press = cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+            this.menu = None;
+            this.areas.menu = None;
+            cx.stop_propagation();
+            cx.notify();
+        });
+        controls::place(
+            connection.placement(align_end),
+            3,
+            div()
+                .child(
+                    controls::connected_panel(connection, value, None, &colors, press).child(
+                        controls::options_list("share-options", options, &colors, cx),
+                    ),
                 )
-                .with_priority(3),
-            )
+                .child(track(entity, |areas, bounds| areas.menu = Some(bounds))),
+        )
     }
 
     fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
@@ -1276,6 +1265,7 @@ impl SharePopover {
                         owner_email.clone(),
                         paid,
                         colors,
+                        window,
                         cx,
                     ))
                     .when_some(audio_item, |view, audio| {
@@ -1295,6 +1285,7 @@ impl SharePopover {
             paid,
             progress,
             colors,
+            window,
             cx,
         );
         let content = div()
@@ -1413,6 +1404,7 @@ impl SharePopover {
         owner_email: Option<SharedString>,
         paid: bool,
         colors: Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let recipients = self.invite.recipients();
@@ -1497,7 +1489,7 @@ impl SharePopover {
                         share
                             .access
                             .iter()
-                            .map(|entry| self.access_row(entry, paid, colors, cx))
+                            .map(|entry| self.access_row(entry, paid, colors, window, cx))
                             .collect::<Vec<_>>()
                     })),
             )
@@ -1597,7 +1589,7 @@ impl SharePopover {
             .child(if pending {
                 spinner("share-audio-spin", 16., colors.muted_foreground)
             } else {
-                crate::product::controls::switch(
+                controls::switch(
                     SharedString::from(format!("share-audio-{}", audio.id)),
                     audio.included,
                     enabled,
@@ -1844,6 +1836,7 @@ impl SharePopover {
         entry: &AccessEntry,
         paid: bool,
         colors: Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let contact = entry.email.as_ref().and_then(|email| {
@@ -1922,14 +1915,31 @@ impl SharePopover {
         let enabled = paid || entry.kind == EntryKind::Grant;
         let open = self.menu == Some(Menu::Entry(id.clone()));
         let trigger_id = SharedString::from(format!("share-capability-{id}"));
+        let menu_id = SharedString::from(format!("share-capability-menu-{id}"));
         let (permission_label, permission_locale) =
             i18n::tf_resolved("Permission for {label}", &[("label", &label)], cx);
+        let value = || {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_1()
+                .text_size(px(11.))
+                .line_height(px(16.5))
+                .text_color(colors.muted_foreground)
+                .child(entry.capability.label())
+                .child(icon(
+                    "sharing/ArrowDown01Icon.svg",
+                    16.,
+                    colors.muted_foreground.opacity(0.5),
+                ))
+        };
         row.child(
             div()
                 .relative()
                 .flex_shrink_0()
                 .child(
-                    div()
+                    value()
                         .id(trigger_id)
                         .role(gpui::Role::ComboBox)
                         .aria_label(permission_label)
@@ -1938,14 +1948,7 @@ impl SharePopover {
                         .h(px(28.))
                         .min_w(px(84.))
                         .px(px(10.))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_1()
                         .rounded(radius::FULL)
-                        .text_size(px(11.))
-                        .line_height(px(16.5))
-                        .text_color(colors.muted_foreground)
                         .when_else(
                             enabled,
                             |b| {
@@ -1957,17 +1960,17 @@ impl SharePopover {
                             },
                             |b| b.opacity(0.5),
                         )
-                        .child(entry.capability.label())
-                        .child(icon(
-                            "sharing/ArrowDown01Icon.svg",
-                            16.,
-                            colors.muted_foreground.opacity(0.5),
-                        )),
+                        .when(open, |view| view.opacity(0.)),
                 )
+                .child(controls::measure_trigger(menu_id.clone(), open, window, cx))
                 .when(open, |view| {
-                    view.child(self.menu_layer(
-                        self.capability_menu(entry, paid, colors, cx),
+                    view.child(self.select_menu(
+                        menu_id,
+                        value().px(px(9.)),
+                        self.capability_options(entry, paid, colors, cx),
                         true,
+                        colors,
+                        window,
                         cx,
                     ))
                 }),
@@ -1975,13 +1978,13 @@ impl SharePopover {
         .into_any_element()
     }
 
-    fn capability_menu(
+    fn capability_options(
         &self,
         entry: &AccessEntry,
         paid: bool,
         colors: Theme,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Vec<AnyElement> {
         let maximum = if paid {
             Capability::Editor.rank()
         } else {
@@ -1990,8 +1993,9 @@ impl SharePopover {
         let invitation = entry.kind == EntryKind::Invitation;
         let resend = entry.clone();
         let remove = entry.clone();
-        select_list(84., colors)
-            .children(Capability::ALL.into_iter().map(|capability| {
+        let mut options = Capability::ALL
+            .into_iter()
+            .map(|capability| {
                 let enabled = capability.rank() <= maximum;
                 let target = entry.clone();
                 select_item(
@@ -2016,46 +2020,51 @@ impl SharePopover {
                         )
                     }))
                 })
-            }))
-            .child(separator(colors))
-            .when(invitation, |list| {
-                list.child(
-                    select_item(
-                        "share-resend",
-                        i18n::t("Resend invite", cx),
-                        false,
-                        paid,
-                        None,
-                        colors,
-                    )
-                    .when(paid, |item| {
-                        item.on_click(cx.listener(move |this, _, _, cx| {
-                            this.run(
-                                Pending::Entry(resend.id.clone()),
-                                ShareCommand::Resend(resend.clone()),
-                                cx,
-                            )
-                        }))
-                    }),
-                )
+                .into_any_element()
             })
-            .child(
+            .collect::<Vec<_>>();
+        options.push(separator(colors).into_any_element());
+        if invitation {
+            options.push(
                 select_item(
-                    "share-remove",
-                    i18n::t("Remove", cx),
+                    "share-resend",
+                    i18n::t("Resend invite", cx),
                     false,
-                    true,
-                    Some(colors.alert_foreground),
+                    paid,
+                    None,
                     colors,
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.run(
-                        Pending::Entry(remove.id.clone()),
-                        ShareCommand::Remove(remove.clone()),
-                        cx,
-                    )
-                })),
+                .when(paid, |item| {
+                    item.on_click(cx.listener(move |this, _, _, cx| {
+                        this.run(
+                            Pending::Entry(resend.id.clone()),
+                            ShareCommand::Resend(resend.clone()),
+                            cx,
+                        )
+                    }))
+                })
+                .into_any_element(),
+            );
+        }
+        options.push(
+            select_item(
+                "share-remove",
+                i18n::t("Remove", cx),
+                false,
+                true,
+                Some(colors.alert_foreground),
+                colors,
             )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.run(
+                    Pending::Entry(remove.id.clone()),
+                    ShareCommand::Remove(remove.clone()),
+                    cx,
+                )
+            }))
+            .into_any_element(),
+        );
+        options
     }
 
     fn recap_heading(
@@ -2253,7 +2262,7 @@ impl SharePopover {
                     ),
             )
             .child(
-                crate::product::controls::switch(
+                controls::switch(
                     "share-recap-footer",
                     footer,
                     enabled,
@@ -2273,6 +2282,7 @@ impl SharePopover {
         paid: bool,
         progress: f32,
         colors: Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         const ROW: f32 = LINK_ROW;
@@ -2299,6 +2309,29 @@ impl SharePopover {
         let copy_link = i18n::t_resolved("Copy link", cx);
         let more_options = i18n::t_resolved("More options", cx);
         let email = i18n::t_resolved("Email", cx);
+        let access = || {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_xs()
+                .line_height(px(16.))
+                .child(if access_pending {
+                    spinner("share-access-spin", 16., colors.foreground)
+                } else {
+                    icon(value.icon(), 16., colors.foreground).into_any_element()
+                })
+                .child(div().min_w_0().truncate().child(value.label(&workspaces)))
+                .child(
+                    icon(
+                        "sharing/ArrowDown01Icon.svg",
+                        16.,
+                        colors.foreground.opacity(0.5),
+                    )
+                    .ml_auto()
+                    .mr(px(-4.)),
+                )
+        };
         let surface = || {
             div()
                 .absolute()
@@ -2333,7 +2366,7 @@ impl SharePopover {
                         .relative()
                         .min_w_0()
                         .child(
-                            div()
+                            access()
                                 .id("share-general-access")
                                 .debug_selector(|| "share-general-access".into())
                                 .role(gpui::Role::ComboBox)
@@ -2344,12 +2377,7 @@ impl SharePopover {
                                 .h(px(28.))
                                 .max_w_full()
                                 .px(px(10.))
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
                                 .rounded(radius::FULL)
-                                .text_xs()
-                                .line_height(px(16.))
                                 .when_else(
                                     select_enabled,
                                     |b| {
@@ -2359,25 +2387,28 @@ impl SharePopover {
                                     },
                                     |b| b.opacity(0.5),
                                 )
-                                .child(if access_pending {
-                                    spinner("share-access-spin", 16., colors.foreground)
-                                } else {
-                                    icon(value.icon(), 16., colors.foreground).into_any_element()
-                                })
-                                .child(div().min_w_0().truncate().child(value.label(&workspaces)))
-                                .child(
-                                    icon(
-                                        "sharing/ArrowDown01Icon.svg",
-                                        16.,
-                                        colors.foreground.opacity(0.5),
-                                    )
-                                    .mr(px(-4.)),
-                                ),
+                                .when(open_access, |view| view.opacity(0.)),
                         )
+                        .child(controls::measure_trigger(
+                            "share-access-menu",
+                            open_access,
+                            window,
+                            cx,
+                        ))
                         .when(open_access, |view| {
-                            view.child(self.menu_layer(
-                                self.access_menu(&value, share.is_some(), can_publish, colors, cx),
+                            view.child(self.select_menu(
+                                "share-access-menu".into(),
+                                access().px(px(9.)),
+                                self.access_options(
+                                    &value,
+                                    share.is_some(),
+                                    can_publish,
+                                    colors,
+                                    cx,
+                                ),
                                 false,
+                                colors,
+                                window,
                                 cx,
                             ))
                         }),
@@ -2535,14 +2566,14 @@ impl SharePopover {
             )
     }
 
-    fn access_menu(
+    fn access_options(
         &self,
         value: &GeneralAccess,
         managed: bool,
         can_expand: bool,
         colors: Theme,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Vec<AnyElement> {
         let pick = |target: GeneralAccess| {
             cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
                 if !managed && target == GeneralAccess::Restricted {
@@ -2554,12 +2585,12 @@ impl SharePopover {
                 this.run(Pending::Access, ShareCommand::Access(target.clone()), cx);
             })
         };
-        let mut options: Vec<(GeneralAccess, SharedString, bool)> = vec![(
+        let mut choices: Vec<(GeneralAccess, SharedString, bool)> = vec![(
             GeneralAccess::Restricted,
             i18n::t_shared("Only people invited", cx),
             true,
         )];
-        options.extend(self.workspaces.iter().map(|workspace| {
+        choices.extend(self.workspaces.iter().map(|workspace| {
             (
                 GeneralAccess::Workspace(workspace.id.clone()),
                 i18n::tf(
@@ -2571,38 +2602,42 @@ impl SharePopover {
                 can_expand,
             )
         }));
-        options.push((
+        choices.push((
             GeneralAccess::Link,
             i18n::t_shared("Anyone with the link", cx),
             can_expand,
         ));
-        select_list(160., colors)
-            .children(
-                options
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (target, label, enabled))| {
-                        select_item(
-                            ("share-access-option", index),
-                            label,
-                            &target == value,
-                            enabled,
-                            None,
-                            colors,
-                        )
-                        .when(enabled, |item| item.on_click(pick(target)))
-                    }),
-            )
-            .when(*value == GeneralAccess::Public, |list| {
-                list.child(separator(colors)).child(select_item(
+        let mut options = choices
+            .into_iter()
+            .enumerate()
+            .map(|(index, (target, label, enabled))| {
+                select_item(
+                    ("share-access-option", index),
+                    label,
+                    &target == value,
+                    enabled,
+                    None,
+                    colors,
+                )
+                .when(enabled, |item| item.on_click(pick(target)))
+                .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        if *value == GeneralAccess::Public {
+            options.push(separator(colors).into_any_element());
+            options.push(
+                select_item(
                     "share-access-public",
                     i18n::t("Public on the web", cx),
                     true,
                     true,
                     None,
                     colors,
-                ))
-            })
+                )
+                .into_any_element(),
+            );
+        }
+        options
     }
 }
 

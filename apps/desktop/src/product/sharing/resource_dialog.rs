@@ -3,14 +3,14 @@ use std::sync::Arc;
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
 use gpui::{
     AnyElement, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Render,
-    SharedString, Window, anchored, deferred, div, prelude::*, px,
+    ScrollHandle, SharedString, Window, div, prelude::*, px,
 };
 use serde_json::json;
 
 use super::{
     SharingCloud,
     model::ShareWorkspace,
-    popover::{icon, select_item, select_list, spinner},
+    popover::{icon, select_item, spinner},
 };
 use crate::i18n;
 use crate::ui::a11y::Accessible;
@@ -19,6 +19,7 @@ use crate::{
     product::{
         account,
         cloud::resources::{Guest, ResourceCommand, ResourceKind, SharedResource, is_team_upsell},
+        controls,
     },
     ui::{
         input::{InputEvent, TextInput},
@@ -34,6 +35,8 @@ const WORKSPACES_SQL: &str = "SELECT w.id, w.name FROM workspaces w
     JOIN workspace_memberships m ON m.workspace_id = w.id AND m.user_id = ? AND m.deleted_at IS NULL
     WHERE w.kind = 'shared' AND w.deleted_at IS NULL
     ORDER BY w.name COLLATE NOCASE, w.id";
+
+const TEAM_MENU: &str = "resource-share-team-menu";
 
 pub enum ResourceDialogEvent {
     Close,
@@ -66,6 +69,7 @@ pub struct ResourceShareDialog {
     draft: Option<Option<Arc<str>>>,
     select_open: bool,
     select_index: usize,
+    select_scroll: ScrollHandle,
     return_focus: Option<Option<FocusHandle>>,
     focus: FocusHandle,
     select_focus: FocusHandle,
@@ -130,6 +134,7 @@ impl ResourceShareDialog {
             draft: None,
             select_open: false,
             select_index: 0,
+            select_scroll: ScrollHandle::new(),
             return_focus: None,
             focus: cx.focus_handle(),
             select_focus: cx.focus_handle(),
@@ -321,6 +326,8 @@ impl ResourceShareDialog {
             .iter()
             .position(|(value, _)| *value == selected)
             .unwrap_or_default();
+        self.select_scroll = ScrollHandle::new();
+        self.select_scroll.scroll_to_item(self.select_index);
         self.select_open = true;
         self.menu_focus.focus(window, cx);
         cx.notify();
@@ -370,6 +377,7 @@ impl ResourceShareDialog {
                 let count = self.workspaces.len() + 1;
                 let step = if stroke.key == "up" { count - 1 } else { 1 };
                 self.select_index = (self.select_index + step) % count;
+                self.select_scroll.scroll_to_item(self.select_index);
             }
             "enter" | "space" if self.select_open => {
                 if let Some((value, _)) = self.team_options(cx).into_iter().nth(self.select_index) {
@@ -493,7 +501,7 @@ impl Render for ResourceShareDialog {
             )
             .into_any_element()
         } else {
-            self.form(paid, colors, cx).into_any_element()
+            self.form(paid, colors, window, cx).into_any_element()
         };
         glass_dialog(colors)
             .a11y_dialog_language(title, title_locale)
@@ -513,7 +521,13 @@ impl Render for ResourceShareDialog {
 }
 
 impl ResourceShareDialog {
-    fn form(&mut self, paid: bool, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn form(
+        &mut self,
+        paid: bool,
+        colors: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let workspace = self.selected_workspace();
         let workspace_label: SharedString = workspace
             .as_ref()
@@ -541,22 +555,52 @@ impl ResourceShareDialog {
             "A guest can access one shared item for free. Add them to your Team when they need more.",
             cx,
         );
-        let create_team = i18n::t_resolved("Create a Team to share a library", cx);
-        let field = |id: &'static str| {
+        let value = || {
             div()
-                .id(id)
-                .h(px(36.))
                 .px_3()
                 .flex()
                 .items_center()
+                .justify_between()
+                .gap_2()
+                .text_sm()
+                .line_height(px(20.))
+                .child(div().min_w_0().truncate().child(workspace_label.clone()))
+                .child(icon(
+                    "sharing/ArrowDown01Icon.svg",
+                    16.,
+                    colors.foreground.opacity(0.5),
+                ))
+        };
+        let create_team = i18n::t_resolved("Create a Team to share a library", cx);
+        let outline = |view: Div| {
+            view.h(px(36.))
                 .rounded(radius::FULL)
                 .border_1()
                 .border_color(colors.input)
                 .bg(colors.card.opacity(0.6))
                 .shadow_xs()
+        };
+        let field = |id: &'static str| {
+            outline(div())
+                .id(id)
+                .px_3()
+                .flex()
+                .items_center()
                 .text_sm()
                 .line_height(px(20.))
         };
+        let trigger = outline(value())
+            .id("resource-share-team")
+            .role(gpui::Role::ComboBox)
+            .aria_label(library.text)
+            .a11y_language(library.locale)
+            .aria_value(workspace_label.clone())
+            .aria_expanded(self.select_open)
+            .track_focus(&self.select_focus.clone().tab_stop(true))
+            .focus_visible(|style| style.border_color(colors.ring))
+            .when(self.select_open, |view| view.opacity(0.))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_select(window, cx)));
         div()
             .flex()
             .flex_col()
@@ -576,32 +620,21 @@ impl ResourceShareDialog {
                                     .relative()
                                     .flex_1()
                                     .min_w_0()
-                                    .child(
-                                        field("resource-share-team")
-                                            .role(gpui::Role::ComboBox)
-                                            .aria_label(library.text)
-                                            .a11y_language(library.locale)
-                                            .aria_value(workspace_label.clone())
-                                            .aria_expanded(self.select_open)
-                                            .track_focus(&self.select_focus.clone().tab_stop(true))
-                                            .focus_visible(|style| style.border_color(colors.ring))
-                                            .justify_between()
-                                            .gap_2()
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.toggle_select(window, cx)
-                                            }))
-                                            .child(
-                                                div().min_w_0().truncate().child(workspace_label),
-                                            )
-                                            .child(icon(
-                                                "sharing/ArrowDown01Icon.svg",
-                                                16.,
-                                                colors.foreground.opacity(0.5),
-                                            )),
-                                    )
+                                    .child(trigger)
+                                    .child(controls::measure_trigger(
+                                        TEAM_MENU,
+                                        self.select_open,
+                                        window,
+                                        cx,
+                                    ))
                                     .when(self.select_open, |view| {
-                                        view.child(self.team_menu(workspace.clone(), colors, cx))
+                                        view.child(self.team_menu(
+                                            workspace.clone(),
+                                            value(),
+                                            colors,
+                                            window,
+                                            cx,
+                                        ))
                                     }),
                             )
                             .child(
@@ -742,49 +775,46 @@ impl ResourceShareDialog {
     fn team_menu(
         &self,
         selected: Option<Arc<str>>,
+        value: Div,
         colors: Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let library = i18n::t_resolved("Team library", cx);
-        div().absolute().top_full().left_0().right_0().child(
-            deferred(
-                anchored().snap_to_window_with_margin(px(8.)).child(
-                    div()
-                        .id("resource-share-team-menu")
-                        .a11y_group(gpui::Role::Menu, library.text)
-                        .a11y_language(library.locale)
-                        .track_focus(&self.menu_focus)
-                        .mt_1()
-                        .occlude()
-                        .on_mouse_down_out(
-                            cx.listener(|this, _, window, cx| this.close_select(window, cx)),
-                        )
-                        .child(select_list(220., colors).children(
-                            self.team_options(cx).into_iter().enumerate().map(
-                                |(index, (value, text))| {
-                                    let chosen = value == selected;
-                                    select_item(
-                                        ("resource-team", index),
-                                        text,
-                                        chosen,
-                                        true,
-                                        None,
-                                        colors,
-                                    )
-                                    .when(index == self.select_index, |item| {
-                                        item.bg(colors.accent).aria_active_descendant()
-                                    })
-                                    .on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            this.choose_team(value.clone(), window, cx)
-                                        },
-                                    ))
-                                },
-                            ),
-                        )),
+        let options = self
+            .team_options(cx)
+            .into_iter()
+            .enumerate()
+            .map(|(index, (value, text))| {
+                let chosen = value == selected;
+                select_item(("resource-team", index), text, chosen, true, None, colors)
+                    .when(index == self.select_index, |item| {
+                        item.bg(colors.accent).aria_active_descendant()
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.choose_team(value.clone(), window, cx)
+                    }))
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        let height = controls::options_height(options.len());
+        let connection = controls::connection(TEAM_MENU, height, window, cx);
+        let press = cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
+            this.close_select(window, cx);
+            cx.stop_propagation();
+        });
+        controls::place(
+            connection.placement(false),
+            4,
+            controls::connected_panel(connection, value, None, &colors, press)
+                .a11y_group(gpui::Role::Menu, library.text)
+                .a11y_language(library.locale)
+                .track_focus(&self.menu_focus)
+                .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close_select(window, cx)))
+                .child(
+                    controls::options_list("resource-share-teams", options, &colors, cx)
+                        .track_scroll(&self.select_scroll),
                 ),
-            )
-            .with_priority(4),
         )
     }
 
