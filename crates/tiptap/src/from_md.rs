@@ -1,10 +1,56 @@
 use markdown::mdast;
 use serde_json::{Value, json};
+use std::collections::HashMap;
+
+type Definitions = HashMap<String, (String, Option<String>)>;
 
 pub fn md_to_tiptap_json(md: &str) -> Result<Value, String> {
-    let mdast = markdown::to_mdast(md, &markdown::ParseOptions::gfm())
+    let mut mdast = markdown::to_mdast(md, &markdown::ParseOptions::gfm())
         .map_err(|e| format!("Failed to parse markdown: {}", e))?;
+    let mut definitions = Definitions::new();
+    collect_definitions(&mdast, &mut definitions);
+    resolve_references(&mut mdast, &definitions);
     Ok(mdast_to_tiptap(&mdast))
+}
+
+fn collect_definitions(node: &mdast::Node, definitions: &mut Definitions) {
+    if let mdast::Node::Definition(d) = node {
+        definitions
+            .entry(d.identifier.clone())
+            .or_insert_with(|| (d.url.clone(), d.title.clone()));
+    }
+    for child in node.children().into_iter().flatten() {
+        collect_definitions(child, definitions);
+    }
+}
+
+fn resolve_references(node: &mut mdast::Node, definitions: &Definitions) {
+    match node {
+        mdast::Node::LinkReference(l) => {
+            if let Some((url, title)) = definitions.get(&l.identifier) {
+                *node = mdast::Node::Link(mdast::Link {
+                    url: url.clone(),
+                    title: title.clone(),
+                    children: std::mem::take(&mut l.children),
+                    position: l.position.take(),
+                });
+            }
+        }
+        mdast::Node::ImageReference(i) => {
+            if let Some((url, title)) = definitions.get(&i.identifier) {
+                *node = mdast::Node::Image(mdast::Image {
+                    url: url.clone(),
+                    title: title.clone(),
+                    alt: std::mem::take(&mut i.alt),
+                    position: i.position.take(),
+                });
+            }
+        }
+        _ => {}
+    }
+    for child in node.children_mut().into_iter().flatten() {
+        resolve_references(child, definitions);
+    }
 }
 
 fn mdast_to_tiptap(node: &mdast::Node) -> Value {
