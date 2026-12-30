@@ -2989,10 +2989,7 @@ impl NoteView {
 
     fn tab_menu_items(&self, menu: &TabMenu, cx: &gpui::App) -> Vec<(&'static str, bool, bool)> {
         match menu {
-            TabMenu::Memo => {
-                let (body, format) = &self.details.memo;
-                vec![("Copy", stored_markdown(body, format).is_empty(), false)]
-            }
+            TabMenu::Memo => vec![("Copy", self.memo_markdown(cx).is_empty(), false)],
             TabMenu::Summary(id) => {
                 let generating = self
                     .current
@@ -3118,10 +3115,7 @@ impl NoteView {
         self.tab_menu = None;
         match (menu, label) {
             (TabMenu::Memo, "Copy") => {
-                let (body, format) = &self.details.memo;
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(stored_markdown(
-                    body, format,
-                )));
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(self.memo_markdown(cx)));
                 toasts::localized_success(
                     crate::i18n::t_resolved("Memo copied to clipboard", cx),
                     cx,
@@ -3177,6 +3171,31 @@ impl NoteView {
                 .summary_editors
                 .get(&DocumentId(id.into()))
                 .is_some_and(|summary| summary.editor.read(cx).is_remotely_deleted())
+    }
+
+    fn memo_markdown(&self, cx: &gpui::App) -> String {
+        if self.is_viewing_kept_version() {
+            return String::new();
+        }
+        let Some(memo) = self
+            .memo_editor()
+            .filter(|memo| !memo.read(cx).load_failed())
+        else {
+            let (body, format) = &self.details.memo;
+            return stored_markdown(body, format);
+        };
+        let memo = memo.read(cx);
+        if !memo.is_loaded() {
+            return String::new();
+        }
+        if memo.is_dirty() {
+            return memo
+                .document_value()
+                .map(|draft| document_markdown(&draft))
+                .unwrap_or_default();
+        }
+        let saved = &memo.init.document;
+        stored_markdown(&saved.body, &saved.body_format)
     }
 
     fn summary_markdown(&self, id: &str, cx: &gpui::App) -> String {
@@ -8185,6 +8204,98 @@ mod tests {
             );
         });
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn copying_a_memo_takes_the_text_on_screen(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["summary"]);
+        let note = fixture.note.clone();
+        let session = fixture.open.summary.id.clone();
+        let document = fixture.open.note.clone().unwrap();
+        let memo_id = document.id.clone();
+        let open = |document: DocumentSnapshot, cx: &mut gpui::VisualTestContext| {
+            let init = EditorInit {
+                session_id: session.clone(),
+                document,
+                return_focus: cx.update(|_, cx| cx.focus_handle()),
+            };
+            let runtime = fixture.runtime.clone();
+            let memo = cx.update(|window, cx| {
+                cx.new(|cx| EditorPane::new(LaneContext { runtime }, init, window, cx))
+            });
+            note.update(cx, |note, cx| {
+                note.set_content(&session, memo.clone().into(), cx);
+                note.select_tab(NoteTab::Memos, cx);
+            });
+            settle(cx, |cx| {
+                memo.read_with(cx, |memo, _| memo.is_loaded() || memo.load_failed())
+            });
+            memo
+        };
+        let copied = |cx: &mut gpui::VisualTestContext| {
+            note.update(cx, |note, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string("Before".into()));
+                note.choose_native_tab_menu(&session, TabMenu::Memo, "Copy", cx);
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .unwrap()
+            })
+        };
+
+        note.update(cx, |note, _| {
+            note.details_task = None;
+            note.details.memo = ("Stored".into(), "unknown".into());
+        });
+        let mut unreadable = document.clone();
+        unreadable.body_format = "unknown".into();
+        open(unreadable, cx).read_with(cx, |memo, _| assert!(memo.load_failed()));
+        assert_eq!(copied(cx), "Stored");
+
+        let memo = open(document, cx);
+        let write = |content: Value, cx: &mut gpui::VisualTestContext| {
+            let body = json!({ "type": "doc", "content": content }).to_string();
+            memo.update(cx, |memo, cx| memo.replace_content(&body, cx));
+        };
+        let words = |text: &str| {
+            json!([
+                { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Plan" }] },
+                { "type": "paragraph", "content": [
+                    { "type": "text", "text": text, "marks": [{ "type": "bold" }] }
+                ] }
+            ])
+        };
+
+        write(words("Saved"), cx);
+        settle(cx, |cx| memo.read_with(cx, |memo, _| !memo.is_dirty()));
+        assert_eq!(copied(cx), "## Plan\n\n**Saved**");
+
+        execute(&fixture.runtime, REFUSE_TEXT, vec![]);
+        write(json!([{ "type": "paragraph" }]), cx);
+        assert_eq!(copied(cx), "Before");
+        write(words("Unsaved"), cx);
+        assert_eq!(copied(cx), "## Plan\n\n**Unsaved**");
+
+        execute(&fixture.runtime, REMOVE_ELSEWHERE, vec![json!(memo_id)]);
+        settle(cx, |cx| {
+            memo.read_with(cx, |memo, _| memo.is_remotely_deleted())
+        });
+        assert_eq!(copied(cx), "## Plan\n\n**Unsaved**");
+
+        execute(
+            &fixture.runtime,
+            "INSERT INTO e2ee_field_conflicts (id, table_name, row_id, field_name, value_json)
+             VALUES ('other', 'sessions', ?, 'title', json_quote('Retro'))",
+            vec![json!(session)],
+        );
+        settle(cx, |cx| {
+            note.update_in(cx, |note, window, cx| {
+                note.view_kept_version(window, cx);
+                note.is_viewing_kept_version()
+            })
+        });
+        assert_eq!(copied(cx), "Before");
+        memo.read_with(cx, |memo, _| assert!(memo.is_dirty()));
+        assert!(futures::executor::block_on(fixture.runtime.shutdown()).is_err());
     }
 
     fn make_details_unreadable(fixture: &SummaryFixture) {
