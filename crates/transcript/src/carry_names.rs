@@ -297,6 +297,25 @@ impl Known {
                 .iter()
                 .any(|word| word.timed && compatible(word.channel, channel))
         });
+        let on_both: Vec<_> = words
+            .iter()
+            .map(|old| {
+                times.over(old.start, old.end).any(|(at, _)| {
+                    words[at].text == old.text && !compatible(words[at].channel, old.channel)
+                })
+            })
+            .collect();
+        let echoes = [MIC_CHANNEL, REMOTE_CHANNEL, MIXED_CHANNEL].map(|channel| {
+            let (mut total, mut repeated) = (0, 0);
+            for (old, on_both) in words.iter().zip(&on_both) {
+                if old.channel == channel {
+                    let length = old.text.chars().count();
+                    total += length;
+                    repeated += if *on_both { length } else { 0 };
+                }
+            }
+            repeated as f64 >= total as f64 * MIN_TEXT_AGREEMENT_RATIO
+        });
         let disputed = next
             .iter()
             .enumerate()
@@ -304,16 +323,11 @@ impl Known {
                 let nearby = times.over(word.start - TEXT_WINDOW_MS, word.end + TEXT_WINDOW_MS);
                 word.usable
                     && nearby
-                        .map(|(at, _)| &words[at])
-                        .filter(|old| collapsed[old.channel as usize])
-                        .any(|old| {
+                        .map(|(at, _)| (&words[at], on_both[at]))
+                        .filter(|(old, _)| collapsed[old.channel as usize])
+                        .any(|(old, on_both)| {
                             let repeated = old.text == word.text;
-                            let said_by_both = || {
-                                times.over(old.start, old.end).any(|(at, _)| {
-                                    words[at].text == old.text
-                                        && compatible(word.channel, words[at].channel)
-                                })
-                            };
+                            let echo = on_both && echoes[old.channel as usize];
                             let spare = || {
                                 heard
                                     .over(old.start - TEXT_WINDOW_MS, old.end + TEXT_WINDOW_MS)
@@ -324,12 +338,12 @@ impl Known {
                                     })
                             };
                             if same[index].is_some() {
-                                return repeated && said_by_both() && spare();
+                                return repeated && (!echo || spare());
                             }
                             let overlap = word.end.min(old.end) - word.start.max(old.start);
                             repeated
                                 || substantial(overlap, word.end - word.start, old.end - old.start)
-                                    && !said_by_both()
+                                    && !echo
                         })
             })
             .collect();
@@ -2001,6 +2015,40 @@ mod tests {
             let (shown, unmatched, _) = carry(&[old], &transcript("n", &next));
             assert_eq!(shown, expected);
             assert!(!unmatched.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_word_both_people_said_at_once_takes_no_name_when_one_channel_disappeared() {
+        let said = |text, start, channel, speaker| (text, start, start + 400, channel, speaker);
+        let old = [
+            said("yeah", 0, MIC, None),
+            said("that", 500, MIC, None),
+            said("works", 1_000, MIC, None),
+            said("yeah", 40, REMOTE, Some(0)),
+            said("see", 3_000, REMOTE, Some(0)),
+            said("you", 3_500, REMOTE, Some(0)),
+            said("monday", 4_000, REMOTE, Some(0)),
+        ];
+        let next = [
+            said("yeah", 10, MIC, None),
+            said("that", 500, MIC, None),
+            said("works", 1_000, MIC, None),
+            said("see", 3_000, MIC, None),
+            said("you", 3_500, MIC, None),
+            said("monday", 4_000, MIC, None),
+        ];
+        let me = voice("me", MIC, None);
+        let ana = voice("ana", REMOTE, Some(0));
+        for (names, lost) in [
+            (vec![me.clone()], vec!["me"]),
+            (vec![me, ana], vec!["ana", "me"]),
+        ] {
+            let old = named(transcript("o", &old), &names);
+            let (shown, mut unmatched, _) = carry(&[old], &transcript("n", &next));
+            unmatched.sort();
+            assert_eq!(shown, "- me me - - -");
+            assert_eq!(unmatched, lost);
         }
     }
 
