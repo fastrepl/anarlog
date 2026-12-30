@@ -1706,6 +1706,10 @@ msgstr "Tað bar ikki til at senda fundarnotatini við telduposti."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Tað bar ikki til at flyta út. Kanna útflutningsstaðið í Innstillingum, og royn aftur."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Tað bar ikki til at stovna PDF-fíluna. Vel Markdown, og royn aftur."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Tað bar ikki til at heinta limirnar í arbeiðsøkinum."

@@ -1720,6 +1720,10 @@ msgstr "会議ノートをメールで送信できませんでした。"
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "エクスポートできませんでした。「設定」でエクスポート先を確認して、もう一度お試しください。"
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDFを作成できませんでした。Markdownを選択して、もう一度お試しください。"
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "ワークスペースのメンバーを読み込めませんでした。"

@@ -1530,6 +1530,10 @@ msgstr "Non se puideron enviar por correo as notas da reunión."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Non se puido exportar. Comproba a localización das exportacións en Configuración e téntao de novo."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Non se puido crear o PDF. Escolle Markdown e téntao de novo."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Non se puideron cargar os membros do espazo de traballo."

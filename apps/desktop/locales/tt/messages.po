@@ -1670,6 +1670,10 @@ msgstr "Очрашу язмаларын e-mail аша җибәреп булма�
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Экспортлап булмады. Көйләүләрдә экспорт урынын тикшерегез һәм кабатлап карагыз."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF булдырып булмады. Markdown сайлагыз һәм кабатлап карагыз."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Эш мәйданы әгъзаларын йөкләп булмады."

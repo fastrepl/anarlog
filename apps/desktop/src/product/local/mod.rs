@@ -640,7 +640,8 @@ impl LocalServices {
                     export::export(&meeting, &options, file.path())
                 })
                 .await
-                .map_err(failure)??;
+                .map_err(failure)?
+                .map_err(failure)?;
             }
             (Surface::Models, action) => {
                 let model = models::ModelService::resolve(target)?;

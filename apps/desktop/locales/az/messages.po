@@ -1706,6 +1706,10 @@ msgstr "Görüş qeydlərini e-poçtla göndərmək mümkün olmadı."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "İxrac etmək mümkün olmadı. Parametrlərdə ixrac yerini yoxlayın və yenidən cəhd edin."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF yaratmaq mümkün olmadı. Markdown seçin və yenidən cəhd edin."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "İş sahəsinin üzvlərini yükləmək mümkün olmadı."

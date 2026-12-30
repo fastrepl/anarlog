@@ -2658,6 +2658,10 @@ msgstr "Не вдалося надіслати нотатки зустрічі �
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Не вдалося експортувати. Перевірте місце експорту в налаштуваннях і спробуйте ще раз."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Не вдалося створити PDF. Виберіть Markdown і спробуйте ще раз."
+
 #: src/workspace/open_note/brief.rs
 msgid "Could not format the pre-meeting brief"
 msgstr "Не вдалося відформатувати довідку перед зустріччю"
