@@ -11655,6 +11655,40 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_link_with_a_capital_scheme_opens_from_either_window(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        for (editor, link, opened) in [
+            (
+                &fixture.main_memo,
+                "HTTPS://Example.test/Memo?Page=Two#Top",
+                "https://Example.test/Memo?Page=Two#Top",
+            ),
+            (
+                &fixture.main_summary,
+                "Http://Example.test/Summary?Page=Two#Top",
+                "http://Example.test/Summary?Page=Two#Top",
+            ),
+            (
+                &fixture.detached_memo,
+                "HTTPS://Example.test/Window?Page=Two#Top",
+                "https://Example.test/Window?Page=Two#Top",
+            ),
+        ] {
+            editor.update(cx, |_, cx| {
+                cx.emit(crate::contracts::EditorEvent::OpenLink(link.into()))
+            });
+            cx.run_until_parked();
+            assert_eq!(cx.opened_url().as_deref(), Some(opened));
+        }
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
     fn a_locked_app_replaces_the_detached_note_window_title(cx: &mut gpui::TestAppContext) {
         let fixture = open_app_with_detached_note(cx);
         let title = |cx: &mut gpui::TestAppContext| {

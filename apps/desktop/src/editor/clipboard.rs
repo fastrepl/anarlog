@@ -282,6 +282,14 @@ pub fn shows_only_address(fragment: &Document, address: &str) -> bool {
         && shown.trim() == address
 }
 
+pub fn system_address(href: &str) -> Option<String> {
+    if href.starts_with("mailto:") {
+        return Some(href.to_owned());
+    }
+    let (scheme, rest) = href.split_once(':')?;
+    openable_link(href).then(|| format!("{}:{rest}", scheme.to_ascii_lowercase()))
+}
+
 pub fn openable_link(href: &str) -> bool {
     let lower = href.to_ascii_lowercase();
     (lower.starts_with("https://") || lower.starts_with("http://"))

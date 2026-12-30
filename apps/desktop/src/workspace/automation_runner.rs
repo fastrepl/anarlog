@@ -153,6 +153,35 @@ impl AutomationClient {
         (self.token_provider)().await
     }
 
+    pub(super) async fn lookup<T, Fut>(
+        mut self,
+        runtime: RuntimeHandle,
+        turn: Arc<tokio::sync::Mutex<()>>,
+        work: impl FnOnce(Self) -> Fut + Send + 'static,
+    ) -> Result<T>
+    where
+        T: Send + 'static,
+        Fut: Future<Output = Result<T>> + Send + 'static,
+    {
+        let turn = turn.lock_owned().await;
+        let start = move |services: Services| async move {
+            let token = self.acquire_token().await?;
+            self.token_provider = Arc::new(move || {
+                let token = token.clone();
+                Box::pin(async move { Ok(token) })
+            });
+            let request = work(self);
+            Ok(tokio::spawn(async move {
+                let _turn = turn;
+                let quitting = services.shutdown_requested;
+                let result = quitting.run_until_cancelled(request).await;
+                result.unwrap_or(Err(ServiceError::Cancelled))
+            }))
+        };
+        let request = runtime.submit(start)?.receive().await?;
+        request.await.map_err(failure)?
+    }
+
     async fn send_status_with_token(
         &self,
         method: Method,
@@ -2554,5 +2583,46 @@ mod tests {
                 .unwrap()
                 .contains(&format!("- ID: `{NOTE_ID}`"))
         );
+    }
+
+    #[tokio::test]
+    async fn quitting_during_a_lookup_waits_only_for_a_sign_in_renewal() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let (asked, mut renewing) = tokio::sync::mpsc::unbounded_channel();
+        let (renew, renewed) = tokio::sync::oneshot::channel::<()>();
+        let renewed = Arc::new(tokio::sync::Mutex::new(renewed));
+        let token_provider: TokenProvider = Arc::new(move || {
+            asked.send(()).unwrap();
+            let renewed = renewed.clone();
+            Box::pin(async move {
+                (&mut *renewed.lock().await).await.map_err(failure)?;
+                Ok("synthetic".into())
+            })
+        });
+        let client = AutomationClient::with_token_provider(
+            "http://127.0.0.1:9",
+            token_provider,
+            "Fixture".into(),
+        )
+        .unwrap();
+        let lookup = tokio::spawn(client.lookup(runtime.clone(), Arc::default(), |_| {
+            futures::future::pending::<Result<()>>()
+        }));
+        renewing.recv().await.unwrap();
+
+        let mut shutdown = tokio::spawn(async move { runtime.shutdown().await });
+        let early = tokio::time::timeout(Duration::from_millis(300), &mut shutdown).await;
+        assert!(early.is_err(), "a renewed sign-in must be saved first");
+        renew.send(()).unwrap();
+        assert!(matches!(
+            lookup.await.unwrap(),
+            Err(ServiceError::Cancelled)
+        ));
+        shutdown.await.unwrap().unwrap();
     }
 }
