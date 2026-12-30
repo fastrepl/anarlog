@@ -83,7 +83,7 @@ pub struct ProductPane {
     permissions: Option<(Entity<SurfaceView>, Subscription)>,
     local_models: Option<(Entity<local::view::LocalSettingsView>, [Subscription; 2])>,
     add_model: bool,
-    entered_by_tab: bool,
+    ignored_repeats: Vec<&'static str>,
     active: navigation::Page,
     account_ui: account_view::AccountUi,
     profile: Option<(
@@ -235,7 +235,7 @@ impl ProductPane {
             permissions: None,
             local_models: None,
             add_model: false,
-            entered_by_tab: false,
+            ignored_repeats: Vec::new(),
             active: navigation::page("app"),
             account_ui: Default::default(),
             profile: None,
@@ -547,7 +547,7 @@ impl ProductPane {
             if !self.tab_enters_general(cx) {
                 return;
             }
-            self.entered_by_tab = true;
+            self.ignored_repeats = vec!["enter", "space"];
         }
         if let Some(providers) = &providers {
             providers.update(cx, |view, cx| view.leave_picker(window, cx));
@@ -1620,13 +1620,15 @@ impl Render for ProductPane {
             .bg(colors.background)
             .text_color(colors.foreground)
             .font_family(system_font(cx))
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                    if this.entered_by_tab && event.is_held {
-                        cx.stop_propagation();
-                    } else {
-                        this.entered_by_tab = false;
-                    }
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let key = event.keystroke.key.as_str();
+                if !event.is_held {
+                    this.ignored_repeats.retain(|ignored| *ignored != key);
+                } else if this.ignored_repeats.contains(&key)
+                    && this.tab_enters_general(cx)
+                    && !this.search.focus_handle(cx).is_focused(window)
+                {
+                    cx.stop_propagation();
                 }
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {

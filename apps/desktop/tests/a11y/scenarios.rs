@@ -12385,6 +12385,43 @@ fn a_key_held_since_before_tab_entered_general_presses_nothing() {
 }
 
 #[test]
+fn keys_ignored_after_tab_entered_general_repeat_in_text_and_on_other_pages() {
+    use gpui::AppContext as _;
+
+    let app = Harness::start();
+    let click = |role: Role, label: &str| {
+        app.click(center(app.tree().find(role, label).raw().bounds().unwrap()));
+    };
+    let types = || {
+        let space = gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("space").unwrap(),
+            is_held: true,
+            prefer_character_input: false,
+        });
+        app.app.update(|cx| {
+            cx.update_window(app.window.into(), |_, window, cx| {
+                window.dispatch_event(space, cx).propagate
+            })
+            .unwrap()
+        })
+    };
+    app.keys(&["secondary-,"]);
+    app.key_down("space", &[false]);
+    app.key_press("tab");
+    app.key_press("enter");
+    let entered = app.tree().focused().toggled();
+    app.key_down("space", &[true]);
+    app.key_up("space");
+    assert_eq!(app.tree().focused().toggled(), entered);
+
+    click(Role::TextInput, "Search settings");
+    assert!(types());
+    click(Role::Button, "Intelligence");
+    app.focus(app.tree().find(Role::TextInput, "Search providers...").id);
+    assert!(types());
+}
+
+#[test]
 fn a_device_request_over_settings_keeps_tab_from_the_controls_behind_it() {
     let app = Harness::start();
     app.keys(&["secondary-,"]);
