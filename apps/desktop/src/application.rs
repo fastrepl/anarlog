@@ -1950,11 +1950,8 @@ impl ApplicationView {
                     workspace.open_route(Route::Human(id.0.clone()), false, cx)
                 }),
                 EditorEvent::OpenLink(url) => {
-                    if url.starts_with("https://")
-                        || url.starts_with("http://")
-                        || url.starts_with("mailto:")
-                    {
-                        cx.open_url(url);
+                    if let Some(address) = crate::editor::system_address(url) {
+                        cx.open_url(&address);
                     } else {
                         this.status(
                             crate::i18n::t_resolved(
