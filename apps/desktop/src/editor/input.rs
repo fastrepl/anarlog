@@ -9,7 +9,7 @@ use super::{
     document::EditResult,
     model::{EditorModel, Selection},
 };
-use crate::{contracts::EditorEvent, i18n, ui::caret::Caret};
+use crate::{contracts::EditorEvent, i18n, ui::caret::Caret, workspace::resource_list::step_menu};
 
 impl EditorPane {
     pub(super) fn key(
@@ -50,38 +50,35 @@ impl EditorPane {
             return;
         }
 
-        if self.spell_menu.is_some() {
+        if let Some(menu) = &self.text_menu {
             match raw_key {
-                "escape" => {
-                    self.spell_menu = None;
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
-                }
+                "escape" | "tab" => self.close_text_menu(),
                 "up" | "down" => {
-                    if let Some(menu) = &mut self.spell_menu {
-                        let count = menu.item_count();
-                        if count > 0 {
-                            menu.selected = if raw_key == "down" {
-                                (menu.selected + 1) % count
-                            } else {
-                                (menu.selected + count - 1) % count
-                            };
+                    let enabled: Vec<_> = self
+                        .text_menu_items(self.spell_menu.as_ref(), cx)
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, item)| (!item.disabled).then_some(index))
+                        .collect();
+                    let selected = step_menu(menu.selected, &enabled, raw_key == "down");
+                    if let Some(menu) = &mut self.text_menu {
+                        if let Some(index) = selected {
+                            menu.scroll.scroll_to_item(index);
                         }
+                        menu.selected = selected;
                     }
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
                 }
                 "enter" => {
-                    self.activate_spell_menu_selection(window, cx);
-                    cx.stop_propagation();
-                    return;
+                    if let Some(index) = menu.selected {
+                        let target = menu.target.clone();
+                        self.choose_from_text_menu(&target, index, window, cx);
+                    }
                 }
-                _ => {
-                    self.spell_menu = None;
-                }
+                _ => {}
             }
+            cx.stop_propagation();
+            cx.notify();
+            return;
         }
 
         if self.link_input.is_some() {
@@ -232,6 +229,11 @@ impl EditorPane {
             return;
         }
         if event.prefer_character_input {
+            return;
+        }
+        if raw_key == "menu" || raw_key == "f10" && modifiers == gpui::Modifiers::shift() {
+            self.open_text_menu_at_caret(window, cx);
+            cx.stop_propagation();
             return;
         }
 
@@ -732,7 +734,7 @@ impl EditorPane {
         if self.link_input.is_some() {
             return false;
         }
-        self.spell_menu = None;
+        self.close_text_menu();
         self.selected_image = None;
         self.wrap_end = false;
         self.preferred_x = None;
@@ -834,9 +836,11 @@ impl EntityInputHandler for EditorPane {
         cx: &mut Context<Self>,
     ) {
         let now = cx.background_executor().now();
-        if self.insert_text(range, cx, |model, range| {
-            model.type_text_at(range, text, now)
-        }) {
+        if self.text_menu.is_none()
+            && self.insert_text(range, cx, |model, range| {
+                model.type_text_at(range, text, now)
+            })
+        {
             cx.emit(EditorEvent::Typed);
         }
     }
@@ -848,10 +852,9 @@ impl EntityInputHandler for EditorPane {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.link_input.is_some() {
+        if self.link_input.is_some() || self.text_menu.is_some() {
             return;
         }
-        self.spell_menu = None;
         self.selected_image = None;
         self.wrap_end = false;
         self.preferred_x = None;

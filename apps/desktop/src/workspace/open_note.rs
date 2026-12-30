@@ -279,6 +279,7 @@ pub struct NoteView {
     metadata_bounds: Rc<Cell<gpui::Bounds<Pixels>>>,
     export: Option<(Entity<ExportModal>, Subscription)>,
     tab_menu: Option<(Point<Pixels>, TabMenu, bool)>,
+    tab_held: Option<Subscription>,
     pending_edits: Entity<super::edit_review::PendingEdits>,
     versions: versions::Versions,
     standalone: bool,
@@ -978,6 +979,7 @@ impl NoteView {
             metadata_bounds: Rc::default(),
             export: None,
             tab_menu: None,
+            tab_held: None,
             pending_edits,
             versions: Default::default(),
             standalone: false,
@@ -3496,6 +3498,51 @@ impl NoteView {
         true
     }
 
+    fn text_focus(&self, window: &Window, cx: &gpui::App) -> Option<(FindTarget, FocusHandle)> {
+        if self.load_phase.is_opening()
+            || !self.searchable(cx)
+            || self.tab_menu.is_some()
+            || self.is_choosing_home()
+        {
+            return None;
+        }
+        let tab = current_tab(
+            self.view.as_ref(),
+            self.mode == SessionMode::Active,
+            &self.tabs(),
+        );
+        let (target, _) = self.find_target(&tab, cx)?;
+        if let FindTarget::Transcript(transcript) = &target
+            && transcript.upgrade()?.read(cx).menu_open()
+        {
+            return None;
+        }
+        let focus = target
+            .focus_handle(cx)
+            .filter(|focus| focus.is_rendered(window))?;
+        Some((target, focus))
+    }
+
+    pub(crate) fn text_is_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.text_focus(window, cx)
+            .is_some_and(|(_, focus)| focus.is_focused(window))
+    }
+
+    pub(crate) fn tab_to_text(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((target, focus)) = self.text_focus(window, cx) else {
+            return false;
+        };
+        if let FindTarget::Editor(editor) = target {
+            crate::log_err!(editor.update(cx, |editor, cx| {
+                gpui::EntityInputHandler::unmark_text(editor, window, cx)
+            }));
+        }
+        focus.focus(window, cx);
+        self.removing_summary = None;
+        self.tab_held = Some(cx.on_blur(&focus, window, |this, _, _| this.tab_held = None));
+        true
+    }
+
     fn shown_editor(&self, tab: &NoteTab) -> Option<Entity<EditorPane>> {
         match tab {
             NoteTab::Summary(id) => self
@@ -5197,9 +5244,15 @@ impl Render for NoteView {
             .relative()
             .flex()
             .flex_col()
+            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
+                if event.keystroke.key == "tab" {
+                    this.tab_held = None;
+                }
+            }))
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let modifiers = event.keystroke.modifiers;
-                let handled = if event.keystroke.key == "escape" && this.dismiss_live_transcript(cx)
+                let handled = if this.tab_held.is_some() && event.keystroke.key == "tab"
+                    || event.keystroke.key == "escape" && this.dismiss_live_transcript(cx)
                 {
                     true
                 } else if event.keystroke.key == "tab"
@@ -7558,6 +7611,31 @@ mod tests {
 
     const REMOVE_ELSEWHERE: &str =
         "UPDATE session_documents SET deleted_at = '2099-01-01T00:00:00.000Z' WHERE id = ?";
+
+    #[gpui::test]
+    fn tabbing_into_a_summary_keeps_it_when_an_earlier_removal_fails(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let first = NoteTab::Summary("first".into());
+        execute(&fixture.runtime, REFUSE_REMOVAL, vec![]);
+
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx);
+            note.remove_summary("second".into(), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        note.update_in(cx, |note, window, cx| {
+            window.blur(cx);
+            assert!(note.tab_to_text(window, cx));
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.message.is_empty())
+        });
+        note.read_with(cx, |note, _| assert_eq!(note.view.as_ref(), Some(&first)));
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
 
     #[gpui::test]
     fn an_unsaved_summary_removed_elsewhere_stays_until_it_is_removed_here(

@@ -10,7 +10,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
     document::{
-        Document, EditResult, Node, NodeId, NodeRef, concat_inline, inline_text, split_inline, utf8,
+        Document, EditResult, Node, NodeId, NodeRef, Resolved, concat_inline, inline_text,
+        split_inline, utf8,
     },
     sequence::{Measured, Sequence},
 };
@@ -65,6 +66,7 @@ struct InputRuleUndo {
     before: Checkpoint,
     trigger_range: Range<usize>,
     trigger_text: String,
+    stored_marks: Option<Vec<Value>>,
     revision: u64,
 }
 
@@ -527,12 +529,14 @@ impl EditorModel {
             return false;
         }
         let before = self.checkpoint();
+        let stored_marks = self.stored_marks.clone();
         let applied = matches!(self.try_input_rule(range.clone(), text), Some(Ok(())));
         if applied {
             self.last_input_rule = Some(InputRuleUndo {
                 before,
                 trigger_range: range.clone(),
                 trigger_text: text.to_owned(),
+                stored_marks,
                 revision: self.revision,
             });
         }
@@ -552,7 +556,11 @@ impl EditorModel {
             model.document.root = rule.before.root;
             model.selection = rule.before.selection;
             model.stored_marks = None;
+            if model.joins_code(rule.trigger_range.start)? {
+                model.stored_marks = rule.stored_marks;
+            }
             model.replace(rule.trigger_range, &rule.trigger_text)?;
+            model.stored_marks = None;
             model.record(before, 4096);
             Ok(())
         })?;
@@ -955,7 +963,9 @@ impl EditorModel {
             if candidate.ends_with(pat) {
                 let remove_before = pat.encode_utf16().count().saturating_sub(trigger_units);
                 if unlinked_units >= remove_before {
-                    return Some(self.replace(range.start - remove_before..range.end, replacement));
+                    return Some(
+                        self.replace_shortcut(range.start - remove_before..range.end, replacement),
+                    );
                 }
             }
         }
@@ -965,7 +975,7 @@ impl EditorModel {
             && tail.ends_with('-')
             && tail.chars().rev().nth(1).is_some_and(|c| c != '-')
         {
-            return Some(self.replace(range.start - 1..range.end, "—"));
+            return Some(self.replace_shortcut(range.start - 1..range.end, "—"));
         }
 
         if text == ")" {
@@ -985,9 +995,10 @@ impl EditorModel {
                         let remove_before =
                             pat.encode_utf16().count().saturating_sub(trigger_units);
                         if unlinked_units >= remove_before {
-                            return Some(
-                                self.replace(range.start - remove_before..range.end, replacement),
-                            );
+                            return Some(self.replace_shortcut(
+                                range.start - remove_before..range.end,
+                                replacement,
+                            ));
                         }
                     }
                 }
@@ -1034,7 +1045,7 @@ impl EditorModel {
                             let mut out = String::from(replacement);
                             out.push_str(text);
                             return Some(
-                                self.replace(range.start - remove_before..range.end, &out),
+                                self.replace_shortcut(range.start - remove_before..range.end, &out),
                             );
                         }
                     }
@@ -1043,7 +1054,7 @@ impl EditorModel {
         }
 
         if text == "." && unlinked_units >= 2 && tail.ends_with("..") {
-            return Some(self.replace(range.start - 2..range.end, "…"));
+            return Some(self.replace_shortcut(range.start - 2..range.end, "…"));
         }
 
         if matches!(text, "\"" | "'") {
@@ -1361,6 +1372,28 @@ impl EditorModel {
         }
         self.record(before, fragment.original.len() + range.len() * 4 + 8192);
         Ok(())
+    }
+
+    fn replace_shortcut(&mut self, range: Range<usize>, replacement: &str) -> EditResult<()> {
+        if !self.joins_code(range.start)? {
+            return self.replace(range, replacement);
+        }
+        self.stored_marks = Some(self.insertion_marks(range.end)?);
+        let result = self.replace(range, replacement);
+        self.stored_marks = None;
+        result
+    }
+
+    fn joins_code(&self, position: usize) -> EditResult<bool> {
+        let marks = self.insertion_marks(position)?;
+        Ok(marks.iter().any(|mark| mark["type"] == "code"))
+    }
+
+    fn insertion_marks(&self, position: usize) -> EditResult<Vec<Value>> {
+        let resolved = self.document.resolve(position)?;
+        let fields = self.insertion_fields(&resolved.node, resolved.offset);
+        let marks = fields.get("marks").and_then(Value::as_array);
+        Ok(marks.cloned().unwrap_or_default())
     }
 
     fn insertion_fields(&self, block: &NodeRef, offset: usize) -> Arc<Map<String, Value>> {
@@ -1898,8 +1931,47 @@ impl EditorModel {
 
     fn set_block_inner(&mut self, kind: &str, level: Option<u8>) -> EditResult<()> {
         self.ensure_editable()?;
+        let range = self.selection.range();
+        if kind != "codeBlock" && self.spans_blocks(range.clone()) {
+            let mut blocks = super::transform::selected_blocks(&self.document, range.clone())?;
+            blocks.retain(|block| {
+                let end = block.start + block.node.children.units();
+                range.end > block.start && range.start < end
+            });
+            if blocks.is_empty() {
+                return Ok(());
+            }
+            blocks.retain(|block| kind == "paragraph" || !self.leads_list_item(&block.path));
+            if blocks.is_empty() {
+                return Err("Lists require a paragraph".into());
+            }
+            return self.transaction(|model| {
+                blocks
+                    .iter()
+                    .try_for_each(|block| model.set_block_at(block, kind, level))
+            });
+        }
         let head = self.normalize_endpoint(self.selection.head, false);
         let resolved = self.document.resolve(head)?;
+        self.set_block_at(&resolved, kind, level)
+    }
+
+    fn leads_list_item(&self, path: &[usize]) -> bool {
+        path.split_last().is_some_and(|(&index, parent)| {
+            index == 0
+                && self
+                    .document
+                    .node(parent)
+                    .is_some_and(|node| matches!(node.kind(), "listItem" | "taskItem"))
+        })
+    }
+
+    fn set_block_at(
+        &mut self,
+        resolved: &Resolved,
+        kind: &str,
+        level: Option<u8>,
+    ) -> EditResult<()> {
         let mut fields = (*resolved.node.fields).clone();
         fields.insert("type".into(), json!(kind));
         if let Some(level) = level {
@@ -2430,7 +2502,7 @@ impl EditorModel {
         }
         if resolved.node.kind() != "paragraph" {
             self.transaction(|model| {
-                model.set_block("paragraph", None)?;
+                model.set_block_at(&resolved, "paragraph", None)?;
                 model.wrap_block(kind)
             })
         } else {
@@ -2777,19 +2849,27 @@ impl EditorModel {
                     .children
                     .splice(nested_index..nested_index + 1, &nested),
             );
+            let emptied = parent_item.children.len() == 0
+                && parent_item.kind() == "listItem"
+                && parent_item.fields.len() == 1;
+            let kept_parent = if emptied {
+                Sequence::default()
+            } else {
+                Sequence::one(parent_item)
+            };
             caret = self
                 .document
                 .position_at_path(outer_path)
                 .expect("outer list")
                 + 1
                 + outer.children.prefix(parent_index)
-                + super::sequence::Measured::units(&parent_item)
+                + kept_parent.units()
                 + paragraph_offset;
             self.document.replace_node(
                 outer_path,
                 outer.with_children(outer.children.splice(
                     parent_index..parent_index + 1,
-                    &Sequence::from_items([parent_item, item]),
+                    &kept_parent.concat(&Sequence::one(item)),
                 )),
             );
         }
