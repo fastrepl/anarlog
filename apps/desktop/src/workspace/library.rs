@@ -1470,13 +1470,17 @@ impl LibraryView {
             self.focus.focus(window, cx);
         }
         let label = crate::i18n::t_resolved(text, cx);
+        let ring = variant == ButtonVariant::Raised
+            && focus.is_focused(window)
+            && window.last_input_was_keyboard();
         let button = Button::new(id, variant, &colors)
+            .debug_selector(|| id.into())
             .max_w_full()
             .a11y_button(label.text)
             .child(div().min_w_0().truncate().child(label.text))
             .a11y_language(label.locale)
             .track_focus(focus)
-            .focus_visible(|style| style.border_color(colors.ring))
+            .when(ring, |button| button.border_color(colors.ring))
             .block_mouse_except_scroll()
             .child(
                 svg()
@@ -1814,6 +1818,25 @@ impl Render for LibraryView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn pressing_the_top_edge_of_open_calendar_still_opens_it(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (library, cx) = cx.add_window_view(|_, cx| LibraryView::new(cx));
+        let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+        let _subscription = cx.update(|_, cx| {
+            let opened = opened.clone();
+            cx.subscribe(&library, move |_, event, _| {
+                opened.set(matches!(event, OpenNote::Calendar))
+            })
+        });
+        let button = cx.debug_bounds("open-calendar").unwrap();
+        let edge = gpui::point(button.center().x, button.top() + px(0.5));
+        let modifiers = gpui::Modifiers::none();
+        cx.simulate_mouse_down(edge, gpui::MouseButton::Left, modifiers);
+        cx.simulate_mouse_up(edge, gpui::MouseButton::Left, modifiers);
+        assert!(opened.get());
+    }
 
     #[gpui::test]
     fn opening_a_note_scrolls_only_a_hidden_timeline_row_into_view(cx: &mut gpui::TestAppContext) {

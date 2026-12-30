@@ -137,7 +137,10 @@ impl RenderOnce for Button {
                     .cursor_pointer()
                     .hover(highlight)
                     .focus_visible(highlight)
-                    .active(|style| style.top(px(1.)))
+                    .active(|style| match variant {
+                        ButtonVariant::Raised => style.pt(px(5.)).pb(px(3.)),
+                        _ => style.top(px(1.)),
+                    })
             },
         )
     }
