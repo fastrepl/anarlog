@@ -7253,7 +7253,17 @@ impl Render for EditorPane {
                                     line.bottom() > viewport.top() && line.top() < viewport.bottom()
                                 })
                             else {
-                                if pane.pending_reveal.is_none() {
+                                let revealing = pane.pending_reveal.is_some_and(|head| {
+                                    !pane.layouts.values().any(|layout| {
+                                        layout.caret_bounds(head, pane.wrap_end).is_some_and(
+                                            |caret| {
+                                                caret.bottom() > viewport.top()
+                                                    && caret.top() < viewport.bottom()
+                                            },
+                                        )
+                                    })
+                                });
+                                if !revealing {
                                     cx.defer(move |cx| {
                                         entity.update(cx, |pane, cx| {
                                             pane.slash = None;

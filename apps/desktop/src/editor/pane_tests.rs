@@ -7281,3 +7281,72 @@ fn composing_after_returning_to_a_slash_shows_its_menu(cx: &mut TestAppContext) 
         });
     }
 }
+
+#[gpui::test]
+fn enter_leaves_a_slash_that_scrolled_out_of_view_alone(cx: &mut TestAppContext) {
+    let (prefix, query) = ("ok ".repeat(12), "/head");
+    let mut content = vec![paragraph(&format!("{prefix}{query}"))];
+    content.extend((0..40).map(|_| paragraph("After")));
+    let (fixture, cx) = fixture(cx, content);
+    let editor = fixture.editor.clone();
+    let slash = 1 + prefix.len();
+    let tops = |cx: &mut VisualTestContext| {
+        frame(cx);
+        editor.read_with(cx, |editor, _| {
+            let viewport = editor.viewport.unwrap();
+            [slash, slash + query.len()].map(|position| {
+                editor
+                    .layouts
+                    .values()
+                    .find_map(|layout| layout.caret_bounds(position, false))
+                    .map(|caret| caret.top() - viewport.top())
+            })
+        })
+    };
+    caret_to_start(&editor, cx);
+    cx.simulate_keystrokes("end");
+    let caret_row = (30..300)
+        .rev()
+        .find_map(|width| {
+            cx.simulate_resize(gpui::size(px(width as f32 * 2.), px(400.)));
+            match tops(cx) {
+                [Some(slash), Some(caret)] if slash < caret => Some(caret),
+                _ => None,
+            }
+        })
+        .expect("a width that splits the query");
+    editor.update(cx, |editor, cx| {
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(slash + query.len()));
+        editor.list.scroll_by(caret_row);
+        cx.notify();
+    });
+    let _ = tops(cx);
+    cx.simulate_keystrokes("left enter");
+    assert!(
+        texts(&editor, cx).iter().any(|text| text.contains("/hea")),
+        "Enter ran a command whose menu was not shown"
+    );
+}
+
+#[gpui::test]
+fn composing_a_slash_does_not_open_a_second_menu(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Ask ")]);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |editor, _| {
+        editor.enable_mentions(true);
+        editor.use_external_mention_provider(true);
+    });
+    caret_to_start(&editor, cx);
+    cx.simulate_keystrokes("end");
+    cx.simulate_input("@a");
+    editor.update_in(cx, |editor, window, cx| {
+        gpui::EntityInputHandler::replace_and_mark_text_in_range(
+            editor, None, " /h", None, window, cx,
+        );
+        assert!(editor.mention.is_some() && editor.slash.is_none());
+    });
+}
