@@ -6433,7 +6433,7 @@ msgstr "Paleidžiama iš naujo po {0} sek."
 #: src/editor/transcript.rs
 #: src/meeting/floating.rs
 msgid "Recording without a transcript"
-msgstr "Įrašoma be transkripcijos"
+msgstr "Įrašas be transkripcijos"
 
 #: src/application/notifications.rs
 msgid "Recording saved without a transcript"

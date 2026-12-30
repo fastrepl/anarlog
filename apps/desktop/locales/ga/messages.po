@@ -3101,7 +3101,7 @@ msgstr "Liostaigh na pointí gnímh."
 
 #: src/settings/dictation.tsx
 msgid "Listening…"
-msgstr "Ag taifeadadh…"
+msgstr "Ag éisteacht…"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Little steps worth keeping. Collect them at your own pace."

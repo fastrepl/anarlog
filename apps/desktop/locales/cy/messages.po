@@ -3093,7 +3093,7 @@ msgstr "Rhestru'r pwyntiau gweithredu."
 
 #: src/settings/dictation.tsx
 msgid "Listening…"
-msgstr "Yn recordio…"
+msgstr "Yn gwrando…"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Little steps worth keeping. Collect them at your own pace."
