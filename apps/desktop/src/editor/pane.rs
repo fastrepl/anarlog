@@ -3491,6 +3491,16 @@ impl EditorPane {
         }
     }
 
+    fn keep_slash_target(&mut self) {
+        let Some(start) = self.slash.as_ref().map(|menu| menu.start) else {
+            return;
+        };
+        self.update_slash();
+        if self.slash.as_ref().is_some_and(|menu| menu.start != start) {
+            self.slash = None;
+        }
+    }
+
     fn find_slash(&self) -> Option<SlashMenu> {
         let model = self.model.as_ref()?;
         if model.read_only || !model.selection.is_empty() {
@@ -6704,6 +6714,7 @@ impl EditorPane {
             model.select(Selection { anchor, head });
             self.wrap_end = focus_wrap_end && head == raw_head;
             self.preferred_x = None;
+            self.keep_slash_target();
             self.reveal_caret();
             Caret::reset_entity(&self.caret, cx);
             cx.notify();
@@ -7754,6 +7765,7 @@ impl Render for EditorPane {
                                 }
                             }
                         }
+                        this.keep_slash_target();
                     }
                     cx.notify();
                 }),

@@ -7701,3 +7701,30 @@ fn a_divider_at_the_start_of_a_numbered_item_opens(cx: &mut TestAppContext) {
         editor.read_with(cx, |editor, _| editor.layouts.len() == 2)
     });
 }
+
+#[gpui::test]
+fn clicking_after_another_slash_leaves_its_text_alone(cx: &mut TestAppContext) {
+    let content = ["See /code", "Next", "Last "].map(paragraph).to_vec();
+    let (fixture, cx) = fixture(cx, content);
+    let editor = fixture.editor.clone();
+    let slash = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| editor.slash.as_ref().map(|menu| menu.start))
+    };
+    caret_to_start(&editor, cx);
+    editor.update(cx, |editor, _| {
+        let model = editor.model.as_mut().unwrap();
+        model.move_document_boundary(true, false);
+    });
+    cx.simulate_input("/");
+    assert!(slash(cx).is_some());
+    let after_code = editor.read_with(cx, |editor, _| {
+        let mut layouts = editor.layouts.values();
+        layouts.find_map(|layout| layout.caret_bounds(10, false))
+    });
+    cx.simulate_click(after_code.unwrap().center(), Modifiers::none());
+    assert_eq!(slash(cx), None);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(texts(&editor, cx), ["See /code", "", "Next", "Last /"]);
+    cx.simulate_keystrokes("left");
+    assert_eq!(slash(cx), Some(5));
+}
