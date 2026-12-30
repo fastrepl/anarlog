@@ -6988,6 +6988,37 @@ fn a_move_that_matches_a_brief_preview_still_asks(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn a_move_that_lands_while_a_link_is_entered_keeps_the_address(cx: &mut TestAppContext) {
+    let (fixture, editor, cx) = followed_note(cx);
+    cx.update(|window, _| window.activate_window());
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+        let model = editor.model.as_mut().unwrap();
+        let start = model.document.edge_caret(false);
+        model.select(super::model::Selection {
+            anchor: start,
+            head: start + 5,
+        });
+        editor.open_link_editor(window, cx);
+    });
+    frame(cx);
+    let input = editor.read_with(cx, |editor, _| {
+        editor.link_input.as_ref().unwrap().input.clone()
+    });
+    input.update(cx, |input, cx| {
+        input.set_text("https://example.com".into(), cx)
+    });
+    move_text_into(&fixture, &note, cx);
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.has_external())
+            || texts(&editor, cx) == ["First", "Budget"]
+    });
+    cx.simulate_keystrokes("enter");
+    assert!(body(&editor, cx).to_string().contains("example.com"));
+}
+
 type WatchResults =
     futures::channel::mpsc::Receiver<Result<desktop_runtime::DocumentWatchEvent, String>>;
 
