@@ -1,125 +1,85 @@
 ---
-meta_title: "Granola AI Complaints in 2026: Language Limits and Other Recurring Issues"
-display_title: "What People Get Frustrated About With Granola"
-meta_description: "What Google, Reddit, and Semrush show about Granola: language limits, 30-day history locks, silent recording failures, and why people look for alternatives."
+meta_title: "Granola AI Complaints: Privacy, Linux Support, and Free Plan Limits"
+display_title: "Granola AI Complaints: Privacy, Linux Support, and Free Plan Limits"
+meta_description: "Granola stores notes on AWS in the United States, has no Linux app, and limits the free Basic plan to 30 days of in-app history. Anarlog (formerly Hyprnote) is a local-first alternative with a Linux desktop beta."
 author: "John Jeong"
 category: "Comparisons"
-date: "2026-10-11"
+date: "2026-12-30"
 ---
 
-Granola is one of the better-designed AI meeting notepads. It stays out of the participant list, lets you type what matters, and fills in the rest from the transcript. That is why people keep recommending it.
+**Direct answers (facts checked December 30, 2026).** Granola keeps notes private by default, stores them on AWS in the United States, and may use anonymized data for its own models on Basic and Business unless you opt out. It has no Linux app; a browser at notes.granola.ai can open shared notes, not a private library. Basic is $0 with no daily transcription cap, then hides in-app history after 30 days (the notes are stored, not deleted). [Anarlog](/) (formerly Hyprnote) is a local-first, open-source alternative: notes live in SQLite on your computer, and there is a Linux desktop beta.
 
-It is also why the complaints are specific. People who bounce off Granola usually liked the notepad. They ran into a platform-specific language limit, a history wall on the free plan, a capture path that can fail quietly, or a workspace that keeps the record after the audio is gone.
+I help publish Anarlog. Granola details below come from its [pricing](https://www.granola.ai/pricing), [setup](https://docs.granola.ai/help-center/getting-started/setting-up-granola-for-the-first-time), [privacy FAQ](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs), and [billing](https://docs.granola.ai/help-center/managing-your-account/subscriptions-and-billing) pages.
 
-We already have a [Granola AI alternatives guide](/blog/granola-ai-alternatives/) for the product-by-product comparison. This post maps the frustrations that keep showing up in Google results, Reddit threads, and Semrush traffic data, with Granola's own docs as the check against stale reviews.
-
-**Disclosure:** I co-founded Anarlog, an open-source Granola alternative. Our bias is toward local ownership and a choice of AI providers. The product limits below link to Granola's own documentation so you can check them.
-
-<span id="what-the-search-data-actually-shows" />
-
-## What do search data and user reviews show about Granola?
-
-[Semrush's July 2026 snapshot](https://www.semrush.com/website/granola.ai/overview/) puts granola.ai at about 2.1 million visits, up slightly from June. More than half of that traffic is direct. Google is the next source, at about 19%. The organic keywords Granola itself ranks for are almost all branded: `granola ai` at 22,200 monthly searches, then `granola.ai`, `granola ai notes`, `granola notes`, and `granola note taker`.
-
-That mix explains the Google landscape. Brand searches go to Granola. The surrounding SERP is packed with "Granola alternatives" and "Granola review" pages, because that is where commercial intent sits once someone already knows the product. Semrush also shows a country split that is less US-only than the brand story suggests: the United States is about 50% of visits, then the United Kingdom, India, Canada, and Brazil.
-
-Reddit and aggregated review dumps are thinner and noisier. [SearchTools](https://searchtools.ai/t/granola) and later reviews keep quoting the same themes: names come out wrong, a session looks live and produces nothing, the free plan hides older notes, and other people in the call may not know a transcript is being made. Those are not universal experiences. They are the recurring ones.
+Granola is still a strong bot-free notepad: microphone and system audio, no extra attendee, notes private by default, plus iPhone, iPad, Android, and Apple Watch on the pricing page. Teams that want a managed shared workspace often stay.
 
 <Image src="anarlog/blog/library/products/granola/notepad/2026-07-19-meeting-note.jpg" alt="Granola notepad beside a video call with background transcription active" />
 
-*Granola's first-party product image of the notepad working beside a call. Source: [Granola](https://www.granola.ai/).*
+*Granola marketing screenshot of typed notes next to a live call. Source: [Granola](https://www.granola.ai/).*
 
-<span id="language-support-depends-on-platform-and-mode" />
+## Does Granola keep your meeting notes private?
 
-## What are Granola's language limits across desktop and mobile?
+**Private by default, yes. On your computer only, no.** Granola's [security and privacy FAQ](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs) says meeting content sits on AWS in the United States, encrypted at rest and in transit, with a local cache for quicker and offline access. There is no EU, UK, or other regional residency option. You are the data controller; Granola is the processor. Granola says it complies with GDPR and UK GDPR and offers a DPA. That is a hosted workspace with a device cache, not a local-only processor.
 
-Older complaints about Granola's ten-language desktop list are outdated. The remaining limits depend on the platform and transcription mode.
+Audio is temporarily cached during the meeting for transcription, then deleted. Granola says it never retains audio recordings. Transcripts and notes remain until you delete them or set a transcript auto-deletion period. [Pricing](https://www.granola.ai/pricing) names transcription providers such as Deepgram and Assembly, and AI providers such as OpenAI and Anthropic. The [security page](https://www.granola.ai/security) describes that processing.
 
-Granola's [multi-language docs](https://docs.granola.ai/help-center/customising-granola/multi-language), checked October 11, list 31 desktop languages and 17 mobile languages. Korean and Mandarin are now on desktop; Polish and Ukrainian are listed for mobile only.
+On Basic and Business, Granola may train its own models on anonymized data. Opt out in Settings > Preferences under Data & sharing by turning off "Use my data to improve models for everyone". OpenAI and Anthropic are not allowed to train on your data. Enterprise workspaces start opted out; Business users opt out one account at a time. Granola cannot promise unused anonymized data from before the switch; after you opt out, none is used going forward.
 
-| Constraint | What Granola does today |
-| --- | --- |
-| Desktop transcription | 31 supported languages |
-| Mobile transcription | 17 supported languages |
-| App interface | English only |
-| Mixed-language desktop calls | Supported when Multi-language is on |
-| Mixed-language mobile calls | The app picks one language for the whole meeting |
-| Summary language | Desktop offers English or majority-language output; mobile uses the majority language |
-| Old meetings | You cannot change the transcription language after the fact |
+Notes are private by default. Link access can be Private, Only your company, or Anyone with link. Other people on the call will not see an extra attendee. Granola's docs say you are responsible for obtaining consent. Desktop users can turn on an automated chat message and a video watermark under Settings > Preferences > Transparency; Enterprise admins can require both. In a [November 11, 2026 Hacker News comment](https://news.ycombinator.com/item?id=50457825), lavendermon wrote that they worried about consent and about transcripts becoming public if a service like Granola were hacked, and that they liked a default warning to everyone on the call.
 
-Korean-English and Mandarin-English desktop meetings are now supported use cases. Mobile still chooses one transcription language for the meeting. Test company names and acronyms in the mode you intend to use.
+"Bot-free" is the capture method. It is not a storage location. The [bot-free meeting assistant guide](/blog/bot-free-ai-meeting-assistants/) draws that line.
 
-Use the current platform list rather than an older review when evaluating a language. The app interface remains English, and an existing transcript cannot be reprocessed simply by changing the language setting.
+## Does Granola work on Linux?
 
-Anarlog takes a different cut. Transcription language coverage follows the provider you pick, and the [language settings](https://docs.anarlog.so/languages) keep summary language separate from additional spoken languages. That is not "we support every language equally." It is "you can change the STT model when a language is missing," instead of waiting on Granola's provider list.
+**No. Granola does not ship a Linux app.** The [setup guide](https://docs.granola.ai/help-center/getting-started/setting-up-granola-for-the-first-time) lists Mac (macOS 14.2 or later), Windows (Windows 10 or later), iPhone and iPad (iOS 18 or later), and Android (Android 8 or later). Granola says it does not have a standalone web app, Linux app, or Chromebook (ChromeOS) app. To record and transcribe meetings, or to browse private notes, you use the Mac, Windows, iPhone, or Android app.
 
-<span id="the-free-plan-keeps-notes-you-cannot-open" />
+A Linux machine can still open [notes.granola.ai](https://notes.granola.ai) in a browser for shared notes and folders (including chatting with them) and for account and billing pages. That is not a Linux client, and it is not a way to capture a call. After moving to Omarchy Linux, [samiq wrote on X](https://x.com/samiq/status/2120156923785842760) that the first roadblock was the lack of Granola. [davidsmorais](https://x.com/davidsmorais/status/2137986074228019707), promoting their own app, listed price and the missing Linux build together. See the [Linux local meeting-notes walkthrough](/blog/linux-offline-ai-meeting-notetaker/) for that desktop path.
 
-## Why does Granola's free plan lock older notes after 30 days?
+## What are Granola's free plan limits?
 
-Granola's Basic plan is free and does not cap the number of meetings. The limit moved to time. [Granola's billing docs](https://docs.granola.ai/help-center/managing-your-account/subscriptions-and-billing) say you can only see and use notes from the last 30 days in the app. Older notes are not deleted. They stay stored. They become visible again if you pay for Business at $14 per user per month.
+**Basic is $0. The hard wall is time, not a daily transcription quota.** [Granola's pricing page](https://www.granola.ai/pricing) includes AI meeting notes, limited meeting history, chat across meetings, shared folders, custom templates, voice typing, multi-language support, Slack, and bot-free device-audio capture. Meeting history on Basic is 30 days. Basic MCP can reach personal notes from the last 30 days. There is no API on Basic.
 
-You can keep recording, but older notes disappear from the Basic app view. They can still be exported. [Granola's current export documentation](https://docs.granola.ai/help-center/sharing/exporting-notes), checked October 11, says Settings → Profile → Generate CSV includes titles, summaries, and transcripts for notes you own with a generated summary, including older Basic notes. Deleted notes and notes without a summary are excluded. The emailed download link expires after 24 hours; Enterprise administrators must enable exports. Keep a backup and check its contents before relying on it as your archive.
+[Subscriptions and billing](https://docs.granola.ai/help-center/managing-your-account/subscriptions-and-billing) add the details people miss. No plan has a daily transcription limit. Notes older than 30 days stay stored but stay out of the app until you upgrade; a CSV can recover the full history you own. Basic integrations are Slack only, and Basic AI chat model selection is Auto only. Granola Chat has daily, monthly workspace, and burst usage limits on every plan, with higher daily and monthly limits on Business and Enterprise.
 
-Business also unlocks Notion, HubSpot, Attio, Affinity, Zapier, MCP, and API access. Slack is the integration that remains on Basic. If the reason you are evaluating Granola is "I want my notes in the tools I already use," the free plan is a demo of the notepad, not of the workflow.
+Business is $14 per user per month, billed monthly, with unlimited history, advanced models, broader MCP, API access, centralized billing, and integrations such as Salesforce, Attio, HubSpot, Pipedrive, Notion, and Zapier. Pre-meeting briefs, follow-up emails, and a workspace-wide dictionary are not in Basic. Enterprise starts at $35 per user per month and adds SSO, admin controls, org-wide auto-deletion, org-wide model training opt-out, and an org-wide notice that Granola is in use. Billing is per workspace, and every active member is a seat. Canceling leaves the paid plan in place until the billing period ends, then the workspace moves to Basic.
 
-<span id="capture-can-look-fine-and-still-miss-the-meeting" />
+Export is the escape hatch. From the Mac or Windows app, Settings > Profile > Generate CSV includes title, summary, transcript, and basic details for notes you own, including ones past 30 days, if those notes have a summary. Deleted notes are excluded. The download arrives by email a few hours later and stays available for 24 hours. Export is on by default on Basic and Business, and off by default on Enterprise until an admin turns it on. Source: [exporting notes](https://docs.granola.ai/help-center/sharing/exporting-notes).
 
-## Why does Granola sometimes fail to capture a meeting or label speakers?
+On December 24, 2026, [syd_sameer asked Granola free-plan users](https://x.com/syd_sameer/status/2136134041879646347) what they do with meetings older than 30 days: upgrade, export, or let them go. In a [November 10, 2026 Hacker News thread](https://news.ycombinator.com/item?id=50439671), pgrekovich (a former Granola user who later built another app) said exporting transcripts conveniently was annoying and that the data felt locked inside. Those are individual reports. For a product-by-product map, see the [Granola AI alternatives guide](/blog/granola-ai-alternatives/).
 
-The sharpest Reddit-shaped complaints are about silence, not summary quality. SearchTools quotes users who started a note, watched the window sit there, and found out after the call that nothing had been captured. One founder said the app was open all day and produced notes for about 60% of calls. Another described two important conversations that appeared to be recording and were not, with no error and no alert.
+## Why can't you replay a Granola meeting?
 
-Granola's architecture makes that failure mode expensive. It does not join the call as a participant, so nobody else can see that capture died. It [does not keep the audio](https://docs.granola.ai/help-center/taking-notes/transcription), so there is nothing to replay or re-transcribe. It [does not import recordings](https://docs.granola.ai/help-center/taking-notes/transcription). If the session never started, the meeting is gone.
+**Because Granola does not keep the audio.** The [transcription docs](https://docs.granola.ai/help-center/taking-notes/transcription) say Granola does not save audio or video, so there is nothing to play back later. It cannot transcribe uploaded audio files. You can import past transcripts. Desktop speaker labels use names when speaker tags exist, otherwise Me and Them. If a name looks wrong, you cannot settle it by listening. If capture never starts, the meeting is gone.
 
-That is the tradeoff people accepted for a bot-free notepad. It is also why "it just sat there" shows up more often than "the summary was generic." A generic summary can be edited. A blank session cannot.
+Transcription needs a live connection to transcription servers. [Granola's troubleshooting page](https://docs.granola.ai/help-center/troubleshooting/transcription-issues) notes that VPNs, proxies, firewalls, and web filtering can block it, and that a missing side of the call often means Granola is not using the same audio devices as the meeting app. Unstopped back-to-back calls can merge into one transcript. Music or videos on the machine can land in the transcript because Granola captures all system audio.
 
-Desktop speaker labels add a second reliability complaint. Granola can tag Me and Them from microphone versus system audio. Named speakers are not a solved desktop problem. In a three-person call, two people collapse into Them, and action items lose their owner. Mobile in-person capture is further along. Most work meetings are still on a laptop.
+## How does a local-first Linux option compare?
 
-<span id="no-tape-means-you-cannot-check-the-transcript" />
+**Granola is a managed US workspace. Anarlog keeps the working copy on the device and ships a Linux desktop beta.** Pick Granola when the shared notepad, mobile apps, and hosted pipeline are the product you want. Pick a local-first tool when Linux, local SQLite, or a processing path you choose matter more.
 
-## Why can't you replay audio to verify a Granola transcript?
+| Question | Granola | Anarlog |
+| --- | --- | --- |
+| Where notes live | AWS in the United States, plus a local cache | Local SQLite; recordings are separate local files |
+| Linux | No app. Browser can open shared notes. | Desktop beta (Debian 13, Ubuntu 24.04+, Arch, other glibc 2.39+) |
+| Audio after the call | Cached for transcription, then deleted | Configurable retention, with playback while kept |
+| Who transcribes and summarizes | Granola's selected providers | On-device STT on Apple Silicon, a local model server, BYOK, or Anarlog Cloud (US) |
 
-Granola's privacy story and its verification problem are the same design choice. Audio is cached for transcription, then deleted. There is no playback, no clip, and no way to hear the sentence again when a number, a name, or a commitment looks wrong.
+Anarlog started as Hyprnote. It is the open-source, local-first AI meeting notetaker (Char is a different product). The community client is MIT-licensed; enterprise features are commercially licensed. It runs on macOS 15 or later, Windows 10 or 11 (beta), and Linux (beta). The canonical record is SQLite on the machine; Markdown is an export. Local recording and notes do not require an account. Hosted AI, encrypted CloudSync, and sharing are Anarlog Pro features. Anarlog Cloud runs in the US. For Pro, CloudSync starts after encryption setup; turn it off in Settings > Sync.
 
-Users report names getting mangled and notes that are risky to send as-is. That happens in every transcription product. The difference here is that you cannot settle the argument by listening. You either trust the text, ask the other person, or keep typing your own notes as the audit trail, which is the original Granola workflow.
+Processing is two independent choices. Built-in on-device transcription is for supported Apple Silicon Macs. On Linux, storage is local, and you pick a local model server or a provider; a local summary model does not make transcription local. Ollama or LM Studio can handle summaries and chat on your machine. A hosted intelligence provider receives text and instructions. BYOK sends requests from the desktop app to the provider you configured, so that provider's pricing, retention, and training policies apply. BYOK to a remote API is still remote processing. Sync, sharing, and chat web search can also leave the device. Local storage is not the same as local processing.
 
-If you need a record for legal review, coaching, or a disputed quote, this is a disqualifier. If you want less stored audio, it is the reason to stay.
+Anarlog users still need participant consent. Audio retention is under Settings > Privacy and data > Keep recordings: Don't save, 1 day, 3 days, 1 week, 1 month, or Forever, with playback while retained. You back up your own app data folder. Granola's iPhone and Android apps are a real advantage if you capture from a phone. Longer reading: [Anarlog vs Granola](/blog/anarlog-vs-granola/) and [local AI meeting notes](/blog/local-ai-meeting-notes/).
 
-<span id="invisible-capture-is-now-a-legal-and-social-argument" />
+![Anarlog Intelligence settings showing separate provider destinations](anarlog/blog/library/products/anarlog/desktop/2026-09-23-settings-intelligence-providers.png)
 
-## What are the consent, privacy, and training complaints about Granola?
+*Anarlog Intelligence settings: transcription and summaries are separate destinations.*
 
-Granola markets the missing bot as the distinction that matters. Other people in the room do not see a notetaker join. Granola offers a chat notification and a video watermark. Both default off. Enterprise has been piloting an org-wide "Heads Up" notice. Consent stays the user's problem.
+## What else comes up in Granola AI complaints?
 
-That design is now in court. [Chamberlain v. Granola](https://storage.courtlistener.com/recap/gov.uscourts.cand.475308/gov.uscourts.cand.475308.1.0.pdf) alleges that the product intercepts meeting communications without the other participants' knowledge. A [Barnes & Thornburg summary](https://btlaw.com/en/insights/alerts/2026/what-the-granola-class-action-means-for-companies-building-and-deploying-conversation-capture-tools) is a useful read even if you never open the complaint: the legal risk sits with the company that deployed the tool, and optional transparency features do not, by themselves, create consent.
+**Most leftover questions are plan mechanics, not mysterious bugs.**
 
-Reddit comments in the same cluster are simpler. People in Europe call the hidden transcript a GDPR problem. Others just find it weird that nobody else in the meeting knows. Granola's position is that it transcribes and deletes audio rather than storing a recording. That is a real technical difference. It does not answer the social one.
+**Does Granola delete free-plan notes after 30 days?** No. They stay stored. The app hides them until you upgrade. A CSV can include owned notes past that window if those notes have a summary.
 
-Model training sits next to that argument. On Free and Business, [anonymized data may be used to improve Granola's models](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs) unless you turn the setting off. Third-party providers are covered by enterprise agreements that bar training. Org-wide opt-out is an Enterprise control. Granola documents [HIPAA for Enterprise after HIPAA is enabled and a BAA is signed](https://docs.granola.ai/help-center/consent-security-privacy/is-granola-hipaa-compliant). Basic and Business are not covered and should not be used for PHI. Data residency is US AWS.
+**Does "no bot" mean other people know you are transcribing?** Not by default. You can enable a chat notice and a video watermark. Consent is still your responsibility.
 
-None of that makes Granola reckless. It does mean "no bot" is not the same as "no cloud," "no training," or "no consent work."
-
-<span id="when-these-frustrations-matter-and-when-they-do-not" />
-
-## When should you stay with Granola, and when should you switch?
-
-Stay with Granola if the notepad is the product you wanted: you type during calls, its current platform language list covers your week, you will pay for in-app history or maintain exports, and you can live without audio playback. The note quality is why the brand searches are so large.
-
-Look elsewhere when the recurring complaints match your actual meetings:
-
-- your language is missing from the platform you use
-- its language mode does not reliably preserve your mixed-language conversation and terminology
-- you cannot lose a meeting to a silent failure with no tape
-- you need named speakers in group calls
-- you need notes older than 30 days without paying to unlock them
-- legal, health, or residency rules rule out Granola's current cloud path
-
-If the issue is the notepad versus a meeting bot, read the [bot-free AI meeting assistant guide](/blog/bot-free-ai-meeting-assistants/). If the issue is ownership after the call, [local AI meeting notes](/blog/local-ai-meeting-notes/) is the better comparison. If you already know you want a different product, the [Granola alternatives](/blog/granola-ai-alternatives/) piece is the workflow-by-workflow map. If you work on Linux, see [how to transcribe work calls offline and store notes locally on Linux](/blog/linux-offline-ai-meeting-notetaker/).
-
-Anarlog is the open-source option we built for the last group: bot-free capture, local SQLite as the meeting record, transcription and AI you can point at a local model or your own keys, and language coverage that follows your chosen provider or model. It will not attend a meeting when your computer is closed, and you are responsible for backups. That is the trade.
-
-![Anarlog Settings → Intelligence with the list of configurable AI providers](anarlog/blog/library/products/anarlog/desktop/2026-09-23-settings-intelligence-providers.png)
-
-*Anarlog keeps the canonical meeting record in local SQLite and lets you choose the speech and AI providers.*
-
-If the frustration is language, history, or a record you can still open next quarter, [try Anarlog](/).
+Stay with Granola if you like the notepad, you are on Mac, Windows, or mobile, and a US-hosted workspace is acceptable. Look elsewhere for a Linux desktop, a working copy that is not Granola's AWS account, or in-app history past 30 days without Business. If that is the fit, [download Anarlog](/download/) and try it on a call you already take on that computer.
