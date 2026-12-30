@@ -36,6 +36,7 @@ async fn finish(db: &Db, account: &str, import: &str, names: &[&str]) -> bool {
         import,
         &contacts,
         "2026-12-30T00:00:00Z",
+        || true,
     )
     .await
     .unwrap()
@@ -90,18 +91,18 @@ async fn contacts_are_dropped_for_other_accounts_and_closed_connections() {
     let stored = retain_google_contacts(db.pool(), "account-b", || false)
         .await
         .unwrap();
-    assert_eq!(stored.as_deref(), Some("connection-b"));
+    assert_eq!(stored, Some(("connection-b".into(), "import".into())));
     assert_eq!(shown(&db, "account-a").await, ["Ada"]);
     retain_google_contacts(db.pool(), "account-b", || true)
         .await
         .unwrap();
     assert!(shown(&db, "account-a").await.is_empty());
-    for (connection, applies, left) in [
-        ("replaced", true, vec!["Grace"]),
-        ("connection-b", false, vec!["Grace"]),
-        ("connection-b", true, vec![]),
+    for (import, applies, left) in [
+        ("earlier import of the same connection", true, vec!["Grace"]),
+        ("import", false, vec!["Grace"]),
+        ("import", true, vec![]),
     ] {
-        delete_google_contacts(db.pool(), "account-b", Some(connection), || applies)
+        delete_google_contacts(db.pool(), "account-b", Some(import), || applies)
             .await
             .unwrap();
         assert_eq!(shown(&db, "account-b").await, left);

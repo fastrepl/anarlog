@@ -3643,6 +3643,7 @@ fn google_contacts(
     use desktop_gpui::product::integrations::{self, fake::FakeIntegrations};
     let photo = "https://lh3.googleusercontent.com/maya";
     let fake = Arc::new(FakeIntegrations::default());
+    fake.sign_in(Some("00000000-0000-0000-0000-000000000000".into()));
     let mut png = Vec::new();
     image::RgbaImage::from_fn(96, 96, |x, y| {
         image::Rgba([90 + x as u8, 120, 200 - y as u8, 255])

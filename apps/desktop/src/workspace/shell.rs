@@ -1027,11 +1027,11 @@ impl WorkspaceView {
         if self.viewer == viewer {
             return;
         }
-        let previous = std::mem::replace(&mut self.viewer, viewer.clone());
-        self.google_contacts_cleanup = match (&viewer, previous) {
-            (None, Some(account)) => super::contacts::google::forget(&self.runtime, account, cx),
-            _ => super::contacts::google::clean_up(&self.runtime, viewer.clone(), cx),
-        };
+        if let Some(account) = std::mem::replace(&mut self.viewer, viewer.clone()) {
+            super::contacts::google::forget(&self.runtime, account, cx);
+        }
+        self.google_contacts_cleanup =
+            super::contacts::google::clean_up(&self.runtime, viewer.clone(), cx);
         self.set_automation_client(None, cx);
         self.picker
             .update(cx, |picker, cx| picker.set_viewer(viewer.clone(), cx));
@@ -2311,10 +2311,7 @@ pub(super) mod tests {
         let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
         let set_viewer = |account: Option<&str>, window: &mut gpui::VisualTestContext| {
             let account: Option<Arc<str>> = account.map(Arc::from);
-            {
-                let mut signed_in = fake.signed_in.lock().unwrap();
-                *signed_in = (signed_in.0 + 1, account.clone());
-            }
+            fake.sign_in(account.clone());
             workspace.update(window, |view, cx| view.set_viewer(account, cx));
             run_queued(window.executor(), &runtime);
         };
@@ -2367,9 +2364,111 @@ pub(super) mod tests {
         set_viewer(Some("account-a"), window);
         assert!(checks() > 0);
         assert_eq!(count("local_google_contacts"), 1);
-        set_viewer(None, window);
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        drop(
+            runtime
+                .submit(move |_| async move {
+                    let _ = held.await;
+                    Ok(())
+                })
+                .unwrap(),
+        );
+        for account in [None, Some("account-a")] {
+            let account: Option<Arc<str>> = account.map(Arc::from);
+            fake.sign_in(account.clone());
+            workspace.update(window, |view, cx| view.set_viewer(account, cx));
+        }
+        release.send(()).unwrap();
+        run_queued(window.executor(), &runtime);
         assert_eq!(count("local_google_contacts"), 0);
         assert_eq!(count("humans WHERE id = 'grace'"), 1);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_first_google_import_is_checked_hourly_after_contacts_closes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{sync::atomic::Ordering, time::Duration};
+
+        use futures::executor::block_on;
+
+        use crate::{
+            product::integrations::{Installed, fake::FakeIntegrations},
+            test_support::run_queued,
+        };
+
+        let fake = Arc::new(FakeIntegrations::default());
+        fake.sign_in(Some("account-a".into()));
+        fake.on_connect
+            .lock()
+            .unwrap()
+            .push(FakeIntegrations::connection(
+                "google-contacts",
+                "contacts-1",
+                None,
+            ));
+        fake.responses.lock().unwrap().push((
+            "/nango/google-contacts/list".into(),
+            Ok(
+                serde_json::json!({"contacts": [{"resource_name": "people/1", "name": "Ada",
+                "emails": [], "organization": null, "job_title": null, "photo_url": null}],
+                "next_page_token": null}),
+            ),
+        ));
+        cx.update(|cx| cx.set_global(Installed(fake.clone())));
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        let settled = |window: &mut gpui::VisualTestContext| {
+            run_queued(window.executor(), &runtime);
+            window.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let hour = |window: &mut gpui::VisualTestContext| {
+            window
+                .executor()
+                .advance_clock(Duration::from_secs(60 * 60));
+            settled(window);
+        };
+        let checks = || fake.connection_checks.load(Ordering::SeqCst);
+        let stored = || {
+            block_on(
+                runtime
+                    .read_rows("SELECT id FROM local_google_contacts".into(), vec![])
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+            .len()
+        };
+        let open = |route: Route, window: &mut gpui::VisualTestContext| {
+            workspace.update(window, |view, cx| {
+                view.navigate(Navigate::Open(route, false), cx)
+            });
+            settled(window);
+        };
+
+        workspace.update(window, |view, cx| {
+            view.set_viewer(Some("account-a".into()), cx)
+        });
+        settled(window);
+        hour(window);
+        assert_eq!(checks(), 0);
+
+        open(Route::Contacts, window);
+        let button = window.debug_bounds("google-contacts-import").unwrap();
+        window.simulate_click(button.center(), gpui::Modifiers::default());
+        settled(window);
+        assert_eq!((fake.opened.lock().unwrap().len(), stored()), (1, 1));
+
+        open(Route::Templates, window);
+        let before = checks();
+        hour(window);
+        assert_eq!((checks(), stored()), (before + 1, 1));
+        fake.connections.lock().unwrap().clear();
+        hour(window);
+        assert_eq!((checks(), stored()), (before + 2, 0));
+        hour(window);
+        assert_eq!(checks(), before + 2);
         block_on(runtime.shutdown()).unwrap();
     }
 

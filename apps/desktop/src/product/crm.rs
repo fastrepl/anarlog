@@ -1089,10 +1089,21 @@ mod tests {
             Default::default()
         }
 
-        fn disconnect(
+        fn contacts_request(
             &self,
+            _: crate::product::integrations::SignedIn,
+            _: reqwest::Method,
             _: &'static str,
-            _: String,
+            _: Option<Value>,
+        ) -> futures::future::BoxFuture<'static, Result<Value>> {
+            Box::pin(async { Err(ServiceError::Closed) })
+        }
+
+        fn open_contacts(
+            &self,
+            _: crate::product::integrations::SignedIn,
+            _: &'static str,
+            _: Option<String>,
         ) -> futures::future::BoxFuture<'static, Result<()>> {
             Box::pin(async { Err(ServiceError::Closed) })
         }

@@ -36,21 +36,23 @@ pub async fn finish_google_contacts_import(
     import_id: &str,
     contacts: &[GoogleContactRow],
     synced_at: &str,
+    still_applies: impl Fn() -> bool,
 ) -> Result<bool, sqlx::Error> {
     let mut conn = pool.acquire().await?;
     secure_delete(&mut conn, true).await?;
     let mut tx = sqlx::Connection::begin_with(&mut *conn, "BEGIN IMMEDIATE").await?;
-    let current = sqlx::query(
-        "UPDATE local_google_contact_sources SET synced_at = ?
+    let current = still_applies()
+        && sqlx::query(
+            "UPDATE local_google_contact_sources SET synced_at = ?
          WHERE account_id = ? AND import_id = ?",
-    )
-    .bind(synced_at)
-    .bind(account_id)
-    .bind(import_id)
-    .execute(&mut *tx)
-    .await?
-    .rows_affected()
-        == 1;
+        )
+        .bind(synced_at)
+        .bind(account_id)
+        .bind(import_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            == 1;
     if current {
         sqlx::query("DELETE FROM local_google_contacts WHERE account_id = ?")
             .bind(account_id)
@@ -81,15 +83,15 @@ pub async fn finish_google_contacts_import(
 pub async fn delete_google_contacts(
     pool: &SqlitePool,
     account_id: &str,
-    connection_id: Option<&str>,
+    import_id: Option<&str>,
     still_applies: impl Fn() -> bool,
-) -> Result<bool, sqlx::Error> {
+) -> Result<(), sqlx::Error> {
     delete_where(
         pool,
         "account_id = ?1 AND (?2 IS NULL OR account_id IN (
-           SELECT account_id FROM local_google_contact_sources WHERE connection_id = ?2))",
+           SELECT account_id FROM local_google_contact_sources WHERE import_id = ?2))",
         account_id,
-        connection_id,
+        import_id,
         still_applies,
     )
     .await
@@ -99,10 +101,10 @@ pub async fn retain_google_contacts(
     pool: &SqlitePool,
     account_id: &str,
     still_applies: impl Fn() -> bool,
-) -> Result<Option<String>, sqlx::Error> {
+) -> Result<Option<(String, String)>, sqlx::Error> {
     delete_where(pool, "account_id <> ?1", account_id, None, still_applies).await?;
-    sqlx::query_scalar(
-        "SELECT connection_id FROM local_google_contact_sources WHERE account_id = ?",
+    sqlx::query_as(
+        "SELECT connection_id, import_id FROM local_google_contact_sources WHERE account_id = ?",
     )
     .bind(account_id)
     .fetch_optional(pool)
@@ -113,34 +115,34 @@ async fn delete_where(
     pool: &SqlitePool,
     condition: &'static str,
     account_id: &str,
-    connection_id: Option<&str>,
+    import_id: Option<&str>,
     still_applies: impl Fn() -> bool,
-) -> Result<bool, sqlx::Error> {
+) -> Result<(), sqlx::Error> {
     let mut conn = pool.acquire().await?;
     let found: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT EXISTS(SELECT 1 FROM local_google_contacts WHERE {condition})
            OR EXISTS(SELECT 1 FROM local_google_contact_sources WHERE {condition})"
     )))
     .bind(account_id)
-    .bind(connection_id)
+    .bind(import_id)
     .fetch_one(&mut *conn)
     .await?;
     if !found {
-        return Ok(true);
+        return Ok(());
     }
     secure_delete(&mut conn, true).await?;
     let mut tx = sqlx::Connection::begin_with(&mut *conn, "BEGIN IMMEDIATE").await?;
     if !still_applies() {
         tx.rollback().await?;
         secure_delete(&mut conn, false).await?;
-        return Ok(false);
+        return Ok(());
     }
     for table in ["local_google_contacts", "local_google_contact_sources"] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE {condition}"
         )))
         .bind(account_id)
-        .bind(connection_id)
+        .bind(import_id)
         .execute(&mut *tx)
         .await?;
     }
@@ -149,7 +151,7 @@ async fn delete_where(
     sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
         .execute(&mut *conn)
         .await?;
-    Ok(true)
+    Ok(())
 }
 
 async fn secure_delete(conn: &mut SqliteConnection, on: bool) -> Result<(), sqlx::Error> {
