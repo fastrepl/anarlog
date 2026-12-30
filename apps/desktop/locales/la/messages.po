@@ -11364,3 +11364,11 @@ msgstr "Vox clavem OpenRouter Intellegentiae solum cum openrouter.ai, eu.openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Administrator technologiae informationis Google Antigravity exstinxit."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Nexus"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Pauciora ostendere"

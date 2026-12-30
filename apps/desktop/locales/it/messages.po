@@ -13392,3 +13392,7 @@ msgstr "Impossibile salvare le ultime modifiche di questa nota, quindi non è st
 #: src/workspace/undo_delete.rs
 msgid "Note deleted, but its shared link could not be removed."
 msgstr "Nota eliminata, ma non è stato possibile rimuovere il suo link condiviso."
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Mostra meno"

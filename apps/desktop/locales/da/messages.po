@@ -11523,3 +11523,11 @@ msgstr "Stemme deler kun OpenRouter-nøglen fra Intelligens med openrouter.ai, e
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Din it-administrator har slået Google Antigravity fra."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Vis mindre"

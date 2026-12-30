@@ -11648,3 +11648,11 @@ msgstr "Hääl kasutab jaotise Tehisaru OpenRouteri võtit ainult aadressidega o
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Teie IT-administraator on Google Antigravity välja lülitanud."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Kuva vähem"

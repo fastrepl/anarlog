@@ -11762,3 +11762,11 @@ msgstr "„ხმა“ „ინტელექტის“ OpenRouter გა�
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "თქვენმა IT ადმინისტრატორმა Google Antigravity გამორთო."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "ბმული"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "ნაკლების ჩვენება"

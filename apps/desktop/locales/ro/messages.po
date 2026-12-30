@@ -11537,3 +11537,11 @@ msgstr "Voce folosește în comun cheia OpenRouter din Modele AI doar cu openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Administratorul IT a dezactivat Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Afișați mai puțin"

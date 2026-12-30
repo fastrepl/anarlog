@@ -11538,3 +11538,11 @@ msgstr "Розділ «Голос» використовує ключ OpenRouter
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Ваш ІТ-адміністратор вимкнув Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Посилання"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Показати менше"

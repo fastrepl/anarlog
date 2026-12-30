@@ -11744,3 +11744,11 @@ msgstr "Ses bölümi Intellektiň OpenRouter açaryny diňe openrouter.ai, eu.op
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT administratoryňyz Google Antigravity-ni öçürdi."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Baglanyşyk"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Azrak görkeziň"

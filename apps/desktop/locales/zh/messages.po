@@ -12627,3 +12627,7 @@ msgstr "“语音”仅在使用 openrouter.ai、eu.openrouter.ai 或 us.openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "你的 IT 管理员已停用 Google Antigravity。"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "链接"

@@ -11648,3 +11648,11 @@ msgstr "Puhe käyttää tekoälyasetusten OpenRouter-avainta vain osoitteissa op
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT-järjestelmänvalvojasi on poistanut Google Antigravityn käytöstä."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Linkki"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Näytä vähemmän"

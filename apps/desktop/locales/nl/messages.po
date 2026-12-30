@@ -12705,3 +12705,11 @@ msgstr "Resultaat is groter dan 16 MiB"
 #: src/application/startup.rs
 msgid "Email {name}"
 msgstr "E-mail sturen naar {name}"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Minder weergeven"

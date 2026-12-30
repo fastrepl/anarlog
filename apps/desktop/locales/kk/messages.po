@@ -11531,3 +11531,11 @@ msgstr "«Дауыс» бөлімі «Интеллект» бөлімінің Op
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT әкімшіңіз Google Antigravity агентін өшірген."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Сілтеме"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Азырақ көрсету"

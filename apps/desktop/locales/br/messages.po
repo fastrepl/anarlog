@@ -11536,3 +11536,11 @@ msgstr "Ne vez rannet alc'hwez OpenRouter an Naouegezh gant ar Vouezh nemet evit
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Diweredekaet eo bet Google Antigravity gant ho merour IT."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Liamm"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Diskouez nebeutoc'h"
