@@ -1299,6 +1299,7 @@ pub struct CalendarView {
     folder_at_open: Arc<str>,
     menu: Option<(Point<Pixels>, ChipMenu)>,
     focus: FocusHandle,
+    refresh_focus: FocusHandle,
     sync: Entity<CalendarSync>,
     snap: Option<Task<()>>,
     folder_picker: Entity<FolderPicker>,
@@ -1382,6 +1383,7 @@ impl CalendarView {
             folder_at_open: "".into(),
             menu: None,
             focus: cx.focus_handle(),
+            refresh_focus: cx.focus_handle().tab_stop(true),
             sync,
             snap: None,
             folder_picker,
@@ -1716,6 +1718,41 @@ impl CalendarView {
         self.menu = None;
         self.focus.focus(window, cx);
         cx.notify();
+    }
+
+    pub(super) fn contains_focused(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
+
+    pub(super) fn header_focused(&self, window: &Window, cx: &App) -> bool {
+        self.popover.is_none()
+            && !self.focus.is_focused(window)
+            && self.focus.contains_focused(window, cx)
+    }
+
+    pub(super) fn tab(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key != "tab"
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+            || modifiers.function
+            || self.popover.is_some()
+            || self.menu.is_some()
+        {
+            return;
+        }
+        if modifiers.shift {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        cx.stop_propagation();
     }
 
     fn dismiss_popover(&mut self, cx: &mut Context<Self>) {
@@ -2872,9 +2909,18 @@ impl CalendarView {
     }
 
     fn header(&self, title: String, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let focus_ring = move |style: gpui::StyleRefinement| {
+            style.shadow(vec![
+                gpui::BoxShadow::new(px(0.), px(0.), colors.ring)
+                    .spread_radius(px(1.))
+                    .inset(),
+            ])
+        };
         let segment = |id: &'static str| {
             div()
                 .id(id)
+                .tab_index(0)
+                .focus_visible(focus_ring)
                 .h_full()
                 .flex()
                 .items_center()
@@ -2920,6 +2966,9 @@ impl CalendarView {
                                 .id("calendar-syncing")
                                 .a11y_status("Syncing calendars", false)
                                 .flex_shrink_0()
+                                .track_focus(&self.refresh_focus)
+                                .focus_visible(focus_ring)
+                                .rounded(radius::FULL)
                                 .size(px(24.))
                                 .flex()
                                 .items_center()
@@ -2937,6 +2986,8 @@ impl CalendarView {
                                 .a11y_button(refresh.text)
                                 .a11y_language(refresh.locale)
                                 .flex_shrink_0()
+                                .track_focus(&self.refresh_focus)
+                                .focus_visible(focus_ring)
                                 .size(px(24.))
                                 .rounded(radius::FULL)
                                 .flex()
@@ -3393,6 +3444,74 @@ pub(in crate::workspace) mod tests {
         let midnight = |day: NaiveDate| day.and_hms_opt(0, 0, 0).unwrap().and_utc();
         assert!(from <= midnight(next[0]));
         assert!(to >= midnight(*next.last().unwrap() + Days::new(1)));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_keyboard_reaches_and_presses_the_header_buttons(cx: &mut gpui::TestAppContext) {
+        use crate::{
+            test_support::wait_until,
+            workspace::{navigation::Route, shell::tests::shortcut_workspace},
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        workspace.update(window, |workspace, cx| {
+            workspace.open_route(Route::Calendar, false, cx)
+        });
+        window.simulate_resize(gpui::size(px(1200.), px(800.)));
+        let calendar = workspace.read_with(window, |workspace, _| workspace.calendar.clone());
+        wait_until(window.executor(), "the month", || {
+            calendar.read_with(window, |calendar, _| {
+                calendar.columns == 7 && calendar.page.is_some()
+            })
+        });
+        let press = |key: &'static str, cx: &mut gpui::VisualTestContext| {
+            let keystroke = gpui::Keystroke::parse(key).unwrap();
+            cx.simulate_event(KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        };
+        let month =
+            |cx: &mut gpui::VisualTestContext| calendar.read_with(cx, |calendar, _| calendar.month);
+        let today = month(window);
+
+        press("tab", window);
+        press("enter", window);
+        assert!(calendar.read_with(window, |calendar, _| calendar.showing_refresh));
+        for (step, key, shown) in [
+            ("tab", "space", today - Months::new(1)),
+            ("tab", "enter", today),
+            ("tab", "space", today + Months::new(1)),
+            ("shift-tab", "enter", today),
+        ] {
+            press(step, window);
+            press(key, window);
+            assert_eq!(month(window), shown, "{step} {key}");
+        }
+
+        let page = calendar.update_in(window, |calendar, window, cx| {
+            calendar.toggle_popover(Popover::More(today), window, cx);
+            calendar.focus.clone()
+        });
+        press("tab", window);
+        assert!(window.update(|window, _| page.is_focused(window)));
+
+        calendar.update(window, |calendar, cx| calendar.dismiss_popover(cx));
+        press("tab", window);
+        press("tab", window);
+        workspace.update_in(window, |workspace, window, cx| {
+            workspace.chat.update(cx, |chat, cx| {
+                chat.event(crate::chat::state::ChatEvent::Open, window, cx)
+            })
+        });
+        press("enter", window);
+        press("tab", window);
+        press("enter", window);
+        assert_eq!(month(window), today, "the chat covers the header");
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
