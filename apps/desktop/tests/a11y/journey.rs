@@ -341,10 +341,10 @@ fn record_on_home_opens_one_new_note_at_once_and_captures_in_it_when_repeated() 
         );
     }
     app.press(tree.find(Role::Button, "More").id);
-    app.press(app.tree().find(Role::MenuItem, "Start listening").id);
+    app.press(app.tree().find(Role::MenuItem, "Start recording").id);
     if app
         .tree()
-        .try_find(Role::MenuItem, "Start listening")
+        .try_find(Role::MenuItem, "Start recording")
         .is_some()
     {
         app.keys(&["escape"]);
@@ -485,7 +485,7 @@ fn home_hides_record_while_a_capture_runs_and_restores_it_after_stop() {
     app.press(
         app.tree()
             .find(Role::List, "Timeline")
-            .find(Role::Button, "Stop listening")
+            .find(Role::Button, "Stop recording")
             .id,
     );
     app.until("Record back on Home", |tree| {

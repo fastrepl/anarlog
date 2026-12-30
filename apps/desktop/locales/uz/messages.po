@@ -5338,6 +5338,17 @@ msgstr "Avtomatik qo'shishni to'xtatish"
 msgid "Stop listening"
 msgstr "Yozib olishni to'xtatish"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Yozib olishni to'xtatish"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Yozuvni davom ettirish"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Uchrashuv tugaganda yozib olishni to'xtatish"
@@ -6454,7 +6465,7 @@ msgstr "Ulashilgan jilddagi bir qayd import qilish uchun juda chuqur joylashgan"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Siz chiqib ketgan qayd saqlanmadi; qayta urinish uchun uni yana oching."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Ishtirokchi yozib olishga rozi bo'lmadi. Anarlog yozib olishni to'xtatdi."
 
 #: src/application/lifecycle.rs
@@ -11216,7 +11227,7 @@ msgstr "Boshlanishiga {0} daq"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog {seconds} soniyadan keyin yozib olishni to'xtatadi."
 
 msgid "{agent} was not found on this machine."

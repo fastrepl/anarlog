@@ -19,8 +19,7 @@ pub const DISCLOSURE_RETRY: Duration = Duration::from_secs(1);
 
 pub const DISCLOSURE_FAILED: &str =
     "Recording started, but Anarlog could not post the meeting chat disclosure.";
-pub const PARTICIPANT_DECLINED: &str =
-    "A participant declined recording. Anarlog stopped listening.";
+pub const PARTICIPANT_DECLINED: &str = "A participant declined, so Anarlog stopped recording.";
 pub const SCREEN_PERMISSION: &str =
     "Shared screen capture needs Screen Recording permission in Settings";
 

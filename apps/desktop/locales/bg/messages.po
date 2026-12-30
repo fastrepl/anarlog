@@ -5338,6 +5338,17 @@ msgstr "Спиране на автоматичното добавяне"
 msgid "Stop listening"
 msgstr "Спиране на слушането"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Спиране на записа"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Подновяване на записа"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Спиране на записа при край на срещата"
@@ -6394,8 +6405,8 @@ msgstr "Намаляване на мащаба"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Бележка, която затворихте, не е запазена. Отворете я отново, за да опитате пак."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Участник отказа записването. Anarlog спря да слуша."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Участник отказа записването. Anarlog спря записа."
 
 msgid "Account refresh: {error}"
 msgstr "Обновяване на акаунта: {error}"
@@ -9341,8 +9352,8 @@ msgstr "{0} минути преди началото"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog ще спре да слуша след {seconds} сек."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog ще спре записа след {seconds} сек."
 
 #: src/workspace/automations/view.rs
 msgid "When to generate"

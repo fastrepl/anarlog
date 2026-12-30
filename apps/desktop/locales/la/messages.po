@@ -5011,6 +5011,17 @@ msgstr "Additionem automaticam sistere"
 msgid "Stop listening"
 msgstr "Auscultare desinere"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Registrare desinere"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Registrationem resumere"
+
 #: src/chat/components/input/index.tsx
 msgid "Stop response"
 msgstr "Responsum sistere"
@@ -6007,8 +6018,8 @@ msgstr "Minuere"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Nota quam reliquisti servata non est; iterum eam aperi ut denuo coneris."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Particeps registrationem recusavit. Anarlog auscultare desiit."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Particeps registrationem recusavit. Anarlog registrare desiit."
 
 msgid "Account refresh: {error}"
 msgstr "Renovatio rationis: {error}"
@@ -9657,7 +9668,7 @@ msgstr "{0} minutis ante initium"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog post {seconds} s registrare desinet."
 
 #: src/workspace/automations/view.rs

@@ -5338,6 +5338,17 @@ msgstr "Διακοπή αυτόματης προσθήκης"
 msgid "Stop listening"
 msgstr "Διακοπή ακρόασης"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Διακοπή εγγραφής"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Συνέχιση εγγραφής"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Διακοπή εγγραφής όταν τελειώνει η σύσκεψη"
@@ -6394,8 +6405,8 @@ msgstr "Σμίκρυνση"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Μια σημείωση που κλείσατε δεν αποθηκεύτηκε. Ανοίξτε την ξανά για να δοκιμάσετε πάλι."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Ένας συμμετέχων αρνήθηκε την εγγραφή. Το Anarlog σταμάτησε να ακούει."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Ένας συμμετέχων αρνήθηκε την εγγραφή. Το Anarlog σταμάτησε την εγγραφή."
 
 msgid "Account refresh: {error}"
 msgstr "Ανανέωση λογαριασμού: {error}"
@@ -9341,8 +9352,8 @@ msgstr "{0} λεπτά πριν από την έναρξη"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Το Anarlog θα διακόψει την ακρόαση σε {seconds} δευτ."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Το Anarlog θα διακόψει την εγγραφή σε {seconds} δευτ."
 
 #: src/workspace/automations/view.rs
 msgid "When to generate"

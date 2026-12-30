@@ -5305,6 +5305,12 @@ msgstr "Interrompi aggiunta automatica"
 msgid "Stop listening"
 msgstr "Interrompi l'ascolto"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Interrompi registrazione"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Interrompi la registrazione al termine della riunione"
@@ -7112,7 +7118,7 @@ msgid "Restarting in {0}s"
 msgstr "Riavvio tra {0} s"
 
 #: src/editor/transcript.rs
-msgid "Resume listening"
+msgid "Resume recording"
 msgstr "Riprendi registrazione"
 
 #: src/chat/tools_view.rs
@@ -7772,8 +7778,8 @@ msgstr "Anarlog riproverà al prossimo avvio, oppure puoi scartare l'audio non r
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog interromperà l'ascolto tra {seconds} s."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog interromperà la registrazione tra {seconds} s."
 
 #: src/application.rs
 msgid "Close a note window or finish pending work before opening another."
@@ -7975,8 +7981,8 @@ msgid "show this note's folder"
 msgstr "mostrare la cartella di questa nota"
 
 #: src/application/meeting_schedule.rs
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Un partecipante ha rifiutato la registrazione. Anarlog ha interrotto l'ascolto."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Un partecipante ha rifiutato la registrazione. Anarlog ha smesso di registrare."
 
 #: src/application/recording_reminder.rs
 msgid "Recording check timed out. Click Record to start manually."
@@ -13012,10 +13018,6 @@ msgstr "Memo copiato negli appunti"
 #: src/workspace/open_note.rs
 msgid "Select a note from your local library."
 msgstr "Seleziona una nota dalla tua libreria locale."
-
-#: src/workspace/open_note.rs
-msgid "Start listening"
-msgstr "Inizia l'ascolto"
 
 #: src/workspace/open_note.rs
 msgid "{title} copied to clipboard"

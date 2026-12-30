@@ -5338,6 +5338,17 @@ msgstr "Opriți adăugarea automată"
 msgid "Stop listening"
 msgstr "Opriți ascultarea"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Opriți înregistrarea"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Reluați înregistrarea"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Opriți înregistrarea când se încheie întâlnirea"
@@ -7296,8 +7307,8 @@ msgstr "Cu {0} min înainte de început"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog va opri ascultarea peste {seconds} s."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog va opri înregistrarea peste {seconds} s."
 
 #: src/workspace/automations/view.rs
 msgid "When to generate"
@@ -9154,8 +9165,8 @@ msgstr "Nou"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "O notă pe care ați părăsit-o nu a fost salvată; redeschideți-o pentru a reîncerca."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Un participant a refuzat înregistrarea. Anarlog a oprit ascultarea."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Un participant a refuzat înregistrarea. Anarlog a oprit înregistrarea."
 
 msgid "Account refresh: {error}"
 msgstr "Reîmprospătarea contului: {error}"
