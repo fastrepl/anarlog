@@ -507,23 +507,63 @@ fn grapheme_edge(text: &str, offset: usize, forward: bool) -> usize {
         .map_or(offset, |edge| text[..edge].encode_utf16().count())
 }
 
+fn shown_texts(document: &Document) -> (Vec<Range<usize>>, Vec<String>, Vec<Range<usize>>) {
+    let (mut ranges, mut lines, mut embedded) = (Vec::new(), Vec::new(), Vec::new());
+    let mut hidden = 0;
+    for (range, block) in textblocks(document) {
+        let shown = range.start - hidden;
+        for index in 0..block.children.len() {
+            let start = range.start + block.children.prefix(index);
+            let end = range.start + block.children.prefix(index + 1);
+            let node = block.children.get(index).expect("child");
+            if node.text.is_none() && end > start + 1 {
+                hidden += end - start - 1;
+                embedded.push(start..end);
+            }
+        }
+        ranges.push(shown..range.end - hidden);
+        lines.push(inline_text(&block.children));
+    }
+    (ranges, lines, embedded)
+}
+
+fn without_embedded(embedded: &[Range<usize>], position: usize) -> usize {
+    let hidden = embedded
+        .iter()
+        .map(|range| position.min(range.end).saturating_sub(range.start + 1));
+    position - hidden.sum::<usize>()
+}
+
+fn with_embedded(embedded: &[Range<usize>], position: usize) -> usize {
+    embedded.iter().fold(position, |position, range| {
+        if position > range.start {
+            position + range.len() - 1
+        } else {
+            position
+        }
+    })
+}
+
 pub fn carry_selection(
     before: &Document,
     after: &Document,
 ) -> impl Fn(Selection) -> Option<Selection> + Send + use<> {
-    let texts = |document: &Document| -> (Vec<Range<usize>>, Vec<String>) {
-        textblocks(document)
-            .into_iter()
-            .map(|(range, block)| (range, inline_text(&block.children)))
-            .unzip()
-    };
-    let (old_ranges, old) = texts(before);
-    let (new_ranges, new) = texts(after);
+    let (old_ranges, old, old_embedded) = shown_texts(before);
+    let (new_ranges, new, new_embedded) = shown_texts(after);
     let kept_lines = kept_blocks(&old, &new);
     let line_at = |ranges: &[Range<usize>], position: usize| {
         ranges.partition_point(|range| range.end < position)
     };
     move |selection| {
+        let shown = |position| without_embedded(&old_embedded, position);
+        let real = |selection: Selection| Selection {
+            anchor: with_embedded(&new_embedded, selection.anchor),
+            head: with_embedded(&new_embedded, selection.head),
+        };
+        let selection = Selection {
+            anchor: shown(selection.anchor),
+            head: shown(selection.head),
+        };
         let place = |position: usize, after: Option<bool>| {
             let index = line_at(&old_ranges, position);
             let offset = position.checked_sub(old_ranges.get(index)?.start)?;
@@ -681,7 +721,7 @@ pub fn carry_selection(
             ];
             let [(start, _), (end, _)] = ends;
             if start < end && selection_survives(&range, ends) {
-                return Some(if selection.anchor < selection.head {
+                return Some(real(if selection.anchor < selection.head {
                     Selection {
                         anchor: start,
                         head: end,
@@ -691,10 +731,10 @@ pub fn carry_selection(
                         anchor: end,
                         head: start,
                     }
-                });
+                }));
             }
         }
-        place(selection.head, None).map(|(head, _)| Selection::caret(head))
+        place(selection.head, None).map(|(head, _)| real(Selection::caret(head)))
     }
 }
 
@@ -1324,6 +1364,50 @@ mod tests {
         let old = old.iter().map(String::as_str).collect::<Vec<_>>();
         let new = new.iter().map(String::as_str).collect::<Vec<_>>();
         assert_eq!(changes(&old, &new), ((0..300).collect(), vec![]));
+    }
+
+    #[test]
+    fn a_carried_selection_counts_everything_inside_an_unknown_inline_node() {
+        let document = |parts: &[&str]| {
+            let parts: Vec<_> = parts
+                .iter()
+                .map(|part| match part.strip_prefix('#') {
+                    Some(text) => {
+                        json!({"type": "widget", "content": [{"type": "text", "text": text}]})
+                    }
+                    None => json!({"type": "text", "text": part}),
+                })
+                .collect();
+            let next = json!({"type": "paragraph", "content": [{"type": "text", "text": "Next"}]});
+            let paragraph = json!({"type": "paragraph", "content": parts});
+            let doc = json!({"type": "doc", "content": [paragraph, next]});
+            Document::parse(doc.to_string().into()).unwrap()
+        };
+        let widget = document(&["keep", "#nested", " tail"]);
+        let longer = document(&["Now keep", "#nested longer", " tail"]);
+        let removed = document(&["keep tail"]);
+        for (old, new, anchor, head) in [
+            (&widget, &removed, (18, 10), (18, 10)),
+            (&widget, &removed, (22, 14), (24, 16)),
+            (&widget, &longer, (18, 29), (18, 29)),
+            (&widget, &longer, (13, 24), (13, 24)),
+            (&widget, &longer, (8, 24), (8, 24)),
+            (&widget, &longer, (5, 9), (13, 24)),
+            (&widget, &longer, (24, 35), (20, 31)),
+            (&removed, &widget, (10, 18), (10, 18)),
+        ] {
+            let selection = Selection {
+                anchor: anchor.0,
+                head: head.0,
+            };
+            let carried = carry_selection(old, new)(selection).unwrap();
+            assert_eq!(
+                (carried.anchor, carried.head),
+                (anchor.1, head.1),
+                "{anchor:?} {head:?}"
+            );
+            assert!(new.resolve(carried.head).is_ok());
+        }
     }
 
     #[test]
