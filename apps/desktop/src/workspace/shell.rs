@@ -2039,16 +2039,25 @@ impl WorkspaceView {
         }
     }
 
+    pub(super) fn calendar_covered(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.calendar_sidebar.read(cx).covers_page()
+            || !crate::chat::dock_shown(&self.chat, window, cx)
+            || crate::product::cloud::device_approval_view::is_open(cx)
+    }
+
     pub(super) fn tab_into_list(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.focus.is_focused(window) {
+        if !self.focus.is_focused(window) && !self.calendar.read(cx).contains_focused(window, cx) {
             return;
         }
         match self.current_route() {
+            Route::Calendar if !self.calendar_covered(window, cx) => self
+                .calendar
+                .update(cx, |calendar, cx| calendar.tab(event, window, cx)),
             Route::Templates => self
                 .templates
                 .update(cx, |templates, cx| templates.tab(event, window, cx)),
