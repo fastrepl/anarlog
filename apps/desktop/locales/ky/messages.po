@@ -1187,6 +1187,15 @@ msgstr "Сүрөттү өзгөртүү"
 msgid "Change speaker"
 msgstr "Сүйлөөчүнү өзгөртүү"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Сүйлөөчү: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "{number}-сүйлөөчү"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Шайкештирүүнү улантканга чейин, өзгөртүүлөр ушул түзмөктө калат."
@@ -6552,8 +6561,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog колдонмосун жаңыртуу керек"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Бул жазманын жаңыртылышы токтоп калды. Сакталбаган текстти көчүрүп алып, Anarlog колдонмосун кайра иштетиңиз."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Бул жазманын жаңыртылышы токтоп калды. Жазмадан чыгардан мурун бүт текстин башка колдонмого көчүрүп алыңыз."
 
 #: src/application/startup.rs
 #: src/main.rs
@@ -9806,6 +9815,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Сиз жазган текст азырынча сактала элек. Anarlog колдонмосун жабардан мурун аны көчүрүп алыңыз."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Эч нерсе өзгөртүлгөн жок, анткени ичине салынган деңгээлдер өтө көп болуп калмак. Деңгээлдерди азайтып, кайра аракет кылыңыз."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Сиз жазган текст азырынча сактала элек. Anarlog колдонмосун жабардан мурун аны көчүрүп, башка жерге чаптаңыз."
 
@@ -9856,6 +9869,26 @@ msgstr "Жазма дагы эле жүктөлүп жатат."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Жазманын акыркы маалыматын жүктөө мүмкүн болбоду. Кайра аракет кылуу үчүн ушул жазманы кайра ачыңыз."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Бул текст ачууга өтө чоң."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Ал дагы эле сакталган, бирок аны бул жерде көрсөтүүгө же түзөтүүгө болбойт. Эгер аны файлдан импорттогон болсоңуз, ал файлды жок кылбаңыз."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Бул текстти ачуу мүмкүн болбоду."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Ачуу аракети сакталганды өзгөрткөн жок, бирок текстти бул жерде көрсөтүүгө же түзөтүүгө болбойт. Эгер аны файлдан импорттогон болсоңуз, ал файлды жок кылбаңыз."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Бул жазманын айрым маалыматын көрсөтүүгө болбойт."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -11362,6 +11395,14 @@ msgstr "Реалдуу убакыттагы журналдын жазуусу ө
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Кадалган өтмөктөр 64 КиБ чегинен ашат."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Кадалган өтмөктөрүңүздү жүктөө мүмкүн болбоду. Сакталган тизмени окуу мүмкүн эмес, ошондуктан ал өзгөртүлгөн жок."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Кадалган өтмөктөрүңүздү жүктөө мүмкүн болбоду. Кайра аракет кылуу үчүн Anarlog колдонмосун кайра иштетиңиз."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
@@ -11498,3 +11539,11 @@ msgstr "«Үн» бөлүмү «Интеллект» бөлүмүнүн OpenRout
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT администраторуңуз Google Antigravity агентин өчүргөн."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Шилтеме"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Азыраак көрсөтүү"

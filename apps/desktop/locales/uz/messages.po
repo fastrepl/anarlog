@@ -1187,6 +1187,15 @@ msgstr "Rasmni o'zgartirish"
 msgid "Change speaker"
 msgstr "So'zlovchini o'zgartirish"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "So'zlovchi: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "So'zlovchi {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Sinxronlashni davom ettirmaguningizcha o'zgarishlar shu qurilmada qoladi."
@@ -6584,8 +6593,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlogni yangilash kerak"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Bu qayd endi yangilanmayapti. Saqlanmagan matndan nusxa oling, keyin Anarlogni qayta ishga tushiring."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Bu qayd endi yangilanmayapti. Qayddan chiqishdan oldin butun matnidan boshqa ilovaga nusxa oling."
 
 #: src/product/onboarding/view/sections.rs
 msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat."
@@ -7535,6 +7544,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Yozganingiz hali saqlanmagan. Anarlogni yopishdan oldin undan nusxa oling."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Hech narsa o'zgartirilmadi, chunki ichma-ich darajalar juda ko'p bo'lib ketardi. Darajalarni kamaytiring, keyin qayta urinib ko'ring."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Yozganingiz hali saqlanmagan. Anarlogni yopishdan oldin undan nusxa olib, boshqa joyga joylang."
 
@@ -7585,6 +7598,26 @@ msgstr "Qayd hali yuklanmoqda."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Qaydning so'nggi ma'lumotlarini yuklab bo'lmadi. Qayta urinish uchun shu qaydni yana oching."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Bu matn ochish uchun juda katta."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "U hali ham saqlangan, lekin uni bu yerda ko'rsatib yoki tahrirlab bo'lmaydi. Agar uni fayldan import qilgan bo'lsangiz, o'sha faylni o'chirmang."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Bu matnni ochib bo'lmadi."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Ochishga urinish saqlangan narsani o'zgartirmadi, lekin matnni bu yerda ko'rsatib yoki tahrirlab bo'lmaydi. Agar uni fayldan import qilgan bo'lsangiz, o'sha faylni o'chirmang."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Bu qaydning ayrim ma'lumotlarini ko'rsatib bo'lmaydi."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -11356,6 +11389,14 @@ msgstr "Jonli jurnal yozuvi juda katta."
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Qadalgan varaqlar 64 KiB chegarasidan oshdi."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Qadalgan varaqlaringizni yuklab bo'lmadi. Saqlangan ro'yxatni o'qib bo'lmaydi, shuning uchun u o'zgartirilmadi."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Qadalgan varaqlaringizni yuklab bo'lmadi. Qayta urinish uchun Anarlogni qayta ishga tushiring."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
@@ -11498,3 +11539,11 @@ msgstr "Ovoz Intellekt bo'limidagi OpenRouter kalitidan faqat openrouter.ai, eu.
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT administratoringiz Google Antigravity'ni o'chirib qo'ygan."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Havola"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Kamroq ko'rsatish"

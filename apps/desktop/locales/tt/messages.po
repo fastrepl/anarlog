@@ -1143,6 +1143,15 @@ msgstr "Фотоны алыштыру"
 msgid "Change speaker"
 msgstr "Сөйләүчене үзгәртү"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Сөйләүче: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Сөйләүче {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Синхронлаштыруны дәвам иткәнче үзгәрешләр шушы җайланмада кала."
@@ -7621,6 +7630,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Сез язган текст әлегә сакланмаган. Anarlog кушымтасын япканчы аны күчереп алыгыз."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Бернәрсә дә үзгәртелмәде, чөнки эчке дәрәҗәләр артык күп булыр иде. Дәрәҗәләр санын киметегез, аннары кабатлап карагыз."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Сез язган текст әлегә сакланмаган. Anarlog кушымтасын япканчы аны күчереп, башка урынга куегыз."
 
@@ -7671,6 +7684,26 @@ msgstr "Язма әле йөкләнә."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Язманың соңгы мәгълүматларын йөкләп булмады. Кабатлап карау өчен бу язманы яңадан ачыгыз."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Бу текст ачу өчен артык зур."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Ул әле дә сакланган, ләкин аны монда күрсәтеп яки үзгәртеп булмый. Әгәр аны файлдан импортлаган булсагыз, ул файлны бетермәгез."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Бу текстны ачып булмады."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Ачарга тырышу сакланганны үзгәртмәде, ләкин текстны монда күрсәтеп яки үзгәртеп булмый. Әгәр аны файлдан импортлаган булсагыз, ул файлны бетермәгез."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Бу язманың кайбер мәгълүматларын күрсәтеп булмый."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -10072,8 +10105,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog кушымтасын яңартырга кирәк"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Бу язма башка яңартылмый. Сакланмаган текстны күчереп алыгыз, аннары Anarlog кушымтасын яңадан җибәрегез."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Бу язма башка яңартылмый. Язмадан чыкканчы аның бөтен текстын башка кушымтага күчереп алыгыз."
 
 #: src/application/startup.rs
 msgid "Another Anarlog process is preparing your data, possibly finishing an update. The app will open automatically when it is ready."
@@ -11417,6 +11450,14 @@ msgstr "Дөрес булмаган сылтама"
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Беркетелгән таблар 64 КиБ чигеннән арта."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Беркетелгән табларыгызны йөкләп булмады. Сакланган исемлекне укып булмый, шуңа күрә ул үзгәртелмәде."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Беркетелгән табларыгызны йөкләп булмады. Кабатлап карау өчен Anarlog кушымтасын яңадан җибәрегез."
+
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/workspace/pins.rs src/application.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
@@ -11695,3 +11736,11 @@ msgstr "Тавыш бүлеге Интеллектның OpenRouter ачкычы
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT-администраторыгыз Google Antigravity агентын сүндергән."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Сылтама"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Азрак күрсәтү"

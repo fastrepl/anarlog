@@ -1582,7 +1582,7 @@ mod tests {
                 let _ = done.send(block_on(runtime.shutdown()));
             });
         }
-        while runtime.flush().is_ok() {
+        while !matches!(runtime.flush(), Err(desktop_runtime::ServiceError::Closed)) {
             std::thread::yield_now();
         }
         settle(cx, released(&session));
@@ -1996,7 +1996,7 @@ mod tests {
                 let _ = done.send(block_on(runtime.shutdown()));
             });
         }
-        while runtime.flush().is_ok() {
+        while !matches!(runtime.flush(), Err(desktop_runtime::ServiceError::Closed)) {
             std::thread::yield_now();
         }
         settle(cx, released(&session));

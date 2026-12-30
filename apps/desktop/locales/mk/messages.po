@@ -1187,6 +1187,15 @@ msgstr "Смени фотографија"
 msgid "Change speaker"
 msgstr "Смени говорник"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Говорник: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Говорник {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Промените остануваат на овој уред додека не ја продолжите синхронизацијата."
@@ -9333,8 +9342,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Нешто тргна наопаку. Копирајте го незачуваниот текст, а потоа рестартирајте го Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Оваа белешка престана да се ажурира. Копирајте го незачуваниот текст, а потоа рестартирајте го Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Оваа белешка престана да се ажурира. Копирајте го целиот текст во друга апликација пред да излезете од белешката."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -9363,6 +9372,10 @@ msgstr "Оваа белешка нема папка на овој уред."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Она што го напишавте сè уште не е зачувано. Копирајте го пред да го затворите Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ништо не е променето бидејќи вгнездувањето би било предлабоко. Користете помалку нивоа, па обидете се повторно."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -9415,6 +9428,26 @@ msgstr "Белешката сѐ уште се вчитува."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Не можеше да се вчитаат најновите податоци за белешката. Отворете ја белешкава повторно за да се обидете пак."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Овој текст е преголем за да се отвори."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Сѐ уште е зачуван, но не може да се прикаже или уредува тука. Ако сте го увезле од датотека, не ја бришете таа датотека."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Овој текст не можеше да се отвори."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Обидот да се отвори не го промени зачуваното, но текстот не може да се прикаже или уредува тука. Ако сте го увезле од датотека, не ја бришете таа датотека."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Некои податоци за белешкава не може да се прикажат."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -10102,6 +10135,14 @@ msgstr "Неважечки или неподдржан линк за аплик�
 #: src/application.rs
 msgid "Invalid deep link"
 msgstr "Неважечки линк за апликацијата"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Не можеше да се вчитаат вашите закачени картички. Зачуваниот список не може да се прочита, па затоа е оставен непроменет."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Не можеше да се вчитаат вашите закачени картички. Рестартирајте го Anarlog за да се обидете повторно."
 
 #: src/application.rs
 #: src/workspace/pins.rs
@@ -11498,3 +11539,11 @@ msgstr "„Глас“ го споделува клучот за OpenRouter од
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Вашиот ИТ-администратор го исклучи Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Врска"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Прикажи помалку"

@@ -1179,6 +1179,15 @@ msgstr "Змяніць фота"
 msgid "Change speaker"
 msgstr "Змяніць моўцу"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Моўца: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Моўца {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Змены застаюцца на гэтай прыладзе, пакуль вы не ўзновіце сінхранізацыю."
@@ -9324,8 +9333,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Нешта пайшло не так. Скапіруйце незахаваны тэкст, а потым перазапусціце Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Гэта нататка перастала абнаўляцца. Скапіруйце незахаваны тэкст, а потым перазапусціце Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Гэта нататка перастала абнаўляцца. Перш чым выйсці з яе, скапіруйце ўвесь тэкст у іншую праграму."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -9354,6 +9363,10 @@ msgstr "У гэтай нататкі няма папкі на гэтай пры�
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Уведзены вамі тэкст яшчэ не захаваны. Скапіруйце яго, перш чым закрыць Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Нічога не зменена, бо ўкладзенасць была б занадта глыбокай. Зменшыце колькасць узроўняў і паспрабуйце яшчэ раз."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -9406,6 +9419,26 @@ msgstr "Нататка яшчэ загружаецца."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Не ўдалося загрузіць апошнія звесткі пра нататку. Адкрыйце гэту нататку зноў."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Гэты тэкст завялікі, каб яго адкрыць."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Ён па-ранейшаму захаваны, але паказаць або рэдагаваць яго тут нельга. Калі вы імпартавалі яго з файла, не выдаляйце гэты файл."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Не ўдалося адкрыць гэты тэкст."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Спроба адкрыць яго не змяніла захаванае, але паказаць або рэдагаваць тэкст тут нельга. Калі вы імпартавалі яго з файла, не выдаляйце гэты файл."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Некаторыя звесткі пра гэту нататку паказаць немагчыма."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -10093,6 +10126,14 @@ msgstr "Спасылка на праграму недапушчальная аб
 #: src/application.rs
 msgid "Invalid deep link"
 msgstr "Недапушчальная спасылка на праграму"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Не ўдалося загрузіць замацаваныя ўкладкі. Захаваны спіс немагчыма прачытаць, таму ён застаўся без змен."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Не ўдалося загрузіць замацаваныя ўкладкі. Каб паспрабаваць яшчэ раз, перазапусціце Anarlog."
 
 #: src/application.rs
 #: src/workspace/pins.rs
@@ -11489,3 +11530,11 @@ msgstr "«Голас» выкарыстоўвае ключ OpenRouter з раз�
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Ваш ІТ-адміністратар адключыў Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Спасылка"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Паказаць менш"

@@ -1179,6 +1179,15 @@ msgstr "Muuda fotot"
 msgid "Change speaker"
 msgstr "Muuda kõnelejat"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Kõneleja: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Kõneleja {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Muudatused jäävad sellesse seadmesse, kuni sünkroonimist jätkate."
@@ -7516,8 +7525,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Midagi läks valesti. Kopeerige salvestamata tekst ja taaskäivitage siis Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Selle märkme uuendamine katkes. Kopeerige salvestamata tekst ja taaskäivitage siis Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Selle märkme uuendamine katkes. Kopeerige kogu tekst teise rakendusse, enne kui märkmest lahkute."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7546,6 +7555,10 @@ msgstr "Sellel märkmel pole selles seadmes kausta."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Teie kirjutatu pole veel salvestatud. Kopeerige see enne Anarlogi sulgemist."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Midagi ei muudetud, sest tasemeid oleks liiga palju. Kasutage vähem tasemeid ja proovige uuesti."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -7598,6 +7611,26 @@ msgstr "Märget alles laaditakse."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Märkme uusimaid üksikasju ei saanud laadida. Uuesti proovimiseks avage see märge uuesti."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "See tekst on avamiseks liiga suur."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "See on endiselt salvestatud, kuid seda ei saa siin kuvada ega muuta. Kui importisite selle failist, hoidke see fail alles."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Seda teksti ei saanud avada."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Avamiskatse ei muutnud salvestatut, kuid teksti ei saa siin kuvada ega muuta. Kui importisite selle failist, hoidke see fail alles."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Selle märkme mõningaid üksikasju ei saa kuvada."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -9415,6 +9448,14 @@ msgstr "Kinnitatud vahekaarte alles salvestatakse. Proovige väljuda uuesti, kui
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Kinnitatud vahekaardid ületavad 64 KiB piiri."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Teie kinnitatud vahekaarte ei saanud laadida. Salvestatud loendit ei saa lugeda, seega jäeti see muutmata."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Teie kinnitatud vahekaarte ei saanud laadida. Uuesti proovimiseks taaskäivitage Anarlog."
 
 #: src/application.rs
 #: src/workspace/pins.rs
@@ -11607,3 +11648,11 @@ msgstr "Hääl kasutab jaotise Tehisaru OpenRouteri võtit ainult aadressidega o
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Teie IT-administraator on Google Antigravity välja lülitanud."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Kuva vähem"

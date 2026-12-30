@@ -6,9 +6,10 @@ use gpui::{
 
 use super::{
     EditorPane, clipboard,
+    document::EditResult,
     model::{EditorModel, Selection},
 };
-use crate::{contracts::EditorEvent, ui::caret::Caret};
+use crate::{contracts::EditorEvent, ui::caret::Caret, workspace::resource_list::step_menu};
 
 impl EditorPane {
     pub(super) fn key(
@@ -17,6 +18,10 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.still_entering_link(event, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let before = self.revision();
         self.apply_key(event, window, cx);
         self.typed(before, cx);
@@ -36,6 +41,11 @@ impl EditorPane {
         Caret::reset_entity(&self.caret, cx);
         let raw_key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
+        let composing_key = self.compose_key;
+        self.compose_key = raw_key == "multi_key"
+            || composing_key
+                && event.keystroke.key_char.is_none()
+                && (raw_key == "space" || raw_key.chars().count() == 1);
 
         if self.resize.is_some() && raw_key == "escape" {
             self.resize = None;
@@ -44,38 +54,35 @@ impl EditorPane {
             return;
         }
 
-        if self.spell_menu.is_some() {
+        if let Some(menu) = &self.text_menu {
             match raw_key {
-                "escape" => {
-                    self.spell_menu = None;
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
-                }
+                "escape" | "tab" => self.close_text_menu(),
                 "up" | "down" => {
-                    if let Some(menu) = &mut self.spell_menu {
-                        let count = menu.item_count();
-                        if count > 0 {
-                            menu.selected = if raw_key == "down" {
-                                (menu.selected + 1) % count
-                            } else {
-                                (menu.selected + count - 1) % count
-                            };
+                    let enabled: Vec<_> = self
+                        .text_menu_items(self.spell_menu.as_ref(), cx)
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, item)| (!item.disabled).then_some(index))
+                        .collect();
+                    let selected = step_menu(menu.selected, &enabled, raw_key == "down");
+                    if let Some(menu) = &mut self.text_menu {
+                        if let Some(index) = selected {
+                            menu.scroll.scroll_to_item(index);
                         }
+                        menu.selected = selected;
                     }
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
                 }
                 "enter" => {
-                    self.activate_spell_menu_selection(window, cx);
-                    cx.stop_propagation();
-                    return;
+                    if let Some(index) = menu.selected {
+                        let target = menu.target.clone();
+                        self.choose_from_text_menu(&target, index, window, cx);
+                    }
                 }
-                _ => {
-                    self.spell_menu = None;
-                }
+                _ => {}
             }
+            cx.stop_propagation();
+            cx.notify();
+            return;
         }
 
         if self.link_input.is_some() {
@@ -220,7 +227,16 @@ impl EditorPane {
             }
             return;
         }
+        if composing_key && raw_key == "escape" {
+            cx.stop_propagation();
+            return;
+        }
         if event.prefer_character_input {
+            return;
+        }
+        if raw_key == "menu" || raw_key == "f10" && modifiers == gpui::Modifiers::shift() {
+            self.open_text_menu_at_caret(window, cx);
+            cx.stop_propagation();
             return;
         }
 
@@ -373,6 +389,22 @@ impl EditorPane {
                 let result = model.move_list_item(raw_key == "up").map(|_| ());
                 self.edited(before, result, cx);
                 self.reveal_caret();
+            }
+            cx.stop_propagation();
+            return;
+        }
+
+        if raw_key == "enter"
+            && modifiers.secondary(cx)
+            && !modifiers.shift
+            && !modifiers.alt
+            && let Some(model) = &mut self.model
+            && let Some(task) = model.task_at_caret()
+        {
+            if !event.is_held {
+                let before = model.revision;
+                let result = model.toggle_task(task);
+                self.edited(before, result, cx);
             }
             cx.stop_propagation();
             return;
@@ -693,10 +725,19 @@ impl EditorPane {
         text: &str,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.insert_text(range, cx, |model, range| model.type_text(range, text))
+    }
+
+    fn insert_text(
+        &mut self,
+        range: Option<Range<usize>>,
+        cx: &mut Context<Self>,
+        insert: impl FnOnce(&mut EditorModel, Range<usize>) -> EditResult<()>,
+    ) -> bool {
         if self.link_input.is_some() {
             return false;
         }
-        self.spell_menu = None;
+        self.close_text_menu();
         self.selected_image = None;
         self.wrap_end = false;
         self.preferred_x = None;
@@ -707,7 +748,7 @@ impl EditorPane {
         let range = range
             .or_else(|| model.marked_range())
             .unwrap_or_else(|| model.selection.range());
-        let result = model.type_text(range, text);
+        let result = insert(model, range);
         let accepted = result.is_ok();
         if accepted {
             model.commit_composition();
@@ -752,10 +793,11 @@ impl EntityInputHandler for EditorPane {
             let Some(model) = &mut self.model else {
                 return;
             };
-            if !model.composing() {
+            let composing = model.composing();
+            model.commit_composition();
+            if !composing {
                 return;
             }
-            model.commit_composition();
             (model.read_only, model.revision, model.document.clone())
         };
         if self.is_remotely_deleted() || self.read_only || model_read_only {
@@ -793,7 +835,12 @@ impl EntityInputHandler for EditorPane {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.replace_text(range, text, cx) {
+        let now = cx.background_executor().now();
+        if self.text_menu.is_none()
+            && self.insert_text(range, cx, |model, range| {
+                model.type_text_at(range, text, now)
+            })
+        {
             cx.emit(EditorEvent::Typed);
         }
     }
@@ -805,10 +852,9 @@ impl EntityInputHandler for EditorPane {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.link_input.is_some() {
+        if self.link_input.is_some() || self.text_menu.is_some() {
             return;
         }
-        self.spell_menu = None;
         self.selected_image = None;
         self.wrap_end = false;
         self.preferred_x = None;
@@ -818,6 +864,9 @@ impl EntityInputHandler for EditorPane {
         let before = model.revision;
         let end = text.encode_utf16().count();
         let result = model.compose(range, text, selected.unwrap_or(end..end));
+        if result.is_ok() && model.revision == before && !model.composing() {
+            return;
+        }
         self.edited(before, result, cx);
         self.typed(Some(before), cx);
     }

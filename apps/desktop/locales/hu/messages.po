@@ -1187,6 +1187,15 @@ msgstr "Fotó módosítása"
 msgid "Change speaker"
 msgstr "Beszélő módosítása"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Beszélő: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "{number}. beszélő"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "A módosítások ezen az eszközön maradnak, amíg nem folytatja a szinkronizálást."
@@ -7591,8 +7600,8 @@ msgid "Anarlog needs an update"
 msgstr "Az Anarlog frissítésre szorul"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Ez a jegyzet már nem frissül. Másolja ki a nem mentett szöveget, majd indítsa újra az Anarlogot."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Ez a jegyzet már nem frissül. Mielőtt kilép belőle, másolja át a teljes szövegét egy másik alkalmazásba."
 
 #: src/application/startup.rs
 #: src/main.rs
@@ -9283,6 +9292,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "A beírt szöveg még nincs mentve. Másolja ki, mielőtt bezárja az Anarlogot."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Nem történt módosítás, mert túl sok lenne az egymásba ágyazott szint. Használjon kevesebb szintet, majd próbálja újra."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "A beírt szöveg még nincs mentve. Másolja ki, és illessze be máshová, mielőtt bezárja az Anarlogot."
 
@@ -9333,6 +9346,26 @@ msgstr "A jegyzet még betöltődik."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Nem sikerült betölteni a jegyzet legfrissebb adatait. Nyissa meg újra ezt a jegyzetet."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Ez a szöveg túl nagy, ezért nem nyitható meg."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Továbbra is mentve van, de itt nem jeleníthető meg és nem szerkeszthető. Ha fájlból importálta, tartsa meg azt a fájlt."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Ezt a szöveget nem sikerült megnyitni."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "A megnyitási kísérlet nem változtatott a mentett tartalmon, de a szöveg itt nem jeleníthető meg és nem szerkeszthető. Ha fájlból importálta, tartsa meg azt a fájlt."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Ennek a jegyzetnek néhány adata nem jeleníthető meg."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -11295,6 +11328,14 @@ msgstr "Az összefoglalók létrehozása még nem áll készen."
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "A kitűzött lapok túllépik a 64 KiB-os korlátot."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Nem sikerült betölteni a kitűzött lapjait. A mentett lista nem olvasható, ezért változatlan maradt."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Nem sikerült betölteni a kitűzött lapjait. Az újrapróbálkozáshoz indítsa újra az Anarlogot."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
@@ -11496,3 +11537,11 @@ msgstr "A Beszéd csak a következőkkel osztja meg az MI-modellek OpenRouter-ku
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Az informatikai rendszergazda kikapcsolta a Google Antigravity szolgáltatást."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Hivatkozás"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Kevesebb megjelenítése"

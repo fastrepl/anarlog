@@ -4256,12 +4256,12 @@ mod tests {
     fn long_translated_dialog_buttons_stay_readable(cx: &mut TestAppContext) {
         let cloud = Cloud::holding(&[]);
         open(cx, cloud.clone());
-        cx.update(|cx| i18n::set_locale("en", cx));
+        cx.update(|cx| cx.set_global(i18n::LocaleState::new("en")));
         let (view, cx) = cx.add_window_view(|_, cx| TeamsView::new(cloud, cx));
         cx.simulate_resize(gpui::size(px(500.), px(500.)));
         view.update(cx, |view, cx| view.open_dialog(Dialog::Delete, cx));
         for (locale, wraps) in [("en", false), ("ru", true)] {
-            cx.update(|_, cx| i18n::set_locale(locale, cx));
+            cx.update(|_, cx| cx.set_global(i18n::LocaleState::new(locale)));
             cx.run_until_parked();
             let cancel = cx.debug_bounds("dialog-cancel").unwrap();
             let confirm = cx.debug_bounds("dialog-confirm").unwrap();

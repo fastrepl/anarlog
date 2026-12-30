@@ -2,6 +2,7 @@ use std::{
     collections::{HashSet, VecDeque},
     ops::Range,
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Map, Value, json};
@@ -9,7 +10,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
     document::{
-        Document, EditResult, Node, NodeId, NodeRef, concat_inline, inline_text, split_inline, utf8,
+        Document, EditResult, Node, NodeId, NodeRef, Resolved, concat_inline, inline_text,
+        split_inline, utf8,
     },
     sequence::{Measured, Sequence},
 };
@@ -17,6 +19,7 @@ use super::{
 const HISTORY_BYTES: usize = 8 * 1024 * 1024;
 const HISTORY_ENTRIES: usize = 2048;
 const MAX_INSERT_BYTES: usize = 1024 * 1024;
+const TYPING_PAUSE: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Selection {
@@ -56,6 +59,12 @@ struct Composition {
     before: Checkpoint,
     range: Range<usize>,
     bytes: usize,
+    replaced: bool,
+}
+
+struct ErasedComposition {
+    composition: Composition,
+    revision: u64,
 }
 
 #[derive(Clone)]
@@ -63,7 +72,13 @@ struct InputRuleUndo {
     before: Checkpoint,
     trigger_range: Range<usize>,
     trigger_text: String,
+    stored_marks: Option<Vec<Value>>,
     revision: u64,
+}
+
+struct Typing {
+    revision: u64,
+    at: Instant,
 }
 
 #[derive(Clone, Debug)]
@@ -102,8 +117,11 @@ pub struct EditorModel {
     redo: Vec<HistoryEntry>,
     history_bytes: usize,
     composition: Option<Composition>,
+    erased_composition: Option<ErasedComposition>,
     batch_cost: Option<usize>,
     last_input_rule: Option<InputRuleUndo>,
+    typing: Option<Typing>,
+    joining_bytes: Option<usize>,
 }
 
 impl EditorModel {
@@ -121,8 +139,11 @@ impl EditorModel {
             redo: Vec::new(),
             history_bytes: 0,
             composition: None,
+            erased_composition: None,
             batch_cost: None,
             last_input_rule: None,
+            typing: None,
+            joining_bytes: None,
         }
     }
 
@@ -175,8 +196,15 @@ impl EditorModel {
         let revision = self.revision;
         let mapping = self.last_mapping.take();
         let marks = self.stored_marks.clone();
+        let input_rule = self.last_input_rule.clone();
         self.batch_cost = Some(0);
-        let result = action(self);
+        let result = action(self).and_then(|()| {
+            if self.document.too_deep_to_save() {
+                Err(crate::i18n::NESTED_TOO_DEEPLY.into())
+            } else {
+                Ok(())
+            }
+        });
         let cost = self.batch_cost.take().expect("active transaction");
         if result.is_err() {
             self.document.root = before.root;
@@ -184,6 +212,7 @@ impl EditorModel {
             self.revision = revision;
             self.last_mapping = mapping;
             self.stored_marks = marks;
+            self.last_input_rule = input_rule;
         } else if revision != self.revision {
             if let Some(composition) = &mut self.composition {
                 composition.bytes += cost;
@@ -194,8 +223,15 @@ impl EditorModel {
         result
     }
 
-    fn push_history(&mut self, before: Checkpoint, bytes: usize) {
+    fn push_history(&mut self, mut before: Checkpoint, mut bytes: usize) {
         self.redo.clear();
+        if let Some(joining) = self.joining_bytes.take()
+            && let Some(group) = self.undo.pop_back()
+        {
+            self.history_bytes -= group.bytes;
+            before = group.before;
+            bytes = group.bytes + joining;
+        }
         let entry = HistoryEntry {
             before,
             after: self.checkpoint(),
@@ -214,6 +250,26 @@ impl EditorModel {
         self.selection = selection;
         self.stored_marks = None;
         self.last_input_rule = None;
+        self.typing = None;
+        self.erased_composition = None;
+    }
+
+    pub fn edit_at(
+        &mut self,
+        selection: Selection,
+        edit: impl FnOnce(&mut Self) -> EditResult<()>,
+    ) -> EditResult<()> {
+        let before = self.selection;
+        let marks = self.stored_marks.clone();
+        let input_rule = self.last_input_rule.clone();
+        let typing = self.typing.take();
+        self.select(selection);
+        edit(self).inspect_err(|_| {
+            self.selection = before;
+            self.stored_marks = marks;
+            self.last_input_rule = input_rule;
+            self.typing = typing;
+        })
     }
 
     pub fn normalize_endpoint(&self, position: usize, prefer_end: bool) -> usize {
@@ -270,7 +326,7 @@ impl EditorModel {
     }
 
     pub fn replace(&mut self, range: Range<usize>, text: &str) -> EditResult<()> {
-        self.replace_inner(range, text).map(|_| ())
+        self.transaction(|model| model.replace_inner(range, text).map(|_| ()))
     }
 
     fn replace_inner(&mut self, mut range: Range<usize>, text: &str) -> EditResult<usize> {
@@ -440,19 +496,65 @@ impl EditorModel {
 
     pub fn type_text(&mut self, range: Range<usize>, text: &str) -> EditResult<()> {
         self.ensure_editable()?;
-        if range.is_empty() && text.chars().count() == 1 && self.composition.is_none() {
-            let before = self.checkpoint();
-            if let Some(Ok(())) = self.try_input_rule(range.clone(), text) {
-                self.last_input_rule = Some(InputRuleUndo {
-                    before,
-                    trigger_range: range,
-                    trigger_text: text.to_owned(),
-                    revision: self.revision,
-                });
-                return Ok(());
-            }
+        self.resume_erased_composition(&range);
+        if self.apply_input_rule(&range, text) {
+            return Ok(());
         }
         self.replace(range, text)
+            .inspect_err(|_| self.end_erased_composition())
+    }
+
+    pub fn type_text_at(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        now: Instant,
+    ) -> EditResult<()> {
+        self.ensure_editable()?;
+        self.resume_erased_composition(&range);
+        let previous = self.typing.take();
+        if self.apply_input_rule(&range, text) {
+            return Ok(());
+        }
+        let typed = self.composition.is_none()
+            && range == self.selection.range()
+            && text.graphemes(true).count() == 1;
+        let joins = typed
+            && range.is_empty()
+            && previous.is_some_and(|typing| {
+                typing.revision == self.revision && now.duration_since(typing.at) < TYPING_PAUSE
+            });
+        self.joining_bytes = joins.then_some(text.len());
+        let result = self
+            .replace(range, text)
+            .inspect_err(|_| self.end_erased_composition());
+        self.joining_bytes = None;
+        if typed && result.is_ok() {
+            self.typing = Some(Typing {
+                revision: self.revision,
+                at: now,
+            });
+        }
+        result
+    }
+
+    fn apply_input_rule(&mut self, range: &Range<usize>, text: &str) -> bool {
+        if !range.is_empty() || text.chars().count() != 1 || self.composition.is_some() {
+            return false;
+        }
+        let before = self.checkpoint();
+        let stored_marks = self.stored_marks.clone();
+        let applied = matches!(self.try_input_rule(range.clone(), text), Some(Ok(())));
+        if applied {
+            self.last_input_rule = Some(InputRuleUndo {
+                before,
+                trigger_range: range.clone(),
+                trigger_text: text.to_owned(),
+                stored_marks,
+                revision: self.revision,
+            });
+        }
+        applied
     }
 
     pub fn undo_input_rule(&mut self) -> EditResult<bool> {
@@ -468,7 +570,11 @@ impl EditorModel {
             model.document.root = rule.before.root;
             model.selection = rule.before.selection;
             model.stored_marks = None;
+            if model.joins_code(rule.trigger_range.start)? {
+                model.stored_marks = rule.stored_marks;
+            }
             model.replace(rule.trigger_range, &rule.trigger_text)?;
+            model.stored_marks = None;
             model.record(before, 4096);
             Ok(())
         })?;
@@ -485,6 +591,10 @@ impl EditorModel {
         if in_code {
             return None;
         }
+        let typed_link = marks
+            .into_iter()
+            .flatten()
+            .find(|mark| mark["type"] == "link");
 
         if resolved.node.kind() == "paragraph" && resolved.offset <= 64 {
             let prefix_slice = split_inline(&resolved.node.children, resolved.offset)
@@ -497,7 +607,7 @@ impl EditorModel {
                         all_text = false;
                     }
                 });
-                if all_text {
+                if all_text && mask_links_and_code(&prefix_slice, typed_link).1 == resolved.offset {
                     let prefix = inline_text(&prefix_slice);
                     let candidate = format!("{prefix}{text}");
                     if let Some(res) =
@@ -510,20 +620,28 @@ impl EditorModel {
         }
 
         let mut offset = resolved.offset.saturating_sub(128);
-        let tail = loop {
+        let left = loop {
             match split_inline(&resolved.node.children, offset) {
                 Ok((_, right)) => {
                     let Ok((left, _)) = split_inline(&right, resolved.offset - offset) else {
                         return None;
                     };
-                    break inline_text(&left);
+                    break left;
                 }
                 Err(_) if offset < resolved.offset => offset += 1,
                 Err(_) => return None,
             }
         };
         let tail_at_block_start = offset == 0;
-        self.try_inline_input_rule(&range, &tail, tail_at_block_start, text)
+        let (masked_tail, unlinked_units) = mask_links_and_code(&left, typed_link);
+        self.try_inline_input_rule(
+            &range,
+            &left,
+            &masked_tail,
+            unlinked_units,
+            tail_at_block_start,
+            text,
+        )
     }
 
     fn try_block_input_rule(
@@ -833,10 +951,13 @@ impl EditorModel {
     fn try_inline_input_rule(
         &mut self,
         range: &Range<usize>,
-        tail: &str,
+        left: &Sequence<NodeRef>,
+        masked_tail: &str,
+        unlinked_units: usize,
         tail_at_block_start: bool,
         text: &str,
     ) -> Option<EditResult<()>> {
+        let tail = inline_text(left);
         let candidate = format!("{tail}{text}");
         let trigger_units = text.encode_utf16().count();
 
@@ -855,15 +976,20 @@ impl EditorModel {
         for (pat, replacement) in SYMBOLS {
             if candidate.ends_with(pat) {
                 let remove_before = pat.encode_utf16().count().saturating_sub(trigger_units);
-                if range.start >= remove_before {
-                    return Some(self.replace(range.start - remove_before..range.end, replacement));
+                if unlinked_units >= remove_before {
+                    return Some(
+                        self.replace_shortcut(range.start - remove_before..range.end, replacement),
+                    );
                 }
             }
         }
 
-        if text == "-" && tail.ends_with('-') && tail.chars().rev().nth(1).is_some_and(|c| c != '-')
+        if text == "-"
+            && unlinked_units >= 1
+            && tail.ends_with('-')
+            && tail.chars().rev().nth(1).is_some_and(|c| c != '-')
         {
-            return Some(self.replace(range.start - 1..range.end, "—"));
+            return Some(self.replace_shortcut(range.start - 1..range.end, "—"));
         }
 
         if text == ")" {
@@ -882,10 +1008,11 @@ impl EditorModel {
                     if boundary {
                         let remove_before =
                             pat.encode_utf16().count().saturating_sub(trigger_units);
-                        if range.start >= remove_before {
-                            return Some(
-                                self.replace(range.start - remove_before..range.end, replacement),
-                            );
+                        if unlinked_units >= remove_before {
+                            return Some(self.replace_shortcut(
+                                range.start - remove_before..range.end,
+                                replacement,
+                            ));
                         }
                     }
                 }
@@ -928,11 +1055,11 @@ impl EditorModel {
                     };
                     if boundary {
                         let remove_before = pat.encode_utf16().count();
-                        if range.start >= remove_before {
+                        if unlinked_units >= remove_before {
                             let mut out = String::from(replacement);
                             out.push_str(text);
                             return Some(
-                                self.replace(range.start - remove_before..range.end, &out),
+                                self.replace_shortcut(range.start - remove_before..range.end, &out),
                             );
                         }
                     }
@@ -940,8 +1067,8 @@ impl EditorModel {
             }
         }
 
-        if text == "." && tail.ends_with("..") {
-            return Some(self.replace(range.start - 2..range.end, "…"));
+        if text == "." && unlinked_units >= 2 && tail.ends_with("..") {
+            return Some(self.replace_shortcut(range.start - 2..range.end, "…"));
         }
 
         if matches!(text, "\"" | "'") {
@@ -958,6 +1085,8 @@ impl EditorModel {
             return Some(self.replace(range.clone(), quote));
         }
 
+        let unmasked = candidate;
+        let candidate = format!("{masked_tail}{text}");
         const MARK_RULES: [(&str, &str); 8] = [
             ("**", "bold"),
             ("__", "bold"),
@@ -977,7 +1106,11 @@ impl EditorModel {
                 let delim_units = delim.encode_utf16().count();
                 let content_units = content.encode_utf16().count();
                 let in_doc_units = delim_units + content_units + (delim_units - 1);
-                if range.start >= in_doc_units {
+                let clears_marks = mark == "code"
+                    && match_delimited_suffix(&unmasked, delim, tail_at_block_start)
+                        .is_none_or(|content| content.encode_utf16().count() != content_units)
+                    && has_marks(left, in_doc_units);
+                if range.start >= in_doc_units && !clears_marks {
                     let open_start = range.start - in_doc_units;
                     let close_in_doc = delim_units - 1;
                     let range_end = range.end;
@@ -1255,6 +1388,28 @@ impl EditorModel {
         Ok(())
     }
 
+    fn replace_shortcut(&mut self, range: Range<usize>, replacement: &str) -> EditResult<()> {
+        if !self.joins_code(range.start)? {
+            return self.replace(range, replacement);
+        }
+        self.stored_marks = Some(self.insertion_marks(range.end)?);
+        let result = self.replace(range, replacement);
+        self.stored_marks = None;
+        result
+    }
+
+    fn joins_code(&self, position: usize) -> EditResult<bool> {
+        let marks = self.insertion_marks(position)?;
+        Ok(marks.iter().any(|mark| mark["type"] == "code"))
+    }
+
+    fn insertion_marks(&self, position: usize) -> EditResult<Vec<Value>> {
+        let resolved = self.document.resolve(position)?;
+        let fields = self.insertion_fields(&resolved.node, resolved.offset);
+        let marks = fields.get("marks").and_then(Value::as_array);
+        Ok(marks.cloned().unwrap_or_default())
+    }
+
     fn insertion_fields(&self, block: &NodeRef, offset: usize) -> Arc<Map<String, Value>> {
         let previous = block.children.locate(offset.saturating_sub(1));
         let next = block.children.locate(offset);
@@ -1295,6 +1450,7 @@ impl EditorModel {
         text: &str,
         selected: Range<usize>,
     ) -> EditResult<()> {
+        let replaces = range.as_ref().is_some_and(|range| !range.is_empty());
         let replacement = range
             .or_else(|| self.marked_range())
             .unwrap_or_else(|| self.selection.range());
@@ -1303,23 +1459,35 @@ impl EditorModel {
         }
         utf8(text, selected.start)?;
         utf8(text, selected.end)?;
+        self.ensure_editable()?;
+        if self.composition.is_none() && text.is_empty() && !replaces {
+            return Ok(());
+        }
+        self.resume_erased_composition(&replacement);
         let new_composition = self.composition.is_none();
         if new_composition {
             self.composition = Some(Composition {
                 before: self.checkpoint(),
                 range: replacement.clone(),
                 bytes: 0,
+                replaced: !replacement.is_empty(),
             });
+        } else if let Some(composition) = &mut self.composition {
+            composition.replaced |= replacement.start < composition.range.start
+                || replacement.end > composition.range.end;
         }
-        let start = match self.replace_inner(replacement.clone(), text) {
-            Ok(start) => start,
-            Err(error) => {
-                if new_composition {
-                    self.composition = None;
-                }
-                return Err(error);
+        let mut start = 0;
+        if let Err(error) = self.transaction(|model| {
+            start = model.replace_inner(replacement, text)?;
+            Ok(())
+        }) {
+            if new_composition {
+                self.composition = None;
+            } else {
+                self.end_erased_composition();
             }
-        };
+            return Err(error);
+        }
         let end = start + text.encode_utf16().count();
         self.composition
             .as_mut()
@@ -1329,10 +1497,41 @@ impl EditorModel {
             anchor: start + selected.start,
             head: start + selected.end,
         };
+        self.end_erased_composition();
         Ok(())
     }
 
+    fn end_erased_composition(&mut self) {
+        if let Some(composition) = self
+            .composition
+            .take_if(|composition| composition.range.is_empty())
+        {
+            if composition.replaced {
+                self.push_history(composition.before.clone(), composition.bytes.max(2048));
+            }
+            self.erased_composition = Some(ErasedComposition {
+                composition,
+                revision: self.revision,
+            });
+        }
+    }
+
+    fn resume_erased_composition(&mut self, range: &Range<usize>) {
+        if let Some(erased) = self.erased_composition.take()
+            && erased.revision == self.revision
+            && erased.composition.range == *range
+        {
+            if erased.composition.replaced
+                && let Some(entry) = self.undo.pop_back()
+            {
+                self.history_bytes -= entry.bytes;
+            }
+            self.composition = Some(erased.composition);
+        }
+    }
+
     pub fn commit_composition(&mut self) {
+        self.erased_composition = None;
         if let Some(composition) = self.composition.take() {
             self.push_history(composition.before, composition.bytes.max(2048));
         }
@@ -1375,7 +1574,7 @@ impl EditorModel {
         if kind == "underline" && !self.allow_underline {
             return Ok(());
         }
-        self.apply_mark(kind, None)
+        self.transaction(|model| model.apply_mark(kind, None))
     }
 
     pub fn mark_active(&self, kind: &str) -> bool {
@@ -1487,6 +1686,7 @@ impl EditorModel {
                 .unwrap_or_default();
             toggle_marks(&mut marks, kind, None);
             self.stored_marks = Some(marks);
+            self.typing = None;
             return Ok(());
         }
         let (through, right) = split_inline(&from.node.children, to.offset)?;
@@ -1526,6 +1726,10 @@ impl EditorModel {
     }
 
     pub fn set_link(&mut self, href: &str) -> EditResult<()> {
+        self.transaction(|model| model.set_link_inner(href))
+    }
+
+    fn set_link_inner(&mut self, href: &str) -> EditResult<()> {
         self.ensure_editable()?;
         if !href.is_empty() && !super::clipboard::openable_link(href) {
             return Err("Links must use HTTP or HTTPS".into());
@@ -1775,9 +1979,52 @@ impl EditorModel {
     }
 
     pub fn set_block(&mut self, kind: &str, level: Option<u8>) -> EditResult<()> {
+        self.transaction(|model| model.set_block_inner(kind, level))
+    }
+
+    fn set_block_inner(&mut self, kind: &str, level: Option<u8>) -> EditResult<()> {
         self.ensure_editable()?;
+        let range = self.selection.range();
+        if kind != "codeBlock" && self.spans_blocks(range.clone()) {
+            let mut blocks = super::transform::selected_blocks(&self.document, range.clone())?;
+            blocks.retain(|block| {
+                let end = block.start + block.node.children.units();
+                range.end > block.start && range.start < end
+            });
+            if blocks.is_empty() {
+                return Ok(());
+            }
+            blocks.retain(|block| kind == "paragraph" || !self.leads_list_item(&block.path));
+            if blocks.is_empty() {
+                return Err("Lists require a paragraph".into());
+            }
+            return self.transaction(|model| {
+                blocks
+                    .iter()
+                    .try_for_each(|block| model.set_block_at(block, kind, level))
+            });
+        }
         let head = self.normalize_endpoint(self.selection.head, false);
         let resolved = self.document.resolve(head)?;
+        self.set_block_at(&resolved, kind, level)
+    }
+
+    fn leads_list_item(&self, path: &[usize]) -> bool {
+        path.split_last().is_some_and(|(&index, parent)| {
+            index == 0
+                && self
+                    .document
+                    .node(parent)
+                    .is_some_and(|node| matches!(node.kind(), "listItem" | "taskItem"))
+        })
+    }
+
+    fn set_block_at(
+        &mut self,
+        resolved: &Resolved,
+        kind: &str,
+        level: Option<u8>,
+    ) -> EditResult<()> {
         let mut fields = (*resolved.node.fields).clone();
         fields.insert("type".into(), json!(kind));
         if let Some(level) = level {
@@ -1971,8 +2218,9 @@ impl EditorModel {
         }
         let start = self.document.first_caret();
         if self.document.resolve(start).is_ok() {
-            self.select(Selection::caret(start));
-            self.replace(start..start, text)?;
+            self.edit_at(Selection::caret(start), |model| {
+                model.replace(start..start, text)
+            })?;
             self.select(Selection::caret(start));
             return Ok(());
         }
@@ -2307,7 +2555,7 @@ impl EditorModel {
         }
         if resolved.node.kind() != "paragraph" {
             self.transaction(|model| {
-                model.set_block("paragraph", None)?;
+                model.set_block_at(&resolved, "paragraph", None)?;
                 model.wrap_block(kind)
             })
         } else {
@@ -2465,6 +2713,10 @@ impl EditorModel {
     }
 
     pub fn wrap_block(&mut self, kind: &str) -> EditResult<()> {
+        self.transaction(|model| model.wrap_block_inner(kind))
+    }
+
+    fn wrap_block_inner(&mut self, kind: &str) -> EditResult<()> {
         self.ensure_editable()?;
         let head = self.normalize_endpoint(
             self.selection.head,
@@ -2517,6 +2769,10 @@ impl EditorModel {
     }
 
     pub fn indent_list(&mut self, outdent: bool) -> EditResult<()> {
+        self.transaction(|model| model.indent_list_inner(outdent))
+    }
+
+    fn indent_list_inner(&mut self, outdent: bool) -> EditResult<()> {
         self.ensure_editable()?;
         let head = self.normalize_endpoint(
             self.selection.head,
@@ -2646,19 +2902,27 @@ impl EditorModel {
                     .children
                     .splice(nested_index..nested_index + 1, &nested),
             );
+            let emptied = parent_item.children.len() == 0
+                && parent_item.kind() == "listItem"
+                && parent_item.fields.len() == 1;
+            let kept_parent = if emptied {
+                Sequence::default()
+            } else {
+                Sequence::one(parent_item)
+            };
             caret = self
                 .document
                 .position_at_path(outer_path)
                 .expect("outer list")
                 + 1
                 + outer.children.prefix(parent_index)
-                + super::sequence::Measured::units(&parent_item)
+                + kept_parent.units()
                 + paragraph_offset;
             self.document.replace_node(
                 outer_path,
                 outer.with_children(outer.children.splice(
                     parent_index..parent_index + 1,
-                    &Sequence::from_items([parent_item, item]),
+                    &kept_parent.concat(&Sequence::one(item)),
                 )),
             );
         }
@@ -3078,6 +3342,20 @@ impl EditorModel {
         Ok(())
     }
 
+    pub fn task_at_caret(&self) -> Option<usize> {
+        let Selection { anchor, head } = if self.selection.is_empty() {
+            Selection::caret(self.normalize_endpoint(self.selection.head, false))
+        } else {
+            self.selection
+        };
+        let resolved = self.document.resolve(head).ok()?;
+        let (_, parent) = resolved.path.split_last()?;
+        (resolved.node.kind() == "paragraph"
+            && self.document.node(parent)?.kind() == "taskItem"
+            && self.document.resolve(anchor).ok()?.path == resolved.path)
+            .then_some(head)
+    }
+
     pub fn toggle_task(&mut self, position: usize) -> EditResult<()> {
         let resolved = self.document.resolve(position)?;
         for depth in (1..resolved.path.len()).rev() {
@@ -3086,16 +3364,14 @@ impl EditorModel {
                 && node.kind() == "taskItem"
             {
                 let checked = node.task_done();
-                return self.update_node_attrs(
-                    path,
-                    Map::from_iter([
-                        ("checked".into(), json!(!checked)),
-                        (
-                            "status".into(),
-                            json!(if checked { "todo" } else { "done" }),
-                        ),
-                    ]),
-                );
+                let attrs = Map::from_iter([
+                    ("checked".into(), json!(!checked)),
+                    (
+                        "status".into(),
+                        json!(if checked { "todo" } else { "done" }),
+                    ),
+                ]);
+                return self.transaction(|model| model.update_node_attrs(path, attrs));
             }
         }
         Err("Selection is not in a task".into())
@@ -3185,13 +3461,17 @@ impl EditorModel {
         forward: bool,
         extend: impl FnOnce(&mut Self) -> EditResult<()>,
     ) -> EditResult<()> {
+        let before = self.selection;
+        let marks = self.stored_marks.clone();
+        let input_rule = self.last_input_rule.clone();
+        let typing = self.typing.take();
         if self.selection.is_empty() {
             if self.remove_adjacent_block_atom(forward)? {
                 return Ok(());
             }
-            let before = self.selection;
             extend(self)?;
             if self.selection.is_empty() {
+                self.typing = typing;
                 return Ok(());
             }
             let range = self.selection.range();
@@ -3202,7 +3482,12 @@ impl EditorModel {
                 return Ok(());
             }
         }
-        self.replace(self.selection.range(), "")
+        self.replace(self.selection.range(), "").inspect_err(|_| {
+            self.selection = before;
+            self.stored_marks = marks;
+            self.last_input_rule = input_rule;
+            self.typing = typing;
+        })
     }
 
     pub fn backspace_smart(&mut self, allow_undo_input_rule: bool) -> EditResult<()> {
@@ -3325,6 +3610,46 @@ fn block_boundary_path(document: &Document, boundary: usize) -> Option<(Vec<usiz
         offset = inner.checked_sub(1)?;
         node = child.clone();
     }
+}
+
+fn mask_links_and_code(
+    children: &Sequence<NodeRef>,
+    typed_link: Option<&Value>,
+) -> (String, usize) {
+    let mut nodes = Vec::new();
+    children.visit(&mut |node| nodes.push(node.clone()));
+    let mut in_typed_link = typed_link.is_some();
+    let mut masked = Vec::new();
+    let mut unlinked_units = None;
+    let mut units = 0;
+    for node in nodes.into_iter().rev() {
+        let link = node.marks().iter().find(|mark| mark["type"] == "link");
+        in_typed_link &= link == typed_link;
+        let text = inline_text(&Sequence::one(node.clone()));
+        let off_limits = text.encode_utf16().count() != node.units()
+            || node.marks().iter().any(|mark| mark["type"] == "code");
+        if off_limits || (link.is_some() && !in_typed_link) {
+            unlinked_units.get_or_insert(units);
+            masked.push("\u{fffc}".repeat(node.units()));
+        } else {
+            masked.push(text);
+        }
+        if off_limits {
+            break;
+        }
+        units += node.units();
+    }
+    masked.reverse();
+    (masked.concat(), unlinked_units.unwrap_or(units))
+}
+
+fn has_marks(children: &Sequence<NodeRef>, units: usize) -> bool {
+    let Ok((_, span)) = split_inline(children, children.units().saturating_sub(units)) else {
+        return true;
+    };
+    let mut marked = false;
+    span.visit(&mut |node| marked |= !node.marks().is_empty());
+    marked
 }
 
 fn match_delimited_suffix<'a>(

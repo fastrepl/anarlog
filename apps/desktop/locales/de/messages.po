@@ -1179,6 +1179,15 @@ msgstr "Foto ändern"
 msgid "Change speaker"
 msgstr "Sprecher ändern"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Sprecher: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Sprecher {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Änderungen bleiben auf diesem Gerät, bis Sie die Synchronisierung fortsetzen."
@@ -9253,8 +9262,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Etwas ist schiefgelaufen. Kopieren Sie nicht gespeicherten Text und starten Sie Anarlog dann neu."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Diese Notiz wird nicht mehr aktualisiert. Kopieren Sie nicht gespeicherten Text und starten Sie Anarlog dann neu."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Diese Notiz wird nicht mehr aktualisiert. Kopieren Sie den gesamten Text in eine andere App, bevor Sie die Notiz verlassen."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -9283,6 +9292,10 @@ msgstr "Diese Notiz hat auf diesem Gerät keinen Ordner."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ihre Eingabe ist noch nicht gespeichert. Kopieren Sie sie, bevor Sie Anarlog schließen."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Es wurde nichts geändert, weil die Verschachtelung zu tief wäre. Verwenden Sie weniger Ebenen und versuchen Sie es erneut."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -9335,6 +9348,26 @@ msgstr "Die Notiz wird noch geladen."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Die neuesten Details zur Notiz konnten nicht geladen werden. Öffnen Sie diese Notiz erneut, um es noch einmal zu versuchen."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Dieser Text ist zu groß, um ihn zu öffnen."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Er ist weiterhin gespeichert, kann hier aber nicht angezeigt oder bearbeitet werden. Wenn Sie ihn aus einer Datei importiert haben, behalten Sie diese Datei."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Dieser Text konnte nicht geöffnet werden."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Der Versuch, ihn zu öffnen, hat am gespeicherten Inhalt nichts geändert, aber der Text kann hier nicht angezeigt oder bearbeitet werden. Wenn Sie ihn aus einer Datei importiert haben, behalten Sie diese Datei."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Einige Details dieser Notiz können nicht angezeigt werden."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -10642,6 +10675,14 @@ msgstr "Ungültiger oder nicht unterstützter Deep Link"
 #: src/application.rs
 msgid "Invalid deep link"
 msgstr "Ungültiger Deep Link"
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Ihre angehefteten Tabs konnten nicht geladen werden. Die gespeicherte Liste ist nicht lesbar und wurde daher nicht verändert."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Ihre angehefteten Tabs konnten nicht geladen werden. Starten Sie Anarlog neu, um es erneut zu versuchen."
 
 #: src/application.rs
 #: src/workspace/pins.rs
@@ -12656,3 +12697,11 @@ msgstr "Das Ergebnis überschreitet 16 MiB"
 #: src/application/startup.rs
 msgid "Email {name}"
 msgstr "E-Mail an {name}"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Weniger anzeigen"

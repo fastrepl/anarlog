@@ -1187,6 +1187,15 @@ msgstr "Зургийг солих"
 msgid "Change speaker"
 msgstr "Яригчийг өөрчлөх"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Яригч: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Яригч {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Синкийг үргэлжлүүлэх хүртэл өөрчлөлтүүд энэ төхөөрөмж дээр үлдэнэ."
@@ -6605,8 +6614,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog-ийг шинэчлэх шаардлагатай"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Энэ тэмдэглэл шинэчлэгдэхээ больсон. Хадгалаагүй бичвэрээ хуулж аваад, дараа нь Anarlog-ийг дахин эхлүүлнэ үү."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Энэ тэмдэглэл шинэчлэгдэхээ больсон. Тэмдэглэлээс гарахаасаа өмнө бүх бичвэрийг нь өөр апп руу хуулж авна уу."
 
 #: src/product/onboarding/view/sections.rs
 msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat."
@@ -7651,6 +7660,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Таны бичсэн зүйл хараахан хадгалагдаагүй. Anarlog-ийг хаахаасаа өмнө хуулж авна уу."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Хэт олон давхар түвшин үүсэх байсан тул юу ч өөрчлөгдсөнгүй. Түвшнийг цөөлж, дахин оролдоно уу."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Таны бичсэн зүйл хараахан хадгалагдаагүй. Anarlog-ийг хаахаасаа өмнө хуулж аваад өөр газар буулгана уу."
 
@@ -7701,6 +7714,26 @@ msgstr "Тэмдэглэл ачаалж дуусаагүй байна."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Тэмдэглэлийн хамгийн сүүлийн мэдээллийг ачаалж чадсангүй. Дахин оролдохын тулд энэ тэмдэглэлийг дахин нээнэ үү."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Энэ текст нээхэд хэт том байна."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Энэ нь хадгалагдсан хэвээр байгаа ч энд харуулах, засах боломжгүй. Хэрэв үүнийг файлаас импортолсон бол тэр файлыг бүү устгаарай."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Энэ текстийг нээж чадсангүй."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Нээх оролдлого хадгалагдсан зүйлийг өөрчлөөгүй ч текстийг энд харуулах, засах боломжгүй. Хэрэв үүнийг файлаас импортолсон бол тэр файлыг бүү устгаарай."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Энэ тэмдэглэлийн зарим мэдээллийг харуулах боломжгүй."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -9542,6 +9575,14 @@ msgstr "Бэхэлсэн табуудыг хадгалсаар байна; ха�
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Бэхэлсэн табууд 64 KiB хязгаараас хэтэрсэн."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Таны бэхэлсэн табуудыг ачаалж чадсангүй. Хадгалсан жагсаалтыг унших боломжгүй тул хэвээр нь үлдээсэн."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Таны бэхэлсэн табуудыг ачаалж чадсангүй. Дахин оролдох бол Anarlog-ийг дахин эхлүүлнэ үү."
 
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs
@@ -11729,3 +11770,11 @@ msgstr "Дуу хоолой нь Хиймэл оюун хэсгийн OpenRouter
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT админ тань Google Antigravity-г унтраасан."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Холбоос"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Цөөн харуулах"

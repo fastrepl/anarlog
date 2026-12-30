@@ -2,8 +2,13 @@ use pulldown_cmark::{
     Alignment, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd,
     TextMergeStream,
 };
+use typst::syntax::link_prefix;
 
 use super::utils::{escape_typst_literal, escape_typst_string, escape_typst_text, open_typst_link};
+
+const MAX_LIST_NESTING: usize = 16;
+const FONT_SIZE: f64 = 10.5;
+const LEFT_MARGIN_TO_PAGE_EDGE: f64 = 532.0;
 
 fn heading_level_to_equals(level: HeadingLevel) -> &'static str {
     match level {
@@ -24,11 +29,103 @@ fn alignment_to_typst(alignment: Alignment) -> &'static str {
     }
 }
 
+fn url_can_break(previous: char, next: char) -> bool {
+    if matches!(previous, '(' | '[') {
+        false
+    } else if next.is_ascii_alphabetic() {
+        !previous.is_ascii_alphabetic()
+    } else if next.is_ascii_digit() {
+        !previous.is_ascii_digit()
+    } else {
+        !previous.is_ascii_alphanumeric()
+    }
+}
+
+fn lists_that_fit_when_nested(md: &str, options: Options) -> Vec<bool> {
+    let lines = md.lines().count() as u64;
+    let mut fits = Vec::new();
+    let mut open_lists = 0;
+    let mut indents: Vec<f64> = Vec::new();
+    let mut font_size = FONT_SIZE;
+    let mut unbroken = 0.0;
+    let mut previous = ' ';
+    for event in Parser::new_ext(md, options) {
+        let mut widest: f64 = 0.0;
+        match event {
+            Event::Start(Tag::List(start)) => {
+                if open_lists == 0 {
+                    fits.push(true);
+                }
+                open_lists += 1;
+                indents.push(start.map_or(19.0, |number| {
+                    let digits = number.saturating_add(lines).to_string().len();
+                    16.0 + 7.0 * digits as f64
+                }));
+            }
+            Event::End(TagEnd::List(_)) => {
+                open_lists -= 1;
+                indents.pop();
+            }
+            Event::Start(Tag::BlockQuote(_)) => indents.push(12.0),
+            Event::End(TagEnd::BlockQuote(_)) => {
+                indents.pop();
+            }
+            Event::Start(Tag::Table(_)) => widest = f64::INFINITY,
+            Event::Start(Tag::Heading { .. }) => font_size = 2.0 * FONT_SIZE,
+            Event::End(TagEnd::Heading(_)) => font_size = FONT_SIZE,
+            Event::Start(Tag::Item | Tag::Paragraph) | Event::SoftBreak | Event::HardBreak => {
+                unbroken = 0.0;
+            }
+            Event::TaskListMarker(_) => unbroken = 2.0 * FONT_SIZE,
+            Event::Text(text) | Event::Code(text) if open_lists > 0 => {
+                unbroken += FONT_SIZE;
+                let mut url_end = 0;
+                for (at, ch) in text.char_indices() {
+                    if at >= url_end
+                        && let Some(url) = text[at..]
+                            .strip_prefix("http://")
+                            .or_else(|| text[at..].strip_prefix("https://"))
+                        && url.starts_with(|first: char| first.is_ascii_alphabetic())
+                    {
+                        url_end = at + link_prefix(&text[at..]).0.len();
+                    }
+                    let width = font_size
+                        * match ch {
+                            ' ' | '\t' | '\n' => 0.0,
+                            'm' | 'w' => 1.0,
+                            'a'..='z' | '0'..='9' | '_' | '.' | '-' | '/' => 0.68,
+                            '!'..='~' => 1.0,
+                            _ => 1.3,
+                        };
+                    let can_break = matches!(ch, ' ' | '\t' | '\n')
+                        || matches!(ch, '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}')
+                            && previous.is_alphanumeric()
+                        || at < url_end && url_can_break(previous, ch);
+                    unbroken = if can_break { width } else { unbroken + width };
+                    widest = widest.max(unbroken);
+                    previous = ch;
+                }
+            }
+            _ => {}
+        }
+        if open_lists > 0
+            && (indents.len() > MAX_LIST_NESTING
+                || indents.iter().sum::<f64>() + widest > LEFT_MARGIN_TO_PAGE_EDGE)
+            && let Some(fits) = fits.last_mut()
+        {
+            *fits = false;
+        }
+    }
+    fits
+}
+
 pub fn markdown_to_typst(md: &str) -> String {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
+    let mut fits_when_nested = lists_that_fit_when_nested(md, options).into_iter();
+    let mut split_nested_lists = false;
     let parser = TextMergeStream::new(Parser::new_ext(md, options));
     let mut result = String::new();
     let mut list_stack: Vec<Option<u64>> = Vec::new();
@@ -80,6 +177,11 @@ pub fn markdown_to_typst(md: &str) -> String {
                 }
             }
             Event::Start(Tag::List(start_num)) => {
+                if list_stack.is_empty() {
+                    split_nested_lists = fits_when_nested.next().unwrap_or(false);
+                } else if split_nested_lists && !result.ends_with('\n') {
+                    result.push('\n');
+                }
                 list_stack.push(start_num);
             }
             Event::End(TagEnd::List(_)) => {

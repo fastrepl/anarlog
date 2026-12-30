@@ -1179,6 +1179,15 @@ msgstr "Ibdel ir-ritratt"
 msgid "Change speaker"
 msgstr "Ibdel il-kelliem"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Kelliem: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Kelliem {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "It-tibdiliet jibqgħu fuq dan l-apparat sakemm tkompli s-sinkronizzazzjoni."
@@ -7611,8 +7620,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Xi ħaġa marret ħażin. Ikkopja kull test li mhux issejvjat, imbagħad erġa' ibda Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Din in-nota ma għadhiex tiġi aġġornata. Ikkopja kull test li mhux issejvjat, imbagħad erġa' ibda Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Din in-nota ma għadhiex tiġi aġġornata. Ikkopja t-test kollu tagħha f'app oħra qabel ma toħroġ minnha."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7641,6 +7650,10 @@ msgstr "Din in-nota m'għandhiex folder fuq dan l-apparat."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Dak li ktibt għadu ma ġiex issejvjat. Ikkopjah qabel tagħlaq Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ma nbidel xejn għax ikun hemm wisq livelli ġo xulxin. Uża inqas livelli, imbagħad erġa' pprova."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -7693,6 +7706,26 @@ msgstr "In-nota għadha qed titgħabba."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "L-aħħar dettalji tan-nota ma setgħux jitgħabbew. Erġa' iftaħ din in-nota biex terġa' tipprova."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Dan it-test huwa kbir wisq biex jinfetaħ."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Għadu ssejvjat, iżda ma jistax jintwera jew jiġi editjat hawn. Jekk importajtu minn fajl, żomm dak il-fajl."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Dan it-test ma setax jinfetaħ."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "It-tentattiv biex jinfetaħ ma biddilx dak li hu ssejvjat, iżda t-test ma jistax jintwera jew jiġi editjat hawn. Jekk importajtu minn fajl, żomm dak il-fajl."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Xi dettalji ta' din in-nota ma jistgħux jintwerew."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -9534,6 +9567,14 @@ msgstr "It-tabs imwaħħla għadhom qed jiġu ssejvjati; erġa' pprova oħroġ w
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "It-tabs imwaħħla jaqbżu l-limitu ta' 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "It-tabs imwaħħla tiegħek ma setgħux jitgħabbew. Il-lista ssejvjata ma tistax tinqara, għalhekk tħalliet kif kienet."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "It-tabs imwaħħla tiegħek ma setgħux jitgħabbew. Erġa' ibda Anarlog biex terġa' tipprova."
 
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs
@@ -11721,3 +11762,11 @@ msgstr "Il-Vuċi tuża ċ-ċavetta OpenRouter tal-Intelliġenza biss ma' openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "L-amministratur tal-IT tiegħek itfa Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Uri inqas"

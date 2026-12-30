@@ -1151,6 +1151,15 @@ msgstr "Cambiar foto"
 msgid "Change speaker"
 msgstr "Cambiar hablante"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Hablante: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Hablante {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Los cambios se quedan en este dispositivo hasta que reanudes la sincronización."
@@ -7647,8 +7656,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Algo salió mal. Copia el texto sin guardar y luego reinicia Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Esta nota dejó de actualizarse. Copia el texto sin guardar y luego reinicia Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Esta nota dejó de actualizarse. Copia todo su texto en otra aplicación antes de salir de la nota."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7677,6 +7686,10 @@ msgstr "Esta nota no tiene carpeta en este dispositivo."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Lo que escribiste aún no se ha guardado. Cópialo antes de cerrar Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "No se cambió nada porque habría demasiados niveles anidados. Usa menos niveles e inténtalo de nuevo."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -7729,6 +7742,26 @@ msgstr "La nota aún se está cargando."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "No se pudieron cargar los detalles más recientes de la nota. Vuelve a abrir esta nota para intentarlo de nuevo."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Este texto es demasiado grande para abrirlo."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Sigue guardado, pero aquí no se puede mostrar ni editar. Si lo importaste de un archivo, conserva ese archivo."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "No se pudo abrir este texto."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "El intento de abrirlo no cambió lo que está guardado, pero aquí el texto no se puede mostrar ni editar. Si lo importaste de un archivo, conserva ese archivo."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "No se pueden mostrar algunos detalles de esta nota."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -10881,6 +10914,14 @@ msgstr "Pega el código de autorización para continuar."
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Las pestañas fijadas superan el límite de 64 KiB."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "No se pudieron cargar tus pestañas fijadas. La lista guardada no se puede leer, así que se ha dejado sin cambios."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "No se pudieron cargar tus pestañas fijadas. Reinicia Anarlog para intentarlo de nuevo."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
@@ -11789,3 +11830,11 @@ msgstr "Voz solo comparte la clave de OpenRouter de Inteligencia con openrouter.
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Tu administrador de TI desactivó Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Enlace"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Mostrar menos"

@@ -1179,6 +1179,15 @@ msgstr "ფოტოს შეცვლა"
 msgid "Change speaker"
 msgstr "მოსაუბრის შეცვლა"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "მოსაუბრე: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "მოსაუბრე {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "ცვლილებები ამ მოწყობილობაზე რჩება, სანამ სინქრონიზაციას განაახლებთ."
@@ -7611,8 +7620,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "რაღაც შეცდომა მოხდა. დააკოპირეთ შეუნახავი ტექსტი, შემდეგ გადატვირთეთ Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "ეს ჩანიშვნა აღარ ახლდება. დააკოპირეთ შეუნახავი ტექსტი, შემდეგ გადატვირთეთ Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "ეს ჩანიშვნა აღარ ახლდება. დააკოპირეთ მთელი ტექსტი სხვა აპში, სანამ ჩანიშვნიდან გახვალთ."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7641,6 +7650,10 @@ msgstr "ამ ჩანიშვნას ამ მოწყობილობ
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "თქვენი აკრეფილი ტექსტი ჯერ არ შენახულა. დააკოპირეთ, სანამ Anarlog-ს დახურავთ."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "არაფერი შეცვლილა, რადგან ჩადგმის დონეები ძალიან ბევრი იქნებოდა. გამოიყენეთ ნაკლები დონე და სცადეთ ხელახლა."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -7693,6 +7706,26 @@ msgstr "ჩანიშვნა ჯერ იტვირთება."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "ჩანიშვნის უახლესი დეტალები ვერ ჩაიტვირთა. ხელახლა საცდელად ისევ გახსენით ეს ჩანიშვნა."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "ეს ტექსტი ძალიან დიდია გასახსნელად."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "ის კვლავ შენახულია, მაგრამ მისი აქ ჩვენება ან რედაქტირება შეუძლებელია. თუ მისი იმპორტი ფაილიდან მოახდინეთ, არ წაშალოთ ეს ფაილი."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "ამ ტექსტის გახსნა ვერ მოხერხდა."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "გახსნის მცდელობამ შენახული ტექსტი არ შეცვალა, მაგრამ მისი აქ ჩვენება ან რედაქტირება შეუძლებელია. თუ მისი იმპორტი ფაილიდან მოახდინეთ, არ წაშალოთ ეს ფაილი."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "ამ ჩანიშვნის ზოგიერთი დეტალის ჩვენება შეუძლებელია."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -9534,6 +9567,14 @@ msgstr "ჩამაგრებული ჩანართები ჯერ 
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "ჩამაგრებული ჩანართები 64 კიბ ლიმიტს აჭარბებს."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "თქვენი ჩამაგრებული ჩანართები ვერ ჩაიტვირთა. შენახული სიის წაკითხვა შეუძლებელია, ამიტომ ის უცვლელი დარჩა."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "თქვენი ჩამაგრებული ჩანართები ვერ ჩაიტვირთა. ხელახლა საცდელად გადატვირთეთ Anarlog."
 
 #. Reason shown after the translated "Unsupported:" prefix in the window status line when saved pinned tabs are too large to load. "Stored data retained" means the saved pins were left untouched.
 #: src/application.rs
@@ -11721,3 +11762,11 @@ msgstr "„ხმა“ „ინტელექტის“ OpenRouter გა�
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "თქვენმა IT ადმინისტრატორმა Google Antigravity გამორთო."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "ბმული"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "ნაკლების ჩვენება"

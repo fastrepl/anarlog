@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use anlg_fs_sync_core::normalize_folder_path;
 use chrono::{
@@ -8,6 +8,7 @@ use chrono_tz::Tz;
 use desktop_runtime::{
     CancellationToken, QueryWatch, Reply, Result, RuntimeHandle, SessionId, SessionSummary,
 };
+use futures::TryStreamExt;
 use serde_json::Value;
 
 use super::mutations::failure;
@@ -49,7 +50,7 @@ macro_rules! has_note {
 const EVENT_QUERY: &str = concat!(
     "SELECT EXISTS(SELECT 1 FROM calendars WHERE enabled = 1 AND deleted_at IS NULL) AS connected,
         e.* FROM (SELECT 1) LEFT JOIN (
-    SELECT e.id, substr(e.title,1,4096) AS title, e.started_at, e.ended_at, e.is_all_day,
+    SELECT e.id, CAST(substr(e.title,1,4096) AS BLOB) AS title, e.started_at, e.ended_at, e.is_all_day,
         e.tracking_id_event AS tracking, e.recurrence_series_id AS series,
         COALESCE(c.color,'') AS color, trim(e.meeting_link) <> '' AS has_link,
         e.participants_json AS participants
@@ -68,8 +69,8 @@ const EVENT_QUERY: &str = concat!(
 );
 
 pub const MENU_BAR_QUERY: &str = concat!(
-    "SELECT e.id, substr(e.title,1,4096) AS title, e.meeting_link, e.started_at, e.ended_at,
-        e.is_all_day, trim(e.meeting_link) <> '' AS has_link, e.participants_json AS participants, ",
+    "SELECT e.id, CAST(substr(e.title,1,4096) AS BLOB) AS title, e.started_at, e.ended_at,
+        e.is_all_day, trim(e.meeting_link) <> '' AS has_link, ",
     has_note!(),
     " AS noted
     FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id AND c.deleted_at IS NULL
@@ -108,7 +109,11 @@ pub fn load_events(
     runtime.read(cancel, move |services| async move {
         let rows = services
             .executor
-            .execute(EVENT_QUERY.into(), vec![Value::from(today.to_string())])
+            .execute_for_display(
+                EVENT_QUERY.into(),
+                vec![Value::from(today.to_string())],
+                "title",
+            )
             .await
             .map_err(failure)?;
         Ok(EventWindow {
@@ -158,8 +163,39 @@ fn is_meeting(row: &Value) -> bool {
         )
 }
 
-pub fn in_upcoming(row: &Value, meetings_only: bool) -> bool {
-    !meetings_only || row["noted"].as_i64() == Some(1) || is_meeting(row)
+pub(crate) async fn read_links_and_people(
+    pool: &sqlx::SqlitePool,
+    rows: &mut Vec<Value>,
+    meetings_only: bool,
+) -> Result<()> {
+    let ids: Vec<_> = rows.iter().map(|row| row["id"].clone()).collect();
+    let mut details = sqlx::query_as::<_, (String, Vec<u8>, Option<Vec<u8>>)>(
+        "SELECT id, CASE typeof(meeting_link) WHEN 'text' THEN CAST(meeting_link AS BLOB) ELSE x'' END,
+            CASE WHEN ?2 AND trim(meeting_link) = '' AND typeof(participants_json) = 'text'
+                THEN CAST(participants_json AS BLOB) END
+         FROM events WHERE id IN (SELECT value FROM json_each(?1))",
+    )
+    .bind(Value::from(ids).to_string())
+    .bind(meetings_only)
+    .fetch(pool);
+    let mut found = HashMap::new();
+    while let Some((id, link, people)) = details.try_next().await.map_err(failure)? {
+        let others = people.is_some_and(|people| {
+            std::str::from_utf8(&people).map_or(
+                true,
+                crate::meeting::schedule::brief_schedule::has_other_attendees,
+            )
+        });
+        found.insert(id, (String::from_utf8(link).ok(), others));
+    }
+    rows.retain_mut(|row| {
+        let Some((link, others)) = row["id"].as_str().and_then(|id| found.remove(id)) else {
+            return false;
+        };
+        row["meeting_link"] = link.into();
+        !meetings_only || row["noted"] == 1 || row["has_link"] == 1 || others
+    });
+    Ok(())
 }
 
 pub fn event_menu_labels_for(recurring: bool, locale: &str) -> Vec<String> {

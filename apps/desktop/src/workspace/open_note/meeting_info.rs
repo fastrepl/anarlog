@@ -623,6 +623,7 @@ pub struct MeetingInfo {
     date: Option<(Entity<TextInput>, Subscription)>,
     date_error: Option<&'static str>,
     message: Option<crate::i18n::LocalizedText>,
+    pub(super) keep_open: bool,
     failure: Option<Failure>,
     failures: usize,
     window: gpui::AnyWindowHandle,
@@ -717,6 +718,7 @@ impl MeetingInfo {
             date: None,
             date_error: None,
             message: None,
+            keep_open: false,
             failure: None,
             failures: 0,
             window,
@@ -738,6 +740,10 @@ impl MeetingInfo {
     pub(super) fn cancel_on_drop(&self) -> Subscription {
         let cancel = self.cancel.clone();
         Subscription::new(move || cancel.cancel())
+    }
+
+    pub(super) fn details_failed(&self) -> bool {
+        self.message.is_some()
     }
 
     pub fn set_clock(&mut self, clock: Clock, cx: &mut Context<Self>) {
@@ -2189,6 +2195,11 @@ impl Render for MeetingInfo {
                                     .child(self.participants_view(colors, window, cx)),
                             })
                             .when_some(self.message, |view, message| {
+                                let message = if self.keep_open {
+                                    crate::i18n::t_resolved(super::DETAILS_INCOMPLETE, cx)
+                                } else {
+                                    message
+                                };
                                 view.child(
                                     div()
                                         .id("meeting-info-failed")

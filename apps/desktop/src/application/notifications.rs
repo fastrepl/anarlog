@@ -711,7 +711,7 @@ impl ApplicationView {
         let restart = self.notifications.restart_for_updates()
             && self.main_window_active
             && !matches!(&update, UpdateMenu::RestartToApply(version) if self.notifications.restart_held.as_ref() == Some(version));
-        let notices = if self.startup_error.is_some() {
+        let mut notices = if self.startup_error.is_some() {
             update_notice(&update, self.update_installing(), restart, locale)
                 .into_iter()
                 .collect()
@@ -741,6 +741,14 @@ impl ApplicationView {
                 locale,
             })
         };
+        if toasts::is_showing(super::PINS_FAILED_TOAST, cx) {
+            notices.retain(|notice| {
+                !matches!(
+                    notice.lifecycle,
+                    Lifecycle::Condition | Lifecycle::Permanent
+                )
+            });
+        }
         self.notifications.current(notices, now_ms())
     }
 

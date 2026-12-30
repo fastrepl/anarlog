@@ -1179,6 +1179,15 @@ msgstr "Newid y llun"
 msgid "Change speaker"
 msgstr "Newid siaradwr"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Siaradwr: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Siaradwr {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Mae newidiadau'n aros ar y ddyfais hon nes i chi ailddechrau cysoni."
@@ -9576,8 +9585,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Aeth rhywbeth o'i le. Copïwch unrhyw destun sydd heb ei gadw, yna ailgychwynnwch Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Nid yw'r nodyn hwn yn cael ei ddiweddaru mwyach. Copïwch unrhyw destun sydd heb ei gadw, yna ailgychwynnwch Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Nid yw'r nodyn hwn yn cael ei ddiweddaru mwyach. Copïwch ei holl destun i ap arall cyn ei adael."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -9606,6 +9615,10 @@ msgstr "Does gan y nodyn hwn ddim ffolder ar y ddyfais hon."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Nid yw'r hyn rydych wedi'i deipio wedi'i gadw eto. Copïwch ef cyn cau Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ni newidiwyd dim, oherwydd byddai gormod o lefelau nythu. Defnyddiwch lai o lefelau, yna rhowch gynnig arall arni."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -9658,6 +9671,26 @@ msgstr "Mae'r nodyn yn dal i lwytho."
 #: src/workspace/open_note.rs
 msgid "Couldn't load the latest note details. Reopen this note to try again."
 msgstr "Doedd dim modd llwytho manylion diweddaraf y nodyn. Ailagorwch y nodyn hwn i geisio eto."
+
+#: src/editor/pane.rs
+msgid "This text is too large to open."
+msgstr "Mae'r testun hwn yn rhy fawr i'w agor."
+
+#: src/editor/pane.rs
+msgid "It's still saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Mae wedi'i gadw o hyd, ond does dim modd ei ddangos na'i olygu yma. Os gwnaethoch ei fewnforio o ffeil, peidiwch â dileu'r ffeil honno."
+
+#: src/editor/pane.rs
+msgid "This text couldn't be opened."
+msgstr "Doedd dim modd agor y testun hwn."
+
+#: src/editor/pane.rs
+msgid "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file."
+msgstr "Wnaeth ceisio ei agor ddim newid yr hyn sydd wedi'i gadw, ond does dim modd dangos na golygu'r testun yma. Os gwnaethoch ei fewnforio o ffeil, peidiwch â dileu'r ffeil honno."
+
+#: src/workspace/open_note.rs
+msgid "Some details of this note can't be shown."
+msgstr "Does dim modd dangos rhai o fanylion y nodyn hwn."
 
 #: src/workspace/shell.rs
 msgid "Couldn't refresh the notes list. It may be out of date."
@@ -11056,6 +11089,14 @@ msgstr "Gludwch y cod awdurdodi i barhau."
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Mae'r tabiau wedi'u pinio yn fwy na'r terfyn o 64 KiB."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Doedd dim modd llwytho eich tabiau wedi'u pinio. Does dim modd darllen y rhestr a gadwyd, felly fe'i gadawyd heb ei newid."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Doedd dim modd llwytho eich tabiau wedi'u pinio. Ailgychwynnwch Anarlog i roi cynnig arall arni."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
@@ -11602,3 +11643,11 @@ msgstr "Dim ond gydag openrouter.ai, eu.openrouter.ai neu us.openrouter.ai y mae
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Diffoddodd eich gweinyddwr TG Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Dolen"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Dangos llai"
