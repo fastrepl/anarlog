@@ -9,7 +9,7 @@ date: "2026-10-11"
 
 **TL;DR (facts checked December 30, 2026).** Granola keeps notes private by default, stores them on AWS in the United States, and may use anonymized data for its own models on Basic and Business unless you opt out. It has no Linux app; a browser at notes.granola.ai can open shared notes, not a private library. Basic is $0 with no daily transcription cap, then hides in-app history after 30 days (the notes are stored, not deleted). [Anarlog](/) (formerly Hyprnote) is a local-first, open-source alternative: notes live in SQLite on your computer, and there is a Linux desktop beta.
 
-**Disclosure:** I co-founded Anarlog. This post has a commercial interest in a Granola alternative. Granola details below come from its [pricing](https://www.granola.ai/pricing), [setup](https://docs.granola.ai/help-center/getting-started/setting-up-granola-for-the-first-time), [privacy FAQ](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs), and [billing](https://docs.granola.ai/help-center/managing-your-account/subscriptions-and-billing) pages.
+**Disclosure:** I co-founded Anarlog. Anarlog competes with Granola, so weigh my perspective accordingly. Granola details below come from its [pricing](https://www.granola.ai/pricing), [setup](https://docs.granola.ai/help-center/getting-started/setting-up-granola-for-the-first-time), [privacy FAQ](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs), and [billing](https://docs.granola.ai/help-center/managing-your-account/subscriptions-and-billing) pages.
 
 Granola is still a strong bot-free notepad. It records microphone and system audio without adding an attendee, and notes start private. It also has iPhone, iPad, and Android apps, and its pricing page lists Apple Watch. Teams that want a managed shared workspace often stay.
 
@@ -68,7 +68,7 @@ Anarlog started as Hyprnote. It is the open-source, local-first AI meeting notet
 
 Processing is two independent choices. You can mix them; a local setting for one does not make the other local.
 
-- **Local.** Built-in on-device transcription is for supported Apple Silicon Macs. Summaries and chat can run through Ollama or LM Studio on the same machine. On Linux, storage is local, and you pick a local model server or a provider. Linux does not have built-in on-device transcription.
+- **Local.** Built-in on-device transcription is for supported Apple Silicon Macs. Summaries and chat can run through Ollama or LM Studio on the same machine. On Linux, storage is local, and you pick a local model server or a provider.
 - **Hosted Anarlog Cloud (US).** Optional. Audio for transcription goes to a hosted transcription vendor. Text and instructions for summaries go to a hosted intelligence vendor.
 - **BYOK.** The desktop app sends requests directly to the provider you configured. A remote provider is still remote processing. That provider's pricing, retention, and training policies apply. See [how a BYOK notetaker routes audio and text](/blog/byok-ai-notetaker/).
 
