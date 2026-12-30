@@ -2521,10 +2521,9 @@ impl EditorPane {
                             self.set_external_available_message();
                         }
                     } else if self.current_external().is_none()
-                        && !self.is_watch_stopped_message()
                         && !self.is_nested_too_deeply_message()
                     {
-                        self.message.clear();
+                        self.restore_message();
                     }
                 }
                 cx.emit(EditorEvent::Saved(effective_snapshot));
@@ -3281,7 +3280,7 @@ impl EditorPane {
             DocumentLifecycle::Loaded(SyncState::SaveError { external }) => {
                 let external = external.take();
                 self.enter(SyncState::Dirty { external });
-                self.message.clear();
+                self.restore_message();
                 self.publish_pending_composition(cx);
                 if let Some(journal) = &self.journal {
                     journal.retry();
@@ -3331,11 +3330,8 @@ impl EditorPane {
                     self.message = error;
                 }
             }
-        } else if !self.is_remotely_deleted() && !self.is_watch_stopped_message() {
-            match self.unsaved_warning.clone() {
-                Some(warning) => self.show_warning(warning),
-                None => self.message.clear(),
-            }
+        } else if !self.is_remotely_deleted() {
+            self.restore_message();
         }
         let Some(model) = &mut self.model else {
             return;
@@ -5628,6 +5624,16 @@ impl EditorPane {
         self.save_warning = Some(warning);
     }
 
+    fn restore_message(&mut self) {
+        if let Some(warning) = self.unsaved_warning.clone() {
+            self.show_warning(warning);
+        } else if !self.watch_stopped {
+            self.message.clear();
+        } else if !self.is_watch_stopped_message() {
+            self.warn_watch_stopped("");
+        }
+    }
+
     fn warn_watch_stopped(&mut self, error: &str) {
         self.warn_as(
             format!("{WATCH_STOPPED_PREFIX} {error}"),
@@ -6138,9 +6144,7 @@ impl EditorPane {
                             this.pending_composition_publish = false;
                             this.projection.clear();
                             this.enter(SyncState::Clean);
-                            if !this.is_watch_stopped_message() {
-                                this.message.clear();
-                            }
+                            this.restore_message();
                         }
                         Some(RebaseOutcome::Stale) => {
                             if matches!(

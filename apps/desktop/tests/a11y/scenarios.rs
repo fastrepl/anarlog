@@ -14760,3 +14760,34 @@ fn leaving_a_note_from_the_processing_dialog_saves_its_half_typed_title() {
     assert_eq!(current_route(&app), Route::settings("transcription"));
     assert_eq!(stored_note_title(&app), "Weekly product sync\u{d55c}");
 }
+
+#[test]
+fn a_refused_edit_does_not_make_a_note_forget_that_it_stopped_updating() {
+    const STOPPED: &str =
+        "This note stopped updating. Copy all its text to another app before you leave.";
+    let app = Harness::start();
+    run_sql(
+        &app,
+        r#"INSERT INTO sessions (id, title) VALUES ('stopped', 'Stopped');
+         INSERT INTO session_documents (id, session_id, kind, body_format, body, updated_at)
+         VALUES ('stopped', 'stopped', 'note', 'prosemirror_json',
+             '{"type":"doc","content":[{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Only item"}]}]}]}]}',
+             '2026-01-01T00:00:00.000Z');"#,
+    );
+    app.open(Route::Session(SessionId("stopped".into())));
+    run_sql(
+        &app,
+        "UPDATE session_documents SET updated_at = CAST(x'ff' AS TEXT) WHERE id = 'stopped';",
+    );
+    let stopped = || {
+        app.until("the stopped note", |tree| {
+            tree.try_find(Role::Status, STOPPED).map(|_| ())
+        })
+    };
+    stopped();
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["tab"]);
+    assert!(app.tree().try_find(Role::Status, STOPPED).is_none());
+    app.keys(&["right"]);
+    stopped();
+}
