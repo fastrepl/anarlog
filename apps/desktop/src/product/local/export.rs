@@ -1,6 +1,12 @@
-use std::{collections::HashMap, io::Write, path::Path, sync::LazyLock};
+use std::{
+    collections::HashMap,
+    io::Write,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
+    sync::LazyLock,
+};
 
-use desktop_runtime::Result;
+use desktop_runtime::{Result, ServiceError};
 use serde_json::{Value, json};
 
 use super::{data::CanonicalMeeting, failure};
@@ -66,7 +72,46 @@ impl Default for ExportOptions {
     }
 }
 
-pub fn export(meeting: &CanonicalMeeting, options: &ExportOptions, path: &Path) -> Result<()> {
+#[derive(Debug)]
+pub enum ExportError {
+    PdfRendering,
+    Other(ServiceError),
+}
+
+impl From<ServiceError> for ExportError {
+    fn from(error: ServiceError) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl std::fmt::Display for ExportError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PdfRendering => formatter.write_str("PDF rendering failed"),
+            Self::Other(error) => error.fmt(formatter),
+        }
+    }
+}
+
+pub fn export(
+    meeting: &CanonicalMeeting,
+    options: &ExportOptions,
+    path: &Path,
+) -> std::result::Result<(), ExportError> {
+    export_with(meeting, options, path, |path, input| {
+        anlg_export_core::export_pdf(path, input)
+    })
+}
+
+pub(super) fn export_with(
+    meeting: &CanonicalMeeting,
+    options: &ExportOptions,
+    path: &Path,
+    render_pdf: impl FnOnce(
+        &Path,
+        anlg_export_core::ExportInput,
+    ) -> std::result::Result<(), anlg_export_core::Error>,
+) -> std::result::Result<(), ExportError> {
     let parent = path
         .parent()
         .ok_or_else(|| failure("Export path has no parent"))?;
@@ -78,7 +123,13 @@ pub fn export(meeting: &CanonicalMeeting, options: &ExportOptions, path: &Path) 
         let input = content(meeting, options, &mut names)?;
         match options.format {
             Format::Pdf => {
-                anlg_export_core::export_pdf(temporary.path(), input).map_err(failure)?
+                match catch_unwind(AssertUnwindSafe(|| render_pdf(temporary.path(), input))) {
+                    Ok(Ok(())) => {}
+                    Ok(Err(anlg_export_core::Error::Io(error))) => {
+                        return Err(failure(error).into());
+                    }
+                    Ok(Err(_)) | Err(_) => return Err(ExportError::PdfRendering),
+                }
             }
             format => {
                 let text = insert_names(render_text(&input, format), &names);

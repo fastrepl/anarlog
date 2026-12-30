@@ -18,7 +18,7 @@ use super::{
         ServerConnections,
     },
     data,
-    export::{self, ExportOptions, Format},
+    export::{self, ExportError, ExportOptions, Format},
     storage::PreparedMove,
 };
 
@@ -3026,6 +3026,35 @@ fn storage_move_checks_containment_tampering_and_rolls_back_pointer() {
         PreparedMove::prepare(&source, &root.path().join("cancelled"), &cancel),
         Err(ServiceError::Cancelled)
     ));
+}
+
+#[test]
+fn a_failed_pdf_render_fails_the_export_and_keeps_the_existing_file() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("note.pdf");
+    fs::write(&path, "earlier export").unwrap();
+    let meeting = data::parse("md", "Note", "Plain note").unwrap().remove(0);
+    let options = ExportOptions {
+        memo: true,
+        summary: false,
+        ..Default::default()
+    };
+
+    let unrendered = export::export_with(&meeting, &options, &path, |partial, _| {
+        fs::write(partial, "partial export").unwrap();
+        panic!("synthetic renderer failure")
+    });
+    assert!(matches!(unrendered, Err(ExportError::PdfRendering)));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "earlier export");
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+
+    let disk_full = export::export_with(&meeting, &options, &path, |_, _| {
+        Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into())
+    });
+    assert!(matches!(disk_full, Err(ExportError::Other(_))));
+
+    export::export(&meeting, &options, &path).unwrap();
+    assert!(fs::read(&path).unwrap().starts_with(b"%PDF"));
 }
 
 #[tokio::test]

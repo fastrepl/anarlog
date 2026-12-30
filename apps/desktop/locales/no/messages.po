@@ -1714,6 +1714,10 @@ msgstr "Kunne ikke sende møtenotatene på e-post."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Kunne ikke eksportere. Kontroller eksportplasseringen i Innstillinger, og prøv igjen."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Kunne ikke opprette PDF-filen. Velg Markdown, og prøv igjen."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Kunne ikke laste inn medlemmene i arbeidsområdet."

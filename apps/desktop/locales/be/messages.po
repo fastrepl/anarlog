@@ -1706,6 +1706,10 @@ msgstr "Не ўдалося адправіць нататкі сустрэчы �
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Не ўдалося экспартаваць. Праверце месца экспарту ў наладах і паспрабуйце зноў."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Не ўдалося стварыць PDF. Выберыце Markdown і паспрабуйце зноў."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Не ўдалося загрузіць удзельнікаў працоўнай прасторы."

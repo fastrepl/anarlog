@@ -1714,6 +1714,10 @@ msgstr "Zapiskov s sestanka ni bilo mogoče poslati po e-pošti."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Izvoz ni uspel. V Nastavitvah preverite lokacijo izvoza in poskusite znova."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Datoteke PDF ni bilo mogoče ustvariti. Izberite Markdown in poskusite znova."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Članov delovnega prostora ni bilo mogoče naložiti."

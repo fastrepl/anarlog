@@ -1706,6 +1706,10 @@ msgstr "Кездесу жазбаларын электрондық поштам�
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Экспорттау мүмкін болмады. «Параметрлер» бөлімінде экспорт орнын тексеріп, қайталап көріңіз."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF жасау мүмкін болмады. Markdown пішімін таңдап, қайталап көріңіз."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Жұмыс кеңістігінің мүшелерін жүктеу мүмкін болмады."

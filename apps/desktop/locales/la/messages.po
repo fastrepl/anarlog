@@ -1522,6 +1522,10 @@ msgstr "Notae conventus epistula mitti non potuerunt."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Exportari non potuit. Inspice locum exportationis in praeferentiis et iterum conare."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF creari non potuit. Elige Markdown et iterum conare."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Sodales spatii operandi onerari non potuerunt."

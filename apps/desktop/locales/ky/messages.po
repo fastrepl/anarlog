@@ -1714,6 +1714,10 @@ msgstr "Жолугушуунун жазмаларын электрондук п�
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Экспорттоо мүмкүн болбоду. «Параметрлер» бөлүмүндө экспорт ордун текшерип, кайра аракет кылыңыз."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF түзүү мүмкүн болбоду. Markdown форматын тандап, кайра аракет кылыңыз."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Жумуш мейкиндигинин мүчөлөрүн жүктөө мүмкүн болбоду."

@@ -1714,6 +1714,10 @@ msgstr "Toplantı notları e-postayla gönderilemedi."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Dışa aktarılamadı. Ayarlar'dan dışa aktarma konumunu kontrol edip tekrar deneyin."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF oluşturulamadı. Markdown'ı seçip tekrar deneyin."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Çalışma alanı üyeleri yüklenemedi."

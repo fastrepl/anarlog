@@ -1678,6 +1678,10 @@ msgstr "Duşuşyk belliklerini e-poçta arkaly iberip bolmady."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Eksport edip bolmady. Sazlamalarda eksport edilýän ýeri barlaň we gaýtadan synanyşyň."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF döredip bolmady. Markdown saýlaň we gaýtadan synanyşyň."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Iş giňişliginiň agzalaryny ýükläp bolmady."

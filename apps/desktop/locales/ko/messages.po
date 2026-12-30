@@ -1720,6 +1720,10 @@ msgstr "회의 노트를 이메일로 보내지 못했어요."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "내보내지 못했어요. 설정에서 내보내기 위치를 확인하고 다시 시도해 주세요."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF를 만들지 못했어요. Markdown을 선택하고 다시 시도해 주세요."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "워크스페이스 멤버를 불러오지 못했어요."

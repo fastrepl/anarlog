@@ -1706,6 +1706,10 @@ msgstr "In-noti tal-laqgħa ma setgħux jintbagħtu bl-email."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "L-esportazzjoni falliet. Iċċekkja l-post tal-esportazzjoni fl-Issettjar u erġa' pprova."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Il-PDF ma setax jinħoloq. Agħżel Markdown u erġa' pprova."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Il-membri tal-ispazju tax-xogħol ma setgħux jitgħabbew."

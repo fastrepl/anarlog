@@ -1522,6 +1522,10 @@ msgstr "Ezin izan dira bileraren oharrak posta elektronikoz bidali."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Ezin izan da esportatu. Egiaztatu esportazioen kokalekua Ezarpenetan eta saiatu berriro."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Ezin izan da PDFa sortu. Aukeratu Markdown eta saiatu berriro."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Ezin izan dira lan-eremuko kideak kargatu."

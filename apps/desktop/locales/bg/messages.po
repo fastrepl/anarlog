@@ -1714,6 +1714,10 @@ msgstr "Бележките от срещата не можаха да бъдат
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Експортирането е неуспешно. Проверете мястото за експортиране в „Настройки“ и опитайте отново."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF файлът не можа да бъде създаден. Изберете Markdown и опитайте отново."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Членовете на работното пространство не можаха да бъдат заредени."

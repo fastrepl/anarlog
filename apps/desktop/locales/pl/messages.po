@@ -2651,6 +2651,10 @@ msgstr "Nie udało się wysłać notatek ze spotkania e-mailem."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Nie udało się wyeksportować. Sprawdź miejsce eksportu w Ustawieniach i spróbuj ponownie."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Nie udało się utworzyć pliku PDF. Wybierz Markdown i spróbuj ponownie."
+
 #: src/workspace/open_note/brief.rs
 msgid "Could not format the pre-meeting brief"
 msgstr "Nie udało się sformatować briefu przed spotkaniem"

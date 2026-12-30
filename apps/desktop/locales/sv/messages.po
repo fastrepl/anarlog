@@ -1678,6 +1678,10 @@ msgstr "Det gick inte att mejla mötesanteckningarna."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Det gick inte att exportera. Kontrollera exportplatsen i Inställningar och försök igen."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Det gick inte att skapa PDF-filen. Välj Markdown och försök igen."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Det gick inte att läsa in arbetsytans medlemmar."

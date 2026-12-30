@@ -3,7 +3,7 @@ use std::{
     sync::Arc,
 };
 
-use desktop_runtime::{DocumentId, Result, RuntimeHandle, SessionId};
+use desktop_runtime::{DocumentId, RuntimeHandle, SessionId};
 use gpui::{
     App, BoxShadow, Context, EventEmitter, FocusHandle, Global, Hsla, Render, SharedString,
     WeakEntity, Window, div, hsla, point, prelude::*, px, rgba,
@@ -15,8 +15,8 @@ use crate::{
     editor::EditorPane,
     product::{
         local::{
-            data,
-            export::{self, ExportOptions, Format},
+            self, data,
+            export::{self, ExportError, ExportOptions, Format},
         },
         settings::{self, Snapshot},
     },
@@ -168,7 +168,7 @@ enum ExportModalPhase {
     Ready {
         settings: Option<Snapshot>,
         edited: EditedFields,
-        failed: bool,
+        failure: Option<ExportError>,
     },
     Exporting {
         settings: Option<Snapshot>,
@@ -284,7 +284,7 @@ impl ExportModal {
             self.phase = ExportModalPhase::Ready {
                 settings: None,
                 edited,
-                failed: false,
+                failure: None,
             };
             cx.notify();
         }
@@ -298,7 +298,7 @@ impl ExportModal {
                 self.phase = ExportModalPhase::Ready {
                     settings: Some(snapshot),
                     edited,
-                    failed: false,
+                    failure: None,
                 };
                 cx.notify();
             }
@@ -330,8 +330,11 @@ impl ExportModal {
         self.is_ready() && self.form.has_selection()
     }
 
-    fn failed(&self) -> bool {
-        matches!(self.phase, ExportModalPhase::Ready { failed: true, .. })
+    fn failure(&self) -> Option<&ExportError> {
+        match &self.phase {
+            ExportModalPhase::Ready { failure, .. } => failure.as_ref(),
+            _ => None,
+        }
     }
 
     fn settings(&self) -> Option<&Snapshot> {
@@ -356,6 +359,12 @@ impl ExportModal {
             return;
         };
         edited.format = true;
+        if let ExportModalPhase::Ready { failure, .. } = &mut self.phase
+            && self.form.format != format
+            && matches!(failure, Some(ExportError::PdfRendering))
+        {
+            *failure = None;
+        }
         self.form.format = format;
         cx.notify();
     }
@@ -405,8 +414,8 @@ impl ExportModal {
             return;
         }
         let Some(directory) = self.directory() else {
-            if let ExportModalPhase::Ready { failed, .. } = &mut self.phase {
-                *failed = true;
+            if let ExportModalPhase::Ready { failure, .. } = &mut self.phase {
+                *failure = Some(local::failure("No export folder").into());
             }
             cx.notify();
             return;
@@ -456,7 +465,7 @@ impl ExportModal {
                 let _ = flush.await;
             }
             let target = path.clone();
-            let result: Result<bool> = async {
+            let result: Result<bool, ExportError> = async {
                 let meeting = data::snapshot(&runtime, session.clone()).await?;
                 cx.background_executor()
                     .spawn(async move {
@@ -511,7 +520,7 @@ impl ExportModal {
                         this.phase = ExportModalPhase::Ready {
                             settings: pending_settings.or(settings),
                             edited,
-                            failed: false,
+                            failure: None,
                         };
                         reveal(&path, cx);
                         cx.emit(ExportEvent::Close);
@@ -528,7 +537,7 @@ impl ExportModal {
                         this.phase = ExportModalPhase::Ready {
                             settings: next_settings,
                             edited,
-                            failed: true,
+                            failure: Some(error),
                         };
                     }
                 }
@@ -797,9 +806,16 @@ impl Render for ExportModal {
                             }),
                     ),
             )
-            .when(self.failed(), |card| {
+            .when_some(self.failure(), |card, failure| {
                 let error_text = crate::i18n::t_resolved(
-                    "Could not export. Check the export location in Settings and try again.",
+                    match failure {
+                        ExportError::PdfRendering => {
+                            "Could not create the PDF. Choose Markdown and try again."
+                        }
+                        ExportError::Other(_) => {
+                            "Could not export. Check the export location in Settings and try again."
+                        }
+                    },
                     cx,
                 );
                 card.child(crate::i18n::locale_scope(
