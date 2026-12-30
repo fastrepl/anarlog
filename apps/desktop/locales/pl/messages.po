@@ -2901,8 +2901,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Coś poszło nie tak. Skopiuj niezapisany tekst, a potem uruchom Anarlog ponownie."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Ta notatka przestała się aktualizować. Skopiuj niezapisany tekst, a potem uruchom Anarlog ponownie."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Ta notatka przestała się aktualizować. Zanim z niej wyjdziesz, skopiuj cały jej tekst do innej aplikacji."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."

@@ -8639,8 +8639,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Alguna cosa ha anat malament. Copia el text sense desar i, després, reinicia l'Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Aquesta nota ha deixat d'actualitzar-se. Copia el text sense desar i, després, reinicia l'Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Aquesta nota ha deixat d'actualitzar-se. Copia'n tot el text en una altra aplicació abans de sortir de la nota."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
