@@ -75,6 +75,18 @@ pub fn first_line_title(body: &str) -> Option<String> {
     }
 }
 
+pub(super) fn is_below_first_line(body: &str, title: &str) -> bool {
+    let Ok(document) = serde_json::from_str::<Value>(body) else {
+        return false;
+    };
+    let first = text(&document["content"][0]);
+    let second = &document["content"][1];
+    !first.trim().is_empty()
+        && first.trim() != title
+        && is_title_heading(second)
+        && text(second).trim() == title
+}
+
 pub(super) fn line_text(block: &NodeRef) -> String {
     text(&block.value()).trim().to_owned()
 }

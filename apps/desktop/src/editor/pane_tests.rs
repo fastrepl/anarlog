@@ -6975,6 +6975,67 @@ fn a_note_too_large_to_follow_says_its_updates_stopped(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_view_still_reaches_its_target_after_an_added_title_goes(cx: &mut TestAppContext) {
+    let heading = |text: &str| json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": text}]});
+    for (finds, edits) in [(false, false), (false, true), (true, false), (true, true)] {
+        let lines = (0..80).map(|line| paragraph(&format!("line {line}.")));
+        let (fixture, cx) = fixture(cx, std::iter::once(heading("New")).chain(lines).collect());
+        let editor = &fixture.editor;
+        block_on(editor.update(cx, |editor, _| editor.flush()))
+            .unwrap()
+            .unwrap();
+        settle(cx, |cx| {
+            !editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+        editor.update(cx, |editor, cx| {
+            editor.set_title("Old");
+            editor.model.as_mut().unwrap().document =
+                Document::parse_titled(editor.init.document.body.clone(), Some("Old")).unwrap();
+            cx.notify();
+        });
+        frame(cx);
+        editor.update(cx, |editor, cx| {
+            if edits {
+                let end = editor.model.as_ref().unwrap().document.units() - 1;
+                editor.replace_text(Some(end..end), "!", cx);
+            }
+            if finds {
+                editor.find("line 60.", FindOptions::default(), cx);
+            } else {
+                let model = editor.model.as_mut().unwrap();
+                let position = model.document.position_at_path(&[62]).unwrap() + 1;
+                model.select(super::model::Selection::caret(position));
+                editor.reveal_caret();
+            }
+            assert!(editor.follow_title("New", cx));
+        });
+        for _ in 0..20 {
+            frame(cx);
+            cx.run_until_parked();
+        }
+        editor.read_with(cx, |editor, _| {
+            let position = editor
+                .model
+                .as_ref()
+                .unwrap()
+                .document
+                .position_at_path(&[61])
+                .unwrap()
+                + 1;
+            let bounds = editor
+                .layouts
+                .values()
+                .find_map(|layout| layout.bounds_for(position..position));
+            let viewport = editor.viewport.unwrap();
+            assert!(
+                bounds.is_some_and(|bounds| viewport.contains(&bounds.center())),
+                "finds {finds}, edits {edits}: {bounds:?} in {viewport:?}"
+            );
+        });
+    }
+}
+
+#[gpui::test]
 fn a_drag_and_an_image_resize_continue_after_an_added_title_goes(cx: &mut TestAppContext) {
     let heading = |text: &str| json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": text}]});
     let image = json!({"type": "image", "attrs": {"src": "https://example.com/a.png"}});

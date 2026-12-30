@@ -1070,6 +1070,34 @@ fn an_erased_composition_does_not_bring_a_removed_title_back() {
 }
 
 #[test]
+fn a_replaced_title_is_known_only_while_history_brings_it_back() {
+    let heading = |text: &str| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
+    let mut editor = fixture(
+        json!({"type":"doc","content":[heading("Old"), heading("New"),
+        {"type":"paragraph","content":[{"type":"text","text":"Body"}]}]}),
+    );
+    editor.document.added_title = editor.document.root.children.get(0).cloned();
+    editor.replace(1..4, "Old").unwrap();
+    let pasted = Arc::downgrade(editor.document.root.children.get(0).unwrap());
+    editor.undo().unwrap();
+    assert_eq!(editor.remove_added_title("New"), Some(5));
+    assert!(editor.replaced_title().is_none());
+    editor.redo().unwrap();
+    assert!(editor.replaced_title().is_some());
+    let end = editor.document.units() - 1;
+    editor.replace(end..end, "!").unwrap();
+    assert!(editor.replaced_title().is_some());
+    editor.replace(4..4, "er").unwrap();
+    assert!(editor.replaced_title().is_none());
+    for _ in 0..3 {
+        editor.undo().unwrap();
+    }
+    editor.replace(1..1, "Very ").unwrap();
+    assert!(editor.replaced_title().is_none());
+    assert!(pasted.upgrade().is_none());
+}
+
+#[test]
 fn removing_an_added_title_keeps_the_edit_cursor_composition_and_undo() {
     let heading = |text: &str| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
     let body = |text: &str| json!({"type":"paragraph","content":[{"type":"text","text":text}]});

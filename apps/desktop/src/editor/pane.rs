@@ -311,6 +311,7 @@ pub struct EditorPane {
     pub(super) preferred_x: Option<Pixels>,
     ime_caret: Option<(gpui::Bounds<Pixels>, f32)>,
     pub(super) viewport: Option<gpui::Bounds<Pixels>>,
+    title_below_first_line: bool,
     pending_reveal: Option<usize>,
     rows_changed: bool,
     clipboard_generation: u64,
@@ -658,6 +659,7 @@ impl EditorPane {
             preferred_x: None,
             ime_caret: None,
             viewport: None,
+            title_below_first_line: false,
             pending_reveal: None,
             rows_changed: false,
             clipboard_generation: 0,
@@ -1059,6 +1061,7 @@ impl EditorPane {
             preferred_x: None,
             ime_caret: None,
             viewport: None,
+            title_below_first_line: false,
             pending_reveal: None,
             rows_changed: false,
             clipboard_generation: 0,
@@ -2060,6 +2063,10 @@ impl EditorPane {
         else {
             return;
         };
+        self.center_on(position);
+    }
+
+    fn center_on(&mut self, position: usize) {
         self.find_center = Some(position);
         if !self
             .layouts
@@ -2591,10 +2598,59 @@ impl EditorPane {
 
     pub fn set_title(&mut self, title: &str) {
         self.title = Some(title.to_owned().into());
+        self.title_below_first_line = false;
+    }
+
+    pub fn set_title_below_first_line(&mut self, title: &str) {
+        self.set_title(title);
+        self.title_below_first_line = true;
+    }
+
+    pub fn has_title_below_first_line(&self) -> bool {
+        self.title_below_first_line
+    }
+
+    pub fn first_line_above_title(&self, body: &str) -> Option<String> {
+        self.title
+            .as_deref()
+            .filter(|title| {
+                self.title_below_first_line && super::title::is_below_first_line(body, title)
+            })
+            .and_then(|_| super::title::first_line_title(body))
+    }
+
+    fn title_above(&self, body: &str) -> Option<SharedString> {
+        self.title
+            .clone()
+            .filter(|_| self.first_line_above_title(body).is_none())
+    }
+
+    pub fn keep_first_line(&mut self, first: &str, title: &str) -> bool {
+        let stored = &self.init.document.body;
+        if self.is_dirty()
+            || super::title::first_line_title(stored).as_deref() != Some(first)
+            || !super::title::is_below_first_line(stored, title)
+        {
+            return false;
+        }
+        if let Some(model) = &mut self.model {
+            model.document.added_title = None;
+        }
+        self.set_title_below_first_line(title);
+        true
     }
 
     pub fn replaced_title(&self) -> Option<String> {
-        self.model.as_ref()?.replaced_title()
+        self.model
+            .as_ref()?
+            .replaced_title()
+            .map(super::title::line_text)
+    }
+
+    pub fn forget_replaced_titles(&mut self) {
+        if let Some(model) = &mut self.model {
+            model.forget_replaced_titles();
+        }
     }
 
     pub fn has_title(&self, title: &str) -> bool {
@@ -2639,11 +2695,11 @@ impl EditorPane {
             self.pending_reveal.as_mut(),
             self.find_center.as_mut(),
         ];
+        let first = model.document.first_caret();
         for start in menus.into_iter().flatten() {
-            *start = start.saturating_sub(removed);
+            *start = start.saturating_sub(removed).max(first);
         }
         if let EditorDragMode::Word(origin) | EditorDragMode::Block(origin) = &mut self.drag_mode {
-            let first = model.document.first_caret();
             *origin = origin.start.saturating_sub(removed).max(first)
                 ..origin.end.saturating_sub(removed).max(first);
         }
@@ -2656,6 +2712,12 @@ impl EditorPane {
         model.document.original = self.init.document.body.clone();
         self.set_title(title);
         self.install_displayed_model_clean(model, cx);
+        if self.pending_reveal.is_some() {
+            self.reveal_caret();
+        }
+        if let Some(position) = self.find_center {
+            self.center_on(position);
+        }
         if dirty {
             self.apply_edit(before, Ok(()), cx);
         }
@@ -2990,8 +3052,8 @@ impl EditorPane {
 
     fn shown_version(&self, body: &str, format: &str) -> Option<super::document::Document> {
         let body = conflict::stored_prosemirror(body.into(), format).ok()?;
-        let mut document =
-            super::document::Document::parse_titled(body, self.title.as_deref()).ok()?;
+        let title = self.title_above(&body);
+        let mut document = super::document::Document::parse_titled(body, title.as_deref()).ok()?;
         document.ensure_image_trailing_paragraphs();
         Some(document)
     }
@@ -6186,7 +6248,7 @@ impl EditorPane {
             *ext = in_flight;
         }
         let body = normalize_stored_prosemirror(snapshot.body.clone());
-        let title = self.title.clone();
+        let title = self.title_above(&body);
         let job = cx.background_executor().spawn(async move {
             let mut document = Document::parse_titled(body, title.as_deref())?;
             document.ensure_image_trailing_paragraphs();

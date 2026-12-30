@@ -46,6 +46,7 @@ impl Selection {
 struct Checkpoint {
     root: NodeRef,
     selection: Selection,
+    replaced_title: bool,
 }
 
 #[derive(Clone)]
@@ -118,7 +119,7 @@ pub struct EditorModel {
     history_bytes: usize,
     composition: Option<Composition>,
     erased_composition: Option<ErasedComposition>,
-    replaced_titles: Vec<NodeRef>,
+    replaced_title: Option<NodeRef>,
     batch_cost: Option<usize>,
     last_input_rule: Option<InputRuleUndo>,
     typing: Option<Typing>,
@@ -141,7 +142,7 @@ impl EditorModel {
             history_bytes: 0,
             composition: None,
             erased_composition: None,
-            replaced_titles: Vec::new(),
+            replaced_title: None,
             batch_cost: None,
             last_input_rule: None,
             typing: None,
@@ -153,11 +154,19 @@ impl EditorModel {
         Checkpoint {
             root: self.document.root.clone(),
             selection: self.selection,
+            replaced_title: self.replaced_title().is_some(),
         }
     }
 
     fn restore(&mut self, checkpoint: &Checkpoint) {
         self.document.root = checkpoint.root.clone();
+        self.replaced_title = self
+            .document
+            .root
+            .children
+            .get(0)
+            .filter(|_| checkpoint.replaced_title)
+            .cloned();
         self.selection = checkpoint.selection;
         self.stored_marks = None;
         self.last_mapping = None;
@@ -227,6 +236,9 @@ impl EditorModel {
 
     fn push_history(&mut self, mut before: Checkpoint, mut bytes: usize) {
         self.redo.clear();
+        if self.replaced_title().is_none() {
+            self.replaced_title = None;
+        }
         if let Some(joining) = self.joining_bytes.take()
             && let Some(group) = self.undo.pop_back()
         {
@@ -2286,15 +2298,11 @@ impl EditorModel {
         for entry in self.undo.iter_mut().chain(&mut self.redo) {
             for checkpoint in [&mut entry.before, &mut entry.after] {
                 strip(checkpoint);
-                if let Some(first) = checkpoint.root.children.get(0)
-                    && !self
-                        .replaced_titles
-                        .iter()
-                        .any(|title| Arc::ptr_eq(title, first))
-                    && super::title::line_text(first) == replaced
-                {
-                    self.replaced_titles.push(first.clone());
-                }
+                checkpoint.replaced_title |= checkpoint
+                    .root
+                    .children
+                    .get(0)
+                    .is_some_and(|first| super::title::line_text(first) == replaced);
             }
         }
         if let Some(composition) = &mut self.composition {
@@ -2315,12 +2323,20 @@ impl EditorModel {
         Some(units)
     }
 
-    pub fn replaced_title(&self) -> Option<String> {
-        let first = self.document.root.children.get(0)?;
-        self.replaced_titles
-            .iter()
-            .any(|title| Arc::ptr_eq(title, first))
-            .then(|| super::title::line_text(first))
+    pub fn replaced_title(&self) -> Option<&NodeRef> {
+        self.replaced_title
+            .as_ref()
+            .zip(self.document.root.children.get(0))
+            .filter(|(title, first)| Arc::ptr_eq(title, first))
+            .map(|(title, _)| title)
+    }
+
+    pub fn forget_replaced_titles(&mut self) {
+        self.replaced_title = None;
+        for entry in self.undo.iter_mut().chain(&mut self.redo) {
+            entry.before.replaced_title = false;
+            entry.after.replaced_title = false;
+        }
     }
 
     pub fn atom_path(&self, position: usize, id: u64) -> Option<Vec<usize>> {
