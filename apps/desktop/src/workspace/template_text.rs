@@ -236,6 +236,7 @@ fn block_lines(block: &Value, lines: &mut Vec<String>) {
             for (index, item) in content(block).iter().enumerate() {
                 let marker = item_marker(block, item, index);
                 let mut first = Some(marker.clone());
+                let mut list_above = None;
                 for child in content(item) {
                     let mut written = Vec::new();
                     block_lines(child, &mut written);
@@ -243,6 +244,8 @@ fn block_lines(block: &Value, lines: &mut Vec<String>) {
                         Some(indent) if is_list(child) => indent as usize,
                         _ => pad(&marker),
                     };
+                    let indent = list_above.map_or(indent, |above: usize| indent.min(above + 1));
+                    list_above = is_list(child).then_some(indent);
                     let indent = " ".repeat(indent);
                     let mut written = written.into_iter();
                     if let Some(marker) = first.take() {
@@ -481,5 +484,23 @@ mod tests {
             .map(|node| &node["text"])
             .collect::<Vec<_>>();
         assert_eq!(highlights, ["a=b", "spaced"]);
+    }
+
+    #[test]
+    fn a_list_below_another_reopens_beside_it() {
+        let staggered = "- Top\n  - First\n   1. Second\n    - Third\n        - Under";
+        let mut note = value(staggered);
+        assert_eq!(text(&note), staggered);
+
+        let nested = &mut note["content"][0]["content"][0]["content"];
+        nested.as_array_mut().unwrap().remove(2);
+        let saved = text(&note);
+        assert_eq!(saved, "- Top\n  - First\n   - Third\n       - Under");
+        let reopened = value(&saved);
+        let kinds = content(&reopened["content"][0]["content"][0])
+            .iter()
+            .map(|block| &block["type"])
+            .collect::<Vec<_>>();
+        assert_eq!(kinds, ["paragraph", "bulletList", "bulletList"]);
     }
 }
