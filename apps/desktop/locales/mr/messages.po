@@ -11880,7 +11880,7 @@ msgstr "तुमच्या IT ॲडमिनने Google Antigravity बं
 
 #: src/editor/pane/toolbar.rs
 msgid "Link"
-msgstr "दुवा"
+msgstr "लिंक"
 
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
