@@ -1032,7 +1032,7 @@ impl TemplatesView {
         self.noticed &= self.selected.as_ref() == Some(&selection);
         self.selected = Some(selection);
         self.created = None;
-        if self.restoring {
+        if self.restoring && !self.cancel.is_cancelled() {
             self.activate(cx);
         }
         self.sync_form(cx);
@@ -3127,6 +3127,51 @@ mod tests {
         });
         view.update(cx, |view, cx| view.flush(cx).detach());
         assert!(redrawn.get());
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn a_template_added_after_leaving_waits_for_the_return_to_read_the_list() {
+        use crate::{
+            test_support::{block_queue, run_queued},
+            ui::a11y::TestA11yWindow,
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let source = block_on(templates::create(&runtime, "Source").unwrap().receive()).unwrap();
+        let view_runtime = runtime.clone();
+        let window = TestA11yWindow::open(
+            gpui::size(px(800.), px(600.)),
+            sign_in_with_pro,
+            move |_, cx| TemplatesView::new(view_runtime, cx),
+        );
+        let executor = window.app.update(|cx| cx.background_executor().clone());
+        for (duplicate, title) in [(false, "New Template"), (true, "Source (Copy)")] {
+            let release = block_queue(&runtime, "SELECT 1".into(), false);
+            window.update_view(|view, _, cx| {
+                view.activate(cx);
+                if duplicate {
+                    view.duplicate(source.clone(), cx);
+                } else {
+                    view.create(cx);
+                }
+                view.suspend(cx);
+            });
+            release();
+            assert_eq!(run_queued(executor.clone(), &runtime), 0);
+            window.update_view(|view, _, cx| view.activate(cx));
+            run_queued(executor.clone(), &runtime);
+            let opened = window.update_view(|view, _, cx| {
+                let form = view.form.as_ref()?;
+                Some(form.title.read(cx).buffer.text.clone())
+            });
+            assert_eq!(opened.as_deref(), Some(title));
+        }
         block_on(runtime.shutdown()).unwrap();
     }
 
