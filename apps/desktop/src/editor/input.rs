@@ -210,7 +210,7 @@ impl EditorPane {
                     cx.stop_propagation();
                     return;
                 }
-                "enter" => {
+                "enter" if menu.drawn() => {
                     self.slash_commit(cx);
                     cx.stop_propagation();
                     return;

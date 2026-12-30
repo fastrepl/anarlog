@@ -93,6 +93,10 @@ pub struct SlashMenu {
 }
 
 impl SlashMenu {
+    pub fn drawn(&self) -> bool {
+        !self.scroll.bounds().is_empty()
+    }
+
     pub fn items(&self, locale: &str) -> Vec<(BlockCommand, &'static str)> {
         let query = self.query.to_ascii_lowercase();
         BlockCommand::ALL

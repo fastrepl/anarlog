@@ -7621,8 +7621,7 @@ fn composing_after_returning_to_a_slash_shows_its_menu(cx: &mut TestAppContext) 
     }
 }
 
-#[gpui::test]
-fn enter_leaves_a_slash_that_scrolled_out_of_view_alone(cx: &mut TestAppContext) {
+fn slash_wrapped_out_of_view(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
     let (prefix, query) = ("ok ".repeat(12), "/head");
     let mut content = vec![paragraph(&format!("{prefix}{query}"))];
     content.extend((0..40).map(|_| paragraph("After")));
@@ -7664,11 +7663,30 @@ fn enter_leaves_a_slash_that_scrolled_out_of_view_alone(cx: &mut TestAppContext)
         cx.notify();
     });
     let _ = tops(cx);
+    (fixture, cx)
+}
+
+#[gpui::test]
+fn enter_leaves_a_slash_that_scrolled_out_of_view_alone(cx: &mut TestAppContext) {
+    let (fixture, cx) = slash_wrapped_out_of_view(cx);
     cx.simulate_keystrokes("left enter");
     assert!(
-        texts(&editor, cx).iter().any(|text| text.contains("/hea")),
+        texts(&fixture.editor, cx)
+            .iter()
+            .any(|text| text.contains("/hea")),
         "Enter ran a command whose menu was not shown"
     );
+}
+
+#[gpui::test]
+fn enter_runs_no_command_before_its_menu_is_drawn(cx: &mut TestAppContext) {
+    let (fixture, cx) = slash_wrapped_out_of_view(cx);
+    cx.update(|window, cx| {
+        for key in ["left", "enter"] {
+            window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+        }
+    });
+    assert!(texts(&fixture.editor, cx)[0].ends_with("/hea"));
 }
 
 #[gpui::test]
