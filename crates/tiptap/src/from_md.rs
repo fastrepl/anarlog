@@ -36,9 +36,53 @@ fn convert_block_node(node: &mdast::Node) -> Option<Value> {
         mdast::Node::Blockquote(b) => Some(convert_blockquote(b)),
         mdast::Node::ThematicBreak(_) => Some(json!({ "type": "horizontalRule" })),
         mdast::Node::Image(img) => Some(convert_image(img)),
+        mdast::Node::Table(t) => Some(convert_table(t)),
         mdast::Node::Html(h) => convert_html_mention(&h.value),
         _ => None,
     }
+}
+
+fn convert_table(t: &mdast::Table) -> Value {
+    let rows: Vec<Value> = t
+        .children
+        .iter()
+        .filter_map(|child| match child {
+            mdast::Node::TableRow(row) => Some(row),
+            _ => None,
+        })
+        .enumerate()
+        .map(|(i, row)| {
+            let cell_type = if i == 0 { "tableHeader" } else { "tableCell" };
+            let cells: Vec<Value> = row
+                .children
+                .iter()
+                .filter_map(|child| match child {
+                    mdast::Node::TableCell(cell) => Some(convert_table_cell(cell, cell_type)),
+                    _ => None,
+                })
+                .collect();
+            json!({ "type": "tableRow", "content": cells })
+        })
+        .collect();
+    json!({ "type": "table", "content": rows })
+}
+
+fn convert_table_cell(cell: &mdast::TableCell, cell_type: &str) -> Value {
+    let content: Vec<Value> = cell
+        .children
+        .iter()
+        .filter_map(|child| match child {
+            mdast::Node::Html(h) if matches!(h.value.as_str(), "<br>" | "<br/>" | "<br />") => {
+                Some(json!({ "type": "hardBreak" }))
+            }
+            _ => convert_inline_node(child),
+        })
+        .collect();
+    let mut paragraph = json!({ "type": "paragraph" });
+    if !content.is_empty() {
+        paragraph["content"] = json!(content);
+    }
+    json!({ "type": cell_type, "content": [paragraph] })
 }
 
 fn convert_paragraph(p: &mdast::Paragraph) -> Value {

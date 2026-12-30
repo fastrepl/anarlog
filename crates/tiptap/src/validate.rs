@@ -41,6 +41,7 @@ fn is_block_type(t: &str) -> bool {
             | "codeBlock"
             | "image"
             | "horizontalRule"
+            | "table"
     )
 }
 

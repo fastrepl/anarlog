@@ -1321,3 +1321,13 @@ fn inline_math_with_newline_break_syntax_does_not_panic() {
         );
     }
 }
+
+#[test]
+fn tables_survive_markdown_import_and_export() {
+    let input = "| Owner | Task |\n| - | - |\n| **Sam** | a \\| b<br>c |\n|  |  |\n";
+    let json = md_to_tiptap_json(input).unwrap();
+
+    assert_eq!(validate_tiptap_json(&json).len(), 0);
+    assert_eq!(json["content"][0]["type"], "table");
+    assert_eq!(tiptap_json_to_md(&json).unwrap(), input);
+}
