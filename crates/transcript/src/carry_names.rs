@@ -141,6 +141,16 @@ pub fn carry_manual_names(
         }
     }
 
+    for (old, again) in known.words.iter().zip(known.heard_again(&next, &heard)) {
+        if let (Some(owner), Some(again)) = (old.owner, again)
+            && carried[again]
+                .as_ref()
+                .is_none_or(|name| name.human_id != names[owner].human_id)
+        {
+            lose(&mut unmatched, &names[owner].human_id);
+        }
+    }
+
     CarriedNames {
         hints: write_hints(&next, &carried),
         unmatched_human_ids: unmatched,
@@ -356,6 +366,31 @@ impl Known {
             gone,
             disputed,
         }
+    }
+
+    fn heard_again(&self, next: &[Speech<'_>], heard: &Timeline) -> Vec<Option<usize>> {
+        let mut taken: Vec<_> = self.same.iter().map(Option::is_some).collect();
+        let mut again = vec![None; self.words.len()];
+        for (index, old) in self.same.iter().enumerate() {
+            if let Some(old) = old {
+                again[*old] = Some(index);
+            }
+        }
+        for (old, again) in self.words.iter().zip(&mut again) {
+            if again.is_none() {
+                *again = heard
+                    .over(old.start - TEXT_WINDOW_MS, old.end + TEXT_WINDOW_MS)
+                    .map(|(index, _)| index)
+                    .filter(|index| !taken[*index] && repeats(&next[*index], old))
+                    .min_by(|left, right| {
+                        apart(&next[*left], old).total_cmp(&apart(&next[*right], old))
+                    });
+                if let Some(index) = *again {
+                    taken[index] = true;
+                }
+            }
+        }
+        again
     }
 }
 
@@ -2050,6 +2085,24 @@ mod tests {
             assert_eq!(shown, "- me me - - -");
             assert_eq!(unmatched, lost);
         }
+    }
+
+    #[test]
+    fn a_repeated_word_that_comes_back_without_its_name_is_reported() {
+        let old = [
+            ("good", 0, 250, MIC, None),
+            ("good", 310, 650, MIC, None),
+            ("send", 830, 1_200, MIC, None),
+        ];
+        let next = [
+            ("good", 200, 450, MIC, None),
+            ("good", 610, 950, MIC, None),
+            ("send", 940, 1_310, MIC, None),
+        ];
+        let old = named(transcript("o", &old), &[voice("me", MIC, None)]);
+        let (shown, unmatched, _) = carry(&[old], &transcript("n", &next));
+        assert_eq!(shown, "me - me");
+        assert_eq!(unmatched, ["me"]);
     }
 
     #[test]
