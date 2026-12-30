@@ -198,6 +198,7 @@ pub struct TemplatesView {
     context: Option<(Point<Pixels>, Arc<str>)>,
     form: Option<Form>,
     noticed: bool,
+    restoring: bool,
     saves: u64,
     picker: Option<(Entity<IconPicker>, Subscription)>,
     signed_in: bool,
@@ -310,6 +311,7 @@ impl TemplatesView {
             context: None,
             form: None,
             noticed: false,
+            restoring: false,
             saves: 0,
             picker: None,
             signed_in: false,
@@ -602,6 +604,7 @@ impl TemplatesView {
     fn apply(&mut self, library: Library, cx: &mut Context<Self>) {
         self.message.clear();
         self.library = Arc::new(library);
+        self.restoring = false;
         self.sync_form(cx);
     }
 
@@ -688,6 +691,9 @@ impl TemplatesView {
     }
 
     fn sync_form(&mut self, cx: &mut Context<Self>) {
+        if self.restoring {
+            return;
+        }
         self.read_editors(cx);
         let id = match self.current() {
             Selection::Mine(id) => Some(id),
@@ -1027,6 +1033,9 @@ impl TemplatesView {
         self.selected = Some(selection);
         self.noticed = false;
         self.created = None;
+        if self.restoring {
+            self.activate(cx);
+        }
         self.sync_form(cx);
         cx.notify();
     }
@@ -1064,7 +1073,8 @@ impl TemplatesView {
             self.selected = Some(Selection::Mine(form.id));
         }
         self.focus.focus(window, cx);
-        self.sync_form(cx);
+        self.restoring = true;
+        self.activate(cx);
         cx.notify();
     }
 
@@ -2886,6 +2896,7 @@ impl Render for TemplatesView {
             (Some(form), _) if form.leaving && form.unsaved() => {
                 Self::render_saving(form, colors, cx)
             }
+            _ if self.restoring => div().into_any_element(),
             (_, Selection::Auto) => self.render_auto(window, cx),
             (_, Selection::Mine(_)) => {
                 self.ensure_section_editors(window, cx);
@@ -2916,7 +2927,9 @@ impl Render for TemplatesView {
                     ),
                     None if self.message.is_empty() => view,
                     None => view.child(
-                        line.absolute()
+                        line.id("templates-message")
+                            .a11y_status(self.message.clone(), false)
+                            .absolute()
                             .bottom_2()
                             .left_6()
                             .child(self.message.clone()),

@@ -14490,6 +14490,80 @@ fn returning_during_a_retry_keeps_the_space_discard_was_in() {
 }
 
 #[test]
+fn discarding_right_after_returning_keeps_the_section_saved_on_leaving() {
+    const TITLE: &str = "Enter template title";
+
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_title BEFORE UPDATE ON templates WHEN NEW.title = 'Refused'
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    let sections = || app.tree().root().items(Role::MultilineTextInput).len();
+    let before = sections();
+    let release = hold_saves(&app);
+    app.press(app.tree().find(Role::Button, "Add Section").id);
+    app.set_value(app.tree().find(Role::TextInput, TITLE).id, "Refused");
+    app.open(Route::Home);
+    release();
+    app.until("the failed save", |tree| {
+        tree.all()
+            .into_iter()
+            .any(|node| node.label().starts_with("Could not save the template"))
+            .then_some(())
+    });
+    let release = hold_saves(&app);
+    app.open(Route::Templates);
+    app.press(app.tree().find(Role::Button, "Discard").id);
+    app.press(app.tree().find(Role::Button, "Customer discovery").id);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    release();
+    let tree = app.tree();
+    let title = tree.find(Role::TextInput, TITLE);
+    assert_eq!(title.value(), Some("Weekly team sync"));
+    assert_eq!(sections(), before + 1);
+}
+
+#[test]
+fn picking_a_template_reads_the_list_again_when_that_failed_after_discard() {
+    const TITLE: &str = "Enter template title";
+
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    app.set_value(app.tree().find(Role::TextInput, TITLE).id, "Refused");
+    let discard = app.until("the failed save", |tree| {
+        Some(tree.try_find(Role::Button, "Discard")?.id)
+    });
+    run_sql(
+        &app,
+        "DROP TRIGGER fail_template; ALTER TABLE templates RENAME TO unreadable;",
+    );
+    app.press(discard);
+    app.until("why the list is missing", |tree| {
+        tree.all()
+            .into_iter()
+            .any(|node| node.label().starts_with("Could not load templates"))
+            .then_some(())
+    });
+    assert!(app.tree().try_find(Role::TextInput, TITLE).is_none());
+    run_sql(&app, "ALTER TABLE unreadable RENAME TO templates;");
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    let title = app.until("the template again", |tree| {
+        let field = tree.try_find(Role::TextInput, TITLE)?;
+        field.value().map(str::to_owned)
+    });
+    assert_eq!(title, "Weekly team sync");
+}
+
+#[test]
 fn a_late_add_section_press_does_not_change_the_template_opened_since() {
     let app = Harness::start();
     open_templates_with_pro(&app);
