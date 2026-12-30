@@ -3678,6 +3678,7 @@ impl NoteView {
                 if summary.editor.read(cx).is_dirty()
                     || summary.editor.read(cx).init.document.updated_at >= document.updated_at =>
             {
+                self.shown_summary_gone = false;
                 summary.editor.clone()
             }
             _ if typing_title => return Some((div().flex_1().into_any_element(), false)),
@@ -8240,6 +8241,45 @@ mod tests {
                 assert!(jobs.read(cx).job(&session).is_none());
             });
         }
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_change_after_a_removal_leaves_the_keyboard_in_the_text(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx)
+        });
+        let second = DocumentId("second".into());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.summary_editors.contains_key(&second))
+        });
+        execute(&fixture.runtime, REMOVE_ELSEWHERE, vec![json!("second")]);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.summary_editors.contains_key(&second))
+        });
+        let editor = summary_editor(&note, "first", cx);
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| editor.is_loaded())
+        });
+        let text = cx.debug_bounds("summary-editor").unwrap().center();
+        cx.simulate_click(text, gpui::Modifiers::none());
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET body = ?, updated_at = '2099-01-01T00:00:00.000Z'
+             WHERE id = 'first'",
+            vec![json!(summary_body("Standup", "Changed there"))],
+        );
+        settle(cx, |cx| summary_editor(&note, "first", cx) != editor);
+        let editor = summary_editor(&note, "first", cx);
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| editor.is_loaded())
+        });
+        cx.update(|window, cx| {
+            assert!(editor.read(cx).focus_handle(cx).is_focused(window));
+        });
+        drop(editor);
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 
