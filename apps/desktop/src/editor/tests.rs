@@ -2721,6 +2721,104 @@ fn backspace_after_a_smart_quote_keeps_the_typed_quote_out_of_inline_code() {
 }
 
 #[test]
+fn replacements_and_reverted_quotes_are_formatted_like_a_typed_key() {
+    let link =
+        json!({"type":"link","attrs":{"href":"https://example.invalid/a?b=1#c","target":null}});
+    let bold = json!({"type":"bold"});
+    let run = |text: &str, marks: &[&Value]| match marks {
+        [] => json!({"type":"text","text":text}),
+        marks => json!({"type":"text","text":text,"marks":marks}),
+    };
+    for (content, caret, toggle, keys, expected) in [
+        (
+            json!([run("한글", &[&bold]), run("-", &[])]),
+            4,
+            false,
+            ">x",
+            json!([run("한글", &[&bold]), run("→x", &[])]),
+        ),
+        (
+            json!([run("한글", &[&bold])]),
+            3,
+            true,
+            "\"\u{8}x",
+            json!([run("한글", &[&bold]), run("\"x", &[])]),
+        ),
+        (
+            json!([run("a ", &[])]),
+            3,
+            true,
+            "\"\u{8}x",
+            json!([run("a ", &[]), run("\"x", &[&bold])]),
+        ),
+        (
+            json!([run("a ", &[]), run("..site", &[&link])]),
+            5,
+            false,
+            ".x",
+            json!([run("a ", &[]), run("…xsite", &[&link])]),
+        ),
+        (
+            json!([run("site", &[&link])]),
+            3,
+            true,
+            "\"\u{8}x",
+            json!([
+                run("si", &[&link]),
+                run("\"x", &[&link, &bold]),
+                run("te", &[&link])
+            ]),
+        ),
+    ] {
+        let mut editor =
+            fixture(json!({"type":"doc","content":[{"type":"paragraph","content":content}]}));
+        editor.select(Selection::caret(caret));
+        if toggle {
+            editor.toggle_mark("bold").unwrap();
+        }
+        for key in keys.chars() {
+            if key == '\u{8}' {
+                editor.backspace_smart(true).unwrap();
+            } else {
+                editor
+                    .type_text(editor.selection.range(), &key.to_string())
+                    .unwrap();
+            }
+        }
+        assert_eq!(
+            editor.document.root.value()["content"][0]["content"],
+            expected
+        );
+        for _ in keys.chars() {
+            editor.undo().unwrap();
+        }
+        assert_eq!(
+            editor.document.root.value()["content"][0]["content"],
+            content
+        );
+    }
+}
+
+#[test]
+fn formatting_chosen_after_a_smart_quote_survives_reverting_it() {
+    let mut editor = model("a ");
+    editor.select(Selection::caret(3));
+    editor.toggle_mark("bold").unwrap();
+    editor.type_text(3..3, "\"").unwrap();
+    editor.toggle_mark("bold").unwrap();
+    editor.backspace_smart(true).unwrap();
+    editor.type_text(editor.selection.range(), "x").unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"],
+        json!([
+            {"type":"text","text":"a "},
+            {"type":"text","text":"\"","marks":[{"type":"bold"}]},
+            {"type":"text","text":"x"}
+        ])
+    );
+}
+
+#[test]
 fn select_all_navigation_and_partial_copy_normalize_structural_endpoints() {
     let mut editor = fixture(json!({"type":"doc","content":[
         {"type":"paragraph","content":[{"type":"text","text":"alpha"}]},
