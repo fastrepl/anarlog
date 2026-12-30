@@ -12626,20 +12626,31 @@ fn the_tray_switch_keeps_focus_when_an_update_row_comes_or_goes() {
     } else {
         "Show in system tray"
     };
-    let switch = || app.tree().find(Role::Switch, name).id;
-    app.focus(switch());
-    for version in [Some("9.9.9"), None] {
-        app.app
-            .update(|cx| cx.set_global(ReadyUpdate(version.map(Into::into))));
-        app.settle();
+    let check = |tree: crate::tree::Tree, shown: bool| {
         assert_eq!(
-            app.tree()
-                .try_find(Role::Button, "Restart to Apply Update")
+            tree.try_find(Role::Button, "Restart to Apply Update")
                 .is_some(),
-            version.is_some()
+            shown
         );
-        assert_eq!(app.tree().focus, switch(), "{version:?}");
-    }
+        assert_eq!(
+            tree.focus,
+            tree.find(Role::Switch, name).id,
+            "row shown: {shown}"
+        );
+    };
+    app.focus(app.tree().find(Role::Switch, name).id);
+    let with_row = app.next_frame(|cx| {
+        cx.set_global(ReadyUpdate(Some("9.9.9".into())));
+        app.window
+            .update(cx, |_, _, cx| {
+                cx.spawn(async |this, cx| this.update(cx, |_, cx| cx.notify()))
+                    .detach()
+            })
+            .unwrap();
+    });
+    check(with_row, true);
+    app.settle();
+    check(app.tree(), false);
 }
 
 #[test]
