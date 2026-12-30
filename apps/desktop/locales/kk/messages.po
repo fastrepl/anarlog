@@ -1179,6 +1179,15 @@ msgstr "Фотосуретті өзгерту"
 msgid "Change speaker"
 msgstr "Сөйлеушіні өзгерту"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Сөйлеуші: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "{number}-сөйлеуші"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Синхрондауды жалғастырғанша, өзгерістер осы құрылғыда қалады."
@@ -6544,8 +6553,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog қолданбасын жаңарту керек"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Бұл жазбаның жаңартылуы тоқтады. Сақталмаған мәтінді көшіріп алып, Anarlog қолданбасын қайта іске қосыңыз."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Бұл жазбаның жаңартылуы тоқтады. Жазбадан шықпас бұрын бүкіл мәтінін басқа қолданбаға көшіріп алыңыз."
 
 #: src/application/startup.rs
 #: src/main.rs
@@ -9798,6 +9807,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Сіз терген мәтін әлі сақталған жоқ. Anarlog қолданбасын жаппас бұрын оны көшіріп алыңыз."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ештеңе өзгертілмеді, себебі кірістіру деңгейлері тым көп болар еді. Деңгейлерді азайтып, қайталап көріңіз."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Сіз терген мәтін әлі сақталған жоқ. Anarlog қолданбасын жаппас бұрын оны көшіріп, басқа жерге қойыңыз."
 
@@ -11518,3 +11531,11 @@ msgstr "«Дауыс» бөлімі «Интеллект» бөлімінің Op
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT әкімшіңіз Google Antigravity агентін өшірген."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Сілтеме"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Азырақ көрсету"

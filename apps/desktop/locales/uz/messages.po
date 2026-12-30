@@ -1187,6 +1187,15 @@ msgstr "Rasmni o'zgartirish"
 msgid "Change speaker"
 msgstr "So'zlovchini o'zgartirish"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "So'zlovchi: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "So'zlovchi {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Sinxronlashni davom ettirmaguningizcha o'zgarishlar shu qurilmada qoladi."
@@ -6584,8 +6593,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlogni yangilash kerak"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Bu qayd endi yangilanmayapti. Saqlanmagan matndan nusxa oling, keyin Anarlogni qayta ishga tushiring."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Bu qayd endi yangilanmayapti. Qayddan chiqishdan oldin butun matnidan boshqa ilovaga nusxa oling."
 
 #: src/product/onboarding/view/sections.rs
 msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat."
@@ -7533,6 +7542,10 @@ msgstr "Bu qaydning shu qurilmada jildi yo'q."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Yozganingiz hali saqlanmagan. Anarlogni yopishdan oldin undan nusxa oling."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Hech narsa o'zgartirilmadi, chunki ichma-ich darajalar juda ko'p bo'lib ketardi. Darajalarni kamaytiring, keyin qayta urinib ko'ring."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11526,3 +11539,11 @@ msgstr "Ovoz Intellekt bo'limidagi OpenRouter kalitidan faqat openrouter.ai, eu.
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT administratoringiz Google Antigravity'ni o'chirib qo'ygan."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Havola"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Kamroq ko'rsatish"

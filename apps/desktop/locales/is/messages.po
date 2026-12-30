@@ -1187,6 +1187,15 @@ msgstr "Skipta um mynd"
 msgid "Change speaker"
 msgstr "Skipta um mælanda"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Mælandi: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Mælandi {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Breytingar verða aðeins á þessu tæki þar til þú heldur samstillingu áfram."
@@ -7571,8 +7580,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Eitthvað fór úrskeiðis. Afritaðu óvistaðan texta og endurræstu svo Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Þessi glósa er hætt að uppfærast. Afritaðu óvistaðan texta og endurræstu svo Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Þessi glósa er hætt að uppfærast. Afritaðu allan textann í annað forrit áður en þú ferð úr glósunni."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7601,6 +7610,10 @@ msgstr "Þessi glósa er ekki með möppu í þessu tæki."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Það sem þú skrifaðir er ekki vistað enn. Afritaðu það áður en þú lokar Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Engu var breytt því þrepin yrðu of mörg. Notaðu færri þrep og reyndu aftur."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11757,3 +11770,11 @@ msgstr "Rödd deilir OpenRouter-lyklinum úr Gervigreind aðeins með openrouter
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Kerfisstjórinn þinn slökkti á Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Sýna minna"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Tengill"

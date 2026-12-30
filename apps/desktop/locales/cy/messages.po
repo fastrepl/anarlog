@@ -1179,6 +1179,15 @@ msgstr "Newid y llun"
 msgid "Change speaker"
 msgstr "Newid siaradwr"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Siaradwr: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Siaradwr {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Mae newidiadau'n aros ar y ddyfais hon nes i chi ailddechrau cysoni."
@@ -9576,8 +9585,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Aeth rhywbeth o'i le. Copïwch unrhyw destun sydd heb ei gadw, yna ailgychwynnwch Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Nid yw'r nodyn hwn yn cael ei ddiweddaru mwyach. Copïwch unrhyw destun sydd heb ei gadw, yna ailgychwynnwch Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Nid yw'r nodyn hwn yn cael ei ddiweddaru mwyach. Copïwch ei holl destun i ap arall cyn ei adael."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -9606,6 +9615,10 @@ msgstr "Does gan y nodyn hwn ddim ffolder ar y ddyfais hon."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Nid yw'r hyn rydych wedi'i deipio wedi'i gadw eto. Copïwch ef cyn cau Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ni newidiwyd dim, oherwydd byddai gormod o lefelau nythu. Defnyddiwch lai o lefelau, yna rhowch gynnig arall arni."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11630,3 +11643,11 @@ msgstr "Dim ond gydag openrouter.ai, eu.openrouter.ai neu us.openrouter.ai y mae
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Diffoddodd eich gweinyddwr TG Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Dolen"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Dangos llai"

@@ -14,6 +14,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 const CHUNK_BYTES: usize = 1024;
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_NODES: usize = 250_000;
+const MAX_JSON_DEPTH: u16 = 127;
 pub const TOO_LARGE: &str = "Document exceeds the size limit; original retained";
 
 pub enum Refusal {
@@ -152,6 +153,23 @@ impl Measured for NodeRef {
 
     fn is_image(&self) -> bool {
         self.kind() == "image"
+    }
+
+    fn json_depth(&self) -> u16 {
+        fn nested(value: &Value) -> u16 {
+            match value {
+                Value::Array(values) => 1 + values.iter().map(nested).max().unwrap_or(0),
+                Value::Object(fields) => 1 + fields.values().map(nested).max().unwrap_or(0),
+                _ => 0,
+            }
+        }
+        let fields = self.fields.values().map(nested).max().unwrap_or(0);
+        let content = if self.had_content || self.children.len() > 0 {
+            1 + self.children.json_depth()
+        } else {
+            0
+        };
+        1 + fields.max(content)
     }
 
     fn units(&self) -> usize {
@@ -507,6 +525,10 @@ impl Document {
             return Err("Edited document exceeds the 16 MiB save limit".into());
         }
         Ok(body.into())
+    }
+
+    pub fn too_deep_to_save(&self) -> bool {
+        self.root.json_depth() > MAX_JSON_DEPTH
     }
 
     pub fn units(&self) -> usize {

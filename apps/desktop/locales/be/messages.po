@@ -1179,6 +1179,15 @@ msgstr "Змяніць фота"
 msgid "Change speaker"
 msgstr "Змяніць моўцу"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Моўца: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Моўца {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Змены застаюцца на гэтай прыладзе, пакуль вы не ўзновіце сінхранізацыю."
@@ -9324,8 +9333,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Нешта пайшло не так. Скапіруйце незахаваны тэкст, а потым перазапусціце Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Гэта нататка перастала абнаўляцца. Скапіруйце незахаваны тэкст, а потым перазапусціце Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Гэта нататка перастала абнаўляцца. Перш чым выйсці з яе, скапіруйце ўвесь тэкст у іншую праграму."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -9354,6 +9363,10 @@ msgstr "У гэтай нататкі няма папкі на гэтай пры�
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Уведзены вамі тэкст яшчэ не захаваны. Скапіруйце яго, перш чым закрыць Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Нічога не зменена, бо ўкладзенасць была б занадта глыбокай. Зменшыце колькасць узроўняў і паспрабуйце яшчэ раз."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11517,3 +11530,11 @@ msgstr "«Голас» выкарыстоўвае ключ OpenRouter з раз�
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Ваш ІТ-адміністратар адключыў Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Спасылка"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Паказаць менш"

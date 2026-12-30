@@ -1,7 +1,8 @@
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use chrono::{DateTime, Utc};
-use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
+use desktop_runtime::{CancellationToken, Reply, RuntimeHandle, ServiceError};
+use futures::future::Either;
 use gpui::{
     AnyElement, BoxShadow, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, Hsla, KeyDownEvent, MouseButton, Pixels, Point, Render, ScrollHandle, SharedString,
@@ -94,8 +95,11 @@ pub struct AutomationsView {
     client: Option<AutomationClient>,
     signed_in: bool,
     connections: Option<Load<Vec<Connection>>>,
+    lookup_turn: Arc<tokio::sync::Mutex<()>>,
     opening: bool,
     targets: HashMap<TargetList, Load<Vec<Choice>>>,
+    notion_turn: Arc<tokio::sync::Mutex<()>>,
+    client_session: CancellationToken,
     notion_queries: HashMap<Arc<str>, (Entity<TextInput>, Subscription)>,
     filenames: HashMap<Arc<str>, (Entity<TextInput>, Subscription)>,
     sharing: Option<(Entity<ResourceShareDialog>, Subscription)>,
@@ -171,8 +175,11 @@ impl AutomationsView {
             client: None,
             signed_in: false,
             connections: None,
+            lookup_turn: Arc::default(),
             opening: false,
             targets: HashMap::new(),
+            notion_turn: Arc::default(),
+            client_session: CancellationToken::new(),
             notion_queries: HashMap::new(),
             filenames: HashMap::new(),
             sharing: None,
@@ -334,6 +341,7 @@ impl AutomationsView {
         self.client = client;
         self.connections = None;
         self.targets.clear();
+        std::mem::take(&mut self.client_session).cancel();
         cx.notify();
     }
 
@@ -778,11 +786,10 @@ impl AutomationsView {
             return;
         }
         self.connections = Some(Load::Loading);
-        let reply = self
-            .runtime
-            .submit(move |_| async move { client.connections().await });
+        let (runtime, turn) = (self.runtime.clone(), self.lookup_turn.clone());
+        let work = |client: AutomationClient| async move { client.connections().await };
         cx.spawn(async move |this, cx| {
-            let result = async { reply?.receive().await }.await;
+            let result = client.lookup(runtime, turn, work).await;
             let _ = this.update(cx, |this, cx| {
                 this.connections = Some(match result {
                     Ok(connections) => Load::Ready(connections),
@@ -803,11 +810,37 @@ impl AutomationsView {
         }
         self.targets.insert(kind.clone(), Load::Loading);
         let request = kind.clone();
-        let reply = self
-            .runtime
-            .submit(move |_| async move { client.targets(request).await });
+        let work = |client: AutomationClient| async move { client.targets(request).await };
+        let session = matches!(kind, TargetList::Notion(..)).then(|| self.client_session.clone());
+        let reply = if let Some(session) = session.clone() {
+            let (runtime, turn) = (self.runtime.clone(), self.notion_turn.clone());
+            let still_signed_in = move || {
+                if session.is_cancelled() {
+                    Err(ServiceError::Cancelled)
+                } else {
+                    Ok(())
+                }
+            };
+            Either::Left(async move {
+                let _turn = turn.lock().await;
+                still_signed_in()?;
+                runtime
+                    .abandonable_service(move |_| async move {
+                        still_signed_in()?;
+                        work(client).await
+                    })?
+                    .receive()
+                    .await
+            })
+        } else {
+            let (runtime, turn) = (self.runtime.clone(), self.lookup_turn.clone());
+            Either::Right(client.lookup(runtime, turn, work))
+        };
         cx.spawn(async move |this, cx| {
-            let result = async { reply?.receive().await }.await;
+            let result = reply.await;
+            if session.is_some_and(|session| session.is_cancelled()) {
+                return;
+            }
             let _ = this.update(cx, |this, cx| {
                 this.targets.insert(
                     kind,

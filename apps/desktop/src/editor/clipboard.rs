@@ -198,6 +198,98 @@ pub fn text_for_range(document: &Document, range: std::ops::Range<usize>) -> Edi
     Ok(output)
 }
 
+pub fn web_address(text: &str) -> Option<String> {
+    let address = text.trim();
+    if address.contains(char::is_whitespace) || !openable_link(address) {
+        return None;
+    }
+    let url = url::Url::parse(address).ok()?;
+    let real_host = url.domain().is_none_or(|domain| {
+        domain.trim_end_matches('.').split('.').all(|label| {
+            !label.is_empty()
+                && label
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        })
+    });
+    (real_host && url.username().is_empty() && url.password().is_none()).then(|| address.to_owned())
+}
+
+pub fn is_address(text: &str) -> bool {
+    const FILE_TYPES: [&str; 15] = [
+        "css", "csv", "doc", "docx", "html", "jpg", "js", "json", "pdf", "png", "ppt", "pptx",
+        "txt", "xls", "xlsx",
+    ];
+    let text = text.trim_matches(|c: char| !c.is_alphanumeric());
+    if text.contains(char::is_whitespace) {
+        return false;
+    }
+    if text.contains("://") {
+        return true;
+    }
+    let host = text.split(['/', ':', '?', '#']).next().unwrap_or_default();
+    let ending = host.rsplit_once('.').map_or("", |(_, ending)| ending);
+    ending.len() >= 2
+        && (ending.bytes().all(|b| b.is_ascii_lowercase())
+            || ending.bytes().all(|b| b.is_ascii_uppercase()))
+        && !FILE_TYPES.contains(&ending.to_ascii_lowercase().as_str())
+        && web_address(&format!("https://{text}")).is_some()
+}
+
+pub fn label_selected(document: &Document, range: std::ops::Range<usize>) -> bool {
+    if range.is_empty() {
+        return false;
+    }
+    let Ok(mut selected) = super::transform::copy_range(document, range) else {
+        return false;
+    };
+    let label = loop {
+        let Some(node) = selected.get(0).filter(|_| selected.len() == 1) else {
+            return false;
+        };
+        if node.is_textblock() {
+            break node.clone();
+        }
+        selected = node.children.clone();
+    };
+    let mut plain = label.kind() != "codeBlock";
+    label.children.visit(&mut |node| {
+        plain &= (node.text.is_some() || node.kind() == "hardBreak")
+            && node.marks().iter().all(|mark| mark["type"] != "code");
+    });
+    let text = inline_text(&label.children);
+    plain && !text.trim().is_empty() && !is_address(&text)
+}
+
+pub fn shows_only_address(fragment: &Document, address: &str) -> bool {
+    fn collect(node: &NodeRef, url: &url::Url, shown: &mut String) -> bool {
+        if let Some(text) = &node.text {
+            shown.push_str(&text.as_string());
+        }
+        let mut same = (!node.is_atom() || node.kind() == "hardBreak")
+            && node.marks().iter().all(|mark| {
+                mark["type"] != "link"
+                    || mark["attrs"]["href"]
+                        .as_str()
+                        .is_some_and(|href| url::Url::parse(href).as_ref() == Ok(url))
+            });
+        node.children
+            .visit(&mut |child| same &= collect(child, url, shown));
+        same
+    }
+    let mut shown = String::new();
+    url::Url::parse(address).is_ok_and(|url| collect(&fragment.root, &url, &mut shown))
+        && shown.trim() == address
+}
+
+pub fn system_address(href: &str) -> Option<String> {
+    if href.starts_with("mailto:") {
+        return Some(href.to_owned());
+    }
+    let (scheme, rest) = href.split_once(':')?;
+    openable_link(href).then(|| format!("{}:{rest}", scheme.to_ascii_lowercase()))
+}
+
 pub fn openable_link(href: &str) -> bool {
     let lower = href.to_ascii_lowercase();
     (lower.starts_with("https://") || lower.starts_with("http://"))

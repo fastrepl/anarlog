@@ -1187,6 +1187,15 @@ msgstr "Foto wijzigen"
 msgid "Change speaker"
 msgstr "Spreker wijzigen"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Spreker: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Spreker {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Wijzigingen blijven op dit apparaat totdat je de synchronisatie hervat."
@@ -9261,8 +9270,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Er is iets misgegaan. Kopieer niet-opgeslagen tekst en start Anarlog daarna opnieuw."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Deze notitie wordt niet meer bijgewerkt. Kopieer niet-opgeslagen tekst en start Anarlog daarna opnieuw."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Deze notitie wordt niet meer bijgewerkt. Kopieer alle tekst naar een andere app voordat je de notitie verlaat."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -9291,6 +9300,10 @@ msgstr "Deze notitie heeft geen map op dit apparaat."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Wat je hebt getypt, is nog niet opgeslagen. Kopieer het voordat je Anarlog sluit."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Er is niets gewijzigd, omdat er te veel niveaus zouden zijn. Gebruik minder niveaus en probeer het opnieuw."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -12692,3 +12705,11 @@ msgstr "Resultaat is groter dan 16 MiB"
 #: src/application/startup.rs
 msgid "Email {name}"
 msgstr "E-mail sturen naar {name}"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Minder weergeven"

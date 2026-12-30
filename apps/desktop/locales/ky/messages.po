@@ -1187,6 +1187,15 @@ msgstr "Сүрөттү өзгөртүү"
 msgid "Change speaker"
 msgstr "Сүйлөөчүнү өзгөртүү"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Сүйлөөчү: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "{number}-сүйлөөчү"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Шайкештирүүнү улантканга чейин, өзгөртүүлөр ушул түзмөктө калат."
@@ -6552,8 +6561,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog колдонмосун жаңыртуу керек"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Бул жазманын жаңыртылышы токтоп калды. Сакталбаган текстти көчүрүп алып, Anarlog колдонмосун кайра иштетиңиз."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Бул жазманын жаңыртылышы токтоп калды. Жазмадан чыгардан мурун бүт текстин башка колдонмого көчүрүп алыңыз."
 
 #: src/application/startup.rs
 #: src/main.rs
@@ -9806,6 +9815,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Сиз жазган текст азырынча сактала элек. Anarlog колдонмосун жабардан мурун аны көчүрүп алыңыз."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Эч нерсе өзгөртүлгөн жок, анткени ичине салынган деңгээлдер өтө көп болуп калмак. Деңгээлдерди азайтып, кайра аракет кылыңыз."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Сиз жазган текст азырынча сактала элек. Anarlog колдонмосун жабардан мурун аны көчүрүп, башка жерге чаптаңыз."
 
@@ -11526,3 +11539,11 @@ msgstr "«Үн» бөлүмү «Интеллект» бөлүмүнүн OpenRout
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT администраторуңуз Google Antigravity агентин өчүргөн."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Шилтеме"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Азыраак көрсөтүү"

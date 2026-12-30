@@ -1151,6 +1151,15 @@ msgstr "Suraty üýtgediň"
 msgid "Change speaker"
 msgstr "Gepleýäni üýtgediň"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Gepleýän: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Gepleýän {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Sinhronlaşdyrmany dowam etdirýänçäňiz üýtgeşmeler şu enjamda galýar."
@@ -7629,6 +7638,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ýazan zadyňyz entek ýatda saklanmady. Anarlogy ýapmazdan öň ony göçürip alyň."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Hiç zat üýtgedilmedi, sebäbi içki derejeler aşa köp bolardy. Derejeleri azaldyň, soňra gaýtadan synanyşyň."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Ýazan zadyňyz entek ýatda saklanmady. Anarlogy ýapmazdan öň ony göçürip alyň we başga ýere goýuň."
 
@@ -10100,8 +10113,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlogy täzelemek gerek"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Bu belligiň täzelenmegi togtady. Ýatda saklanmadyk teksti göçürip alyň, soňra Anarlogy täzeden işe giriziň."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Bu belligiň täzelenmegi togtady. Bellikden çykmazdan öň ähli tekstini başga programma göçürip alyň."
 
 #: src/application/startup.rs
 msgid "Another Anarlog process is preparing your data, possibly finishing an update. The app will open automatically when it is ready."
@@ -11731,3 +11744,11 @@ msgstr "Ses bölümi Intellektiň OpenRouter açaryny diňe openrouter.ai, eu.op
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT administratoryňyz Google Antigravity-ni öçürdi."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Baglanyşyk"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Azrak görkeziň"

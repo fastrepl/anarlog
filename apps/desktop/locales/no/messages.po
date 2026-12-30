@@ -1187,6 +1187,15 @@ msgstr "Endre bilde"
 msgid "Change speaker"
 msgstr "Endre taler"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Taler: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Taler {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Endringer blir på denne enheten til du gjenopptar synkroniseringen."
@@ -8577,8 +8586,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Noe gikk galt. Kopier tekst som ikke er lagret, og start deretter Anarlog på nytt."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Dette notatet oppdateres ikke lenger. Kopier tekst som ikke er lagret, og start deretter Anarlog på nytt."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Dette notatet oppdateres ikke lenger. Kopier all teksten til en annen app før du går ut av notatet."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -8607,6 +8616,10 @@ msgstr "Dette notatet har ingen mappe på denne enheten."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Det du har skrevet, er ikke lagret ennå. Kopier det før du lukker Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ingenting ble endret, fordi det ville blitt for mange nivåer. Bruk færre nivåer, og prøv igjen."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -12001,3 +12014,11 @@ msgstr "Tale deler OpenRouter-nøkkelen fra Intelligens bare med openrouter.ai, 
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT-administratoren har slått av Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Lenke"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Vis mindre"
