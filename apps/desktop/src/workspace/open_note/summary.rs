@@ -1647,14 +1647,10 @@ impl NoteView {
             .summaries
             .iter()
             .find(|summary| &*summary.id.0 == id)
-            .map(|summary| super::versions::preview(&summary.body, &summary.body_format))
-            .map(|text| {
-                let text = text.trim_start_matches(['#', ' ']);
-                text.strip_prefix(&*title)
-                    .unwrap_or(text)
-                    .trim_start()
-                    .to_owned()
-                    .into()
+            .map(|summary| {
+                let body = crate::editor::title::without_title_line(&summary.body, &title);
+                let body = body.as_deref().unwrap_or(&summary.body);
+                super::versions::preview(body, &summary.body_format).into()
             })
             .unwrap_or_default()
     }
