@@ -306,6 +306,46 @@ fn carry_offset(old: &str, new: &str, offset: usize, after: Option<bool>) -> usi
     new_at + offset - old_at
 }
 
+fn shared_ends(old: &str, new: &str) -> usize {
+    let (prefix, suffix) = common_ends(old.as_bytes(), new.as_bytes());
+    [
+        &old[..old.floor_char_boundary(prefix)],
+        &old[old.ceil_char_boundary(old.len() - suffix)..],
+    ]
+    .into_iter()
+    .filter(|end| end.chars().filter(|c| c.is_alphanumeric()).nth(1).is_some())
+    .map(str::len)
+    .sum()
+}
+
+fn surviving_words(old: &str, new: &[String], blocks: Range<usize>) -> HashMap<usize, usize> {
+    let words = |text| UnicodeSegmentation::unicode_words(text);
+    let old: Vec<&str> = words(old).take(MAX_COMPARED_WORDS + 1).collect();
+    let new: Vec<(&str, usize)> = blocks
+        .flat_map(|block| words(new[block].as_str()).map(move |word| (word, block)))
+        .take(MAX_COMPARED_WORDS + 1)
+        .collect();
+    let mut survived = HashMap::new();
+    if old.len().max(new.len()) > MAX_COMPARED_WORDS {
+        return survived;
+    }
+    let mut uses = HashMap::new();
+    for word in &old {
+        uses.entry(*word).or_insert((0, 0)).0 += 1;
+    }
+    for (word, _) in &new {
+        if let Some(uses) = uses.get_mut(word) {
+            uses.1 += 1;
+        }
+    }
+    for (word, block) in new {
+        if uses.get(word) == Some(&(1, 1)) {
+            *survived.entry(block).or_default() += word.len();
+        }
+    }
+    survived
+}
+
 fn grapheme_edge(text: &str, offset: usize, forward: bool) -> usize {
     let Ok(at) = utf8(text, offset) else {
         return offset;
@@ -334,56 +374,84 @@ pub fn carry_selection(
     let (old_ranges, old) = texts(before);
     let (new_ranges, new) = texts(after);
     let kept = kept_blocks(&old, &new);
-    let place = move |position: usize, after: Option<bool>| {
-        let index = old_ranges.partition_point(|range| range.end < position);
-        let offset = position.checked_sub(old_ranges.get(index)?.start)?;
-        let (candidates, expected) = match kept.binary_search_by_key(&index, |(old, _)| *old) {
-            Ok(at) => (kept[at].1..kept[at].1 + 1, kept[at].1),
-            Err(at) => {
-                let (old_start, start) = at
-                    .checked_sub(1)
-                    .map_or((0, 0), |at| (kept[at].0 + 1, kept[at].1 + 1));
-                let end = kept.get(at).map_or(new.len(), |(_, new)| *new);
-                (start..end, start + index - old_start)
-            }
-        };
-        let removed_at = candidates.start;
-        let text = &old[index];
-        let closest = candidates.min_by_key(|block| {
-            let candidate = &new[*block];
-            let (prefix, suffix) = common_ends(text.as_bytes(), candidate.as_bytes());
-            let shared = prefix + suffix;
-            (
-                text.len() - shared,
-                candidate.len() - shared,
-                block.abs_diff(expected),
-            )
-        });
-        match closest {
-            Some(block) => {
-                let offset = carry_offset(text, &new[block], offset, after);
-                let edge = grapheme_edge(&new[block], offset, after != Some(false));
-                Some(new_ranges[block].start + edge)
-            }
-            None => {
-                let next = new_ranges.get(removed_at).map(|range| range.start);
-                let previous = new_ranges[..removed_at].last().map(|range| range.end);
-                if after == Some(true) {
-                    next.or(previous)
-                } else {
-                    previous.or(next)
-                }
-            }
-        }
+    let has_letters = |ranges: &[Range<usize>], lines: &[String], selected: &Range<usize>| {
+        ranges.iter().zip(lines).any(|(range, line)| {
+            let start = selected.start.max(range.start);
+            let end = selected.end.min(range.end);
+            start < end
+                && utf8(line, start - range.start)
+                    .and_then(|start| Ok(start..utf8(line, end - range.start)?))
+                    .is_ok_and(|part| line[part].chars().any(char::is_alphanumeric))
+        })
     };
     move |selection| {
+        let place = |position: usize, after: Option<bool>| {
+            let index = old_ranges.partition_point(|range| range.end < position);
+            let offset = position.checked_sub(old_ranges.get(index)?.start)?;
+            let (candidates, old_start) = match kept.binary_search_by_key(&index, |(old, _)| *old) {
+                Ok(at) => (kept[at].1..kept[at].1 + 1, index),
+                Err(at) => {
+                    let (old_start, start) = at
+                        .checked_sub(1)
+                        .map_or((0, 0), |at| (kept[at].0 + 1, kept[at].1 + 1));
+                    let end = kept.get(at).map_or(new.len(), |(_, new)| *new);
+                    (start..end, old_start)
+                }
+            };
+            let removed_at = candidates.start;
+            let expected = removed_at + index - old_start;
+            let text = &old[index];
+            let survived = if candidates.len() > 1 {
+                surviving_words(text, &new, candidates.clone())
+            } else {
+                HashMap::new()
+            };
+            let closest = candidates
+                .clone()
+                .filter_map(|block| {
+                    let shared = shared_ends(text, &new[block])
+                        .max(survived.get(&block).copied().unwrap_or(0));
+                    (shared > 0).then(|| {
+                        let changed = (text.len() - shared, new[block].len() - shared);
+                        (changed, block.abs_diff(expected), block)
+                    })
+                })
+                .min()
+                .map(|(_, _, block)| block)
+                .or_else(|| {
+                    let last = candidates.clone().next_back()?;
+                    let middle = (old_ranges[index].start + old_ranges[index].end) / 2;
+                    let place = new_ranges[removed_at].start + middle - old_ranges[old_start].start;
+                    let lines = &new_ranges[candidates.clone()];
+                    Some(last.min(removed_at + lines.partition_point(|range| range.end < place)))
+                });
+            match closest {
+                Some(block) => {
+                    let offset = carry_offset(text, &new[block], offset, after);
+                    let edge = grapheme_edge(&new[block], offset, after != Some(false));
+                    Some(new_ranges[block].start + edge)
+                }
+                None => {
+                    let next = new_ranges.get(removed_at).map(|range| range.start);
+                    let previous = new_ranges[..removed_at].last().map(|range| range.end);
+                    if after == Some(true) {
+                        next.or(previous)
+                    } else {
+                        previous.or(next)
+                    }
+                }
+            }
+        };
         let range = selection.range();
         if !range.is_empty() {
             let (start, end) = (
                 place(range.start, Some(true))?,
                 place(range.end, Some(false))?,
             );
-            if start < end {
+            if start < end
+                && (has_letters(&new_ranges, &new, &(start..end))
+                    || !has_letters(&old_ranges, &old, &range))
+            {
                 return Some(if selection.anchor < selection.head {
                     Selection {
                         anchor: start,
@@ -1121,6 +1189,26 @@ mod tests {
         ] {
             let merged = after.replace(['|', '[', ']'], "");
             assert_eq!(carried(&[before], &[&merged]), [after]);
+        }
+        for (before, edited, added) in [
+            ("Call Sam| today", "Email Sam| tomorrow", "Done"),
+            ("Call [Sam] today.", "Email [Sam] tomorrow.", "Done."),
+            ("Call ]Sam[ today", "Email ]Sam[ tomorrow", "Clear"),
+            ("明日の会議|は中止", "今日の会議|を開催", "完了"),
+            ("Call Sam| today", "Email Bob| tomorrow", "Done"),
+            ("Call [Sam today]", "Email Bob tomorrow|", "Clear"),
+            ("Call ]Sam today[", "Email |Bob tomorrow", "Clear"),
+            ("내일 회의| 준비", "모레 점심| 약속", "내용"),
+        ] {
+            let merged = edited.replace(['|', '[', ']'], "");
+            assert_eq!(
+                carried(&["A", before, "C"], &["A", &merged, added, "C"]),
+                ["A", edited, added, "C"]
+            );
+            assert_eq!(
+                carried(&["A", before, "C"], &["A", added, &merged, "C"]),
+                ["A", added, edited, "C"]
+            );
         }
         assert_eq!(carried(&["A", "B|", "C"], &["A", "C"]), ["A|", "C"]);
         assert_eq!(carried(&["B|", "C"], &["C"]), ["|C"]);
