@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use serde_json::{Value, json};
 
 use super::{
@@ -213,6 +215,18 @@ pub fn web_address(text: &str) -> Option<String> {
         })
     });
     (real_host && url.username().is_empty() && url.password().is_none()).then(|| address.to_owned())
+}
+
+pub fn address_run(word: &str) -> Option<Range<usize>> {
+    let lower = word.to_ascii_lowercase();
+    let start = ["http://", "https://"]
+        .iter()
+        .filter_map(|scheme| lower.find(scheme))
+        .min()?;
+    let len = word[start..]
+        .find(|c: char| !c.is_ascii_alphanumeric() && !"-._~:/?#[]@!$&'()*+,;=%".contains(c))
+        .unwrap_or(word.len() - start);
+    Some(start..start + len)
 }
 
 pub fn is_address(text: &str) -> bool {
