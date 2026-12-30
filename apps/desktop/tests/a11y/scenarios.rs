@@ -14912,6 +14912,80 @@ fn a_labelled_phone_number_added_by_keyboard_survives_edits_and_reopening() {
 }
 
 #[test]
+fn a_label_chosen_for_a_primary_email_replaced_elsewhere_is_refused() {
+    let app = Harness::start();
+    let named = |role| {
+        let tree = app.tree();
+        let items = tree.root().items(role);
+        let email = items.iter().find(|item| item.label() == "Email").unwrap();
+        (email.id, email.value().unwrap_or_default().to_owned())
+    };
+    let stored = || {
+        let row = &folder_rows(
+            &app,
+            "SELECT email, json_extract(metadata_json, '$.emailLabels.primary.value') AS labelled FROM humans WHERE id = 'h-maya'",
+        )[0];
+        (row["email"].clone(), row["labelled"].clone())
+    };
+    let shows = |email: &str| {
+        app.until(email, |tree| {
+            let inputs = tree.root().items(Role::TextInput);
+            inputs
+                .iter()
+                .any(|input| input.value() == Some(email))
+                .then_some(())
+        })
+    };
+    let choose_work = || {
+        app.key_press("down");
+        app.key_press("enter");
+    };
+    app.open(Route::Human("h-maya".into()));
+
+    app.focus(named(Role::ComboBox).0);
+    app.key_press("enter");
+    folder_rows(
+        &app,
+        "UPDATE humans SET email = 'open@x.example' WHERE id = 'h-maya'",
+    );
+    shows("open@x.example");
+    choose_work();
+    assert_eq!(stored(), ("open@x.example".into(), serde_json::Value::Null));
+
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let waiting = app.runtime.submit(move |services| async move {
+        let replaced = "UPDATE humans SET email = 'saving@x.example' WHERE id = 'h-maya'";
+        services
+            .executor
+            .execute(replaced.into(), vec![])
+            .await
+            .unwrap();
+        let _ = held.await;
+        Ok(())
+    });
+    app.focus(named(Role::ComboBox).0);
+    app.key_press("enter");
+    choose_work();
+    release.send(()).unwrap();
+    futures::executor::block_on(waiting.unwrap().receive()).unwrap();
+    shows("saving@x.example");
+    assert_eq!(
+        stored(),
+        ("saving@x.example".into(), serde_json::Value::Null)
+    );
+    assert_eq!(named(Role::ComboBox).1, "");
+
+    let input = named(Role::TextInput).0;
+    app.focus(input);
+    app.set_value(input, "mine@x.example");
+    app.focus(named(Role::ComboBox).0);
+    app.key_press("enter");
+    choose_work();
+    assert_eq!(stored(), ("mine@x.example".into(), "mine@x.example".into()));
+    assert_eq!(named(Role::ComboBox).1, "Work");
+}
+
+#[test]
 fn contact_emails_that_trade_places_while_saving_are_both_kept() {
     for (last, kept) in [
         ("c@x.example", r#"["c@x.example","a@x.example"]"#),

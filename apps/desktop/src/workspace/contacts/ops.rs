@@ -36,7 +36,7 @@ pub enum Field {
 }
 
 impl Channel {
-    fn field(self) -> Field {
+    pub fn field(self) -> Field {
         match self {
             Self::Email => Field::Email,
             Self::Phone => Field::Phone,
@@ -101,6 +101,7 @@ pub enum Write {
     EntryLabel {
         id: String,
         channel: Channel,
+        primary: String,
         row: Option<u64>,
         label: Option<String>,
         rows: Arc<Mutex<EntryRows>>,
@@ -227,6 +228,7 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
         Write::EntryLabel {
             id,
             channel,
+            primary,
             row,
             label,
             rows,
@@ -234,6 +236,7 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
             rows.lock().unwrap().saving = None;
             let before = stored_entries(conn, channel, &id)
                 .await?
+                .filter(|before| row.is_some() || before.primary == primary)
                 .ok_or(ServiceError::Conflict)?;
             let after = rows.lock().unwrap().label(before.clone(), row, label)?;
             save_entries(conn, channel, &id, &before, &after, now).await?;
@@ -340,6 +343,15 @@ pub struct Entries {
 }
 
 impl Entries {
+    pub fn new(primary: String, additional: Vec<String>, mut labels: Labels) -> Self {
+        labels.retain(&primary, &additional);
+        Self {
+            primary,
+            additional,
+            labels,
+        }
+    }
+
     fn change(mut self, change: &EntryChange) -> Self {
         match change {
             EntryChange::Value {
@@ -376,6 +388,13 @@ impl Entries {
                 label,
             } => self.labels.set_additional(value, label.as_deref()),
             EntryChange::Label { value: None, label } => {
+                if !self
+                    .additional
+                    .iter()
+                    .any(|stored| same_value(stored, &self.primary))
+                {
+                    self.labels.set_additional(&self.primary, None);
+                }
                 self.labels.set_primary(&self.primary, label.as_deref())
             }
         }
@@ -525,16 +544,16 @@ fn same_value(left: &str, right: &str) -> bool {
 
 fn entries_from_metadata(channel: Channel, primary: String, metadata_json: &str) -> Entries {
     let metadata = serde_json::from_str::<Value>(metadata_json).unwrap_or_default();
-    Entries {
+    Entries::new(
         primary,
-        additional: metadata[channel.additional_key()]
+        metadata[channel.additional_key()]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|value| value.as_str().map(str::to_owned))
             .collect(),
-        labels: serde_json::from_value(metadata[channel.labels_key()].clone()).unwrap_or_default(),
-    }
+        serde_json::from_value(metadata[channel.labels_key()].clone()).unwrap_or_default(),
+    )
 }
 
 async fn stored_entries(
@@ -961,6 +980,7 @@ mod tests {
                     Write::EntryLabel {
                         id: "h".into(),
                         channel: Channel::Phone,
+                        primary: "+1 206 555 0142".into(),
                         row,
                         label: label.map(str::to_owned),
                         rows: rows.clone(),
@@ -1058,6 +1078,63 @@ mod tests {
             assert_eq!(
                 shown().await,
                 ["+1 555 0100 -", "02-312-3456 -", "+33 1 23 45 67 89 -"]
+            );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn a_label_removed_from_the_primary_email_stays_removed_when_it_is_an_extra_again() {
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            sql(
+                &runtime,
+                r#"INSERT INTO humans (id, email, metadata_json) VALUES ('h', 'b@x.com', '{"emailLabels":{"additional":{"b@x.com":"personal","gone@x.com":"work"}}}')"#,
+            )
+            .await;
+            apply(
+                &runtime,
+                Write::EntryLabel {
+                    id: "h".into(),
+                    channel: Channel::Email,
+                    primary: "b@x.com".into(),
+                    row: None,
+                    label: None,
+                    rows: Default::default(),
+                },
+            )
+            .await;
+            apply(
+                &runtime,
+                Write::UpdateHuman {
+                    id: "h".into(),
+                    field: Field::Email,
+                    value: "c@x.com".into(),
+                },
+            )
+            .await;
+            for (row, email) in [(1, "b@x.com"), (2, "gone@x.com")] {
+                apply(
+                    &runtime,
+                    Write::Entry {
+                        id: "h".into(),
+                        channel: Channel::Email,
+                        row,
+                        value: email.into(),
+                        label: None,
+                        wanted: Vec::new(),
+                        rows: Default::default(),
+                    },
+                )
+                .await;
+            }
+            assert_eq!(
+                sql(
+                    &runtime,
+                    "SELECT metadata_json AS value FROM humans WHERE id = 'h'"
+                )
+                .await,
+                r#"{"additionalEmails":["b@x.com","gone@x.com"]}"#
             );
             runtime.shutdown().await.unwrap();
         });

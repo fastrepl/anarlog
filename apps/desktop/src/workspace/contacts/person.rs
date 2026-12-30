@@ -65,6 +65,7 @@ enum LabelTarget {
 
 struct LabelMenu {
     channel: Channel,
+    primary: SharedString,
     target: LabelTarget,
     highlighted: usize,
 }
@@ -437,15 +438,15 @@ impl Contacts {
             .iter_mut()
             .find(|human| human.id == id)
         {
-            let entries = rows.show_saved(Entries {
-                primary: human.primary(channel).to_string(),
-                additional: human
+            let entries = rows.show_saved(Entries::new(
+                human.primary(channel).to_string(),
+                human
                     .additional(channel)
                     .iter()
                     .map(ToString::to_string)
                     .collect(),
-                labels: human.labels(channel).clone(),
-            });
+                human.labels(channel).clone(),
+            ));
             human.set_additional(
                 channel,
                 entries.additional.into_iter().map(Into::into).collect(),
@@ -490,8 +491,15 @@ impl Contacts {
             .position(|known| Some(*known) == label)
             .map_or(0, |index| index + 1);
         if let Some(page) = self.person_page() {
+            let primary = page
+                .fields
+                .iter()
+                .find(|(field, _)| *field == channel.field())
+                .map(|(_, input)| input.read(cx).buffer.text.clone().into())
+                .unwrap_or_default();
             page.label_menu = Some(LabelMenu {
                 channel,
+                primary,
                 target,
                 highlighted,
             });
@@ -539,6 +547,7 @@ impl Contacts {
         let write = Write::EntryLabel {
             id,
             channel: menu.channel,
+            primary: menu.primary.to_string(),
             row,
             label: label.map(str::to_owned),
             rows: list.record.clone(),
