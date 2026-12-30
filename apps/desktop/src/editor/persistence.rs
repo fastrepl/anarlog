@@ -228,6 +228,11 @@ impl SaveJournal {
 
     pub fn remove_added_title(&self, title: &str) -> bool {
         let mut state = self.shared.state.lock().expect("editor journal");
+        if state.last_saved.is_some()
+            && super::title::first_line_title(&state.base.body).as_deref() != Some(title)
+        {
+            return false;
+        }
         match &mut state.phase {
             JournalPhase::Clean => true,
             JournalPhase::Pending { draft, .. } | JournalPhase::Failed { draft, .. } => {

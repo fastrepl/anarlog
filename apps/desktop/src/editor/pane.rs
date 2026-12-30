@@ -2593,6 +2593,10 @@ impl EditorPane {
         self.title = Some(title.to_owned().into());
     }
 
+    pub fn has_title(&self, title: &str) -> bool {
+        self.title.as_deref() == Some(title)
+    }
+
     pub fn follow_title(&mut self, title: &str, cx: &mut Context<Self>) -> bool {
         let title = title.trim();
         if title.is_empty()
@@ -5536,6 +5540,7 @@ impl EditorPane {
         let generation = external.generation;
         let remote = external.snapshot;
         let local = model.document.clone();
+        let original = local.original.clone();
         let ancestor = journal.base();
         let base = if ancestor.body_format.as_ref() == "prosemirror_json" {
             normalize_stored_prosemirror(ancestor.body.clone())
@@ -5579,7 +5584,12 @@ impl EditorPane {
                     || this
                         .model
                         .as_ref()
-                        .is_none_or(|model| model.revision != revision || model.composing() || model.read_only)
+                        .is_none_or(|model| {
+                            model.revision != revision
+                                || !Arc::ptr_eq(&model.document.original, &original)
+                                || model.composing()
+                                || model.read_only
+                        })
                 {
                     this.warn("Draft changed during merge. Retry merge when typing has stopped.");
                     cx.notify();

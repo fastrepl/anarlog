@@ -6975,6 +6975,49 @@ fn a_note_too_large_to_follow_says_its_updates_stopped(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_merge_is_not_applied_after_an_added_title_goes(cx: &mut TestAppContext) {
+    let heading = json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": "New"}]});
+    let (fixture, cx) = fixture(cx, vec![heading.clone(), paragraph("Body")]);
+    let editor = &fixture.editor;
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    frame(cx);
+    block_on(editor.update(cx, |editor, _| editor.flush()))
+        .unwrap()
+        .unwrap();
+    settle(cx, |cx| {
+        !editor.read_with(cx, |editor, _| editor.is_dirty())
+    });
+    editor.update_in(cx, |editor, window, cx| {
+        let mut remote = editor.init.document.clone();
+        editor.set_title("Old");
+        let model = editor.model.as_mut().unwrap();
+        model.document = Document::parse_titled(remote.body.clone(), Some("Old")).unwrap();
+        remote.body = json!({"type": "doc", "content": [heading, paragraph("Body elsewhere")]})
+            .to_string()
+            .into();
+        remote.updated_at = "2099-01-01T00:00:00.000Z".into();
+        remote.observed_seq = None;
+        editor.apply_external_revision(remote, window, cx);
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.shows_merge_external())
+    });
+    assert_eq!(texts(editor, cx), ["Old", "New", "Body"]);
+    editor.update(cx, |editor, cx| {
+        editor.merge_external(cx);
+        assert!(editor.follow_title("New", cx));
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| {
+            editor.message.contains("changed during merge")
+        })
+    });
+    assert_eq!(texts(editor, cx), ["New", "Body"]);
+}
+
+#[gpui::test]
 fn an_open_menu_still_replaces_its_own_text_after_an_added_title_goes(cx: &mut TestAppContext) {
     use super::menu::{MentionCandidate, MentionTarget};
 

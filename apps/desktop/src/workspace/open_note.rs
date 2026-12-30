@@ -1787,18 +1787,18 @@ impl NoteView {
             {
                 summary.heading = Some(title.clone());
             }
-            if summary.heading.as_deref() == Some(title.as_str())
-                || summary.editor.read(cx).is_dirty()
-            {
-                return true;
-            }
-            let awaited = renamed_elsewhere && summary.editor.read(cx).awaits_attachment();
-            if awaited {
+            let editor = summary.editor.read(cx);
+            let dirty = editor.is_dirty();
+            let current = summary.heading.as_deref() == Some(title.as_str())
+                || !dirty
+                    && editor.awaits_attachment()
+                    && (renamed_elsewhere || editor.has_title(&title));
+            if current {
                 summary
                     .editor
                     .update(cx, |editor, _| editor.set_title(&title));
             }
-            awaited
+            current || dirty
         });
     }
 
@@ -5236,8 +5236,19 @@ impl Render for NoteView {
             .iter()
             .any(|action| action.is_focused(window))
         {
-            self.title
-                .update(cx, |title, cx| title.focus_at_end(window, cx));
+            let summary = self
+                .shown_summary()
+                .filter(|_| !self.title.focus_handle(cx).is_rendered(window))
+                .and_then(|id| self.shown_editor(&NoteTab::Summary(id)));
+            match summary {
+                Some(editor) => {
+                    editor.update(cx, |editor, cx| editor.focus_at_start(window, cx));
+                }
+                None => {
+                    self.title
+                        .update(cx, |title, cx| title.focus_at_end(window, cx));
+                }
+            }
         }
         let summary = self.current.as_ref().map(|session| &session.summary);
         if let Some(gate) = super::note_lock::gate(summary, window, cx) {
@@ -9420,6 +9431,107 @@ mod tests {
         settle(cx, |cx| {
             !editor.read_with(cx, |editor, _| editor.is_dirty())
         });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_summary_kept_for_a_file_uses_the_title_the_note_ends_with(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary", "other"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            summary_editor(&note, "summary", cx)
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap_or_default()
+        };
+        let store = |text: &str| {
+            execute(
+                &runtime,
+                "UPDATE session_documents
+                 SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = 'summary'",
+                vec![json!(summary_body("New", text))],
+            )
+        };
+        let retitle = |title: &str, cx: &mut gpui::VisualTestContext| {
+            execute(
+                &runtime,
+                "UPDATE sessions SET title = ?",
+                vec![json!(title)],
+            );
+            settle(cx, |cx| {
+                note.read_with(cx, |note, cx| note.title.read(cx).buffer.text == title)
+            });
+        };
+        settle(cx, |cx| shown(cx).contains("Body"));
+        store("Body");
+        settle(cx, |cx| {
+            shown(cx).contains("Old") && shown(cx).contains("New")
+        });
+        let editor = summary_editor(&note, "summary", cx);
+        let file = fixture._directory.path().join("photo.png");
+        std::fs::write(&file, b"\x89PNG\r\n\x1a\n").unwrap();
+        let vault = fixture._directory.path().join("vault");
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let reply = runtime
+            .submit(move |_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        editor.update_in(cx, |editor, window, cx| {
+            editor.configure_attachments(vault, cx);
+            editor.drop_file_for_test(file, Some(10), window, cx);
+            assert!(editor.follow_title("New", cx));
+        });
+        release.send(()).unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| !editor.is_attachment_importing())
+        });
+
+        retitle("New", cx);
+        note.update(cx, |note, cx| note.leave_title(cx));
+        assert_eq!(summary_editor(&note, "summary", cx), editor);
+        editor.read_with(cx, |editor, _| assert!(editor.awaits_attachment()));
+
+        retitle("Old", cx);
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("other".into()), cx)
+        });
+        store("Changed");
+        settle(cx, |cx| shown(cx).contains("Changed"));
+        assert_eq!(summary_editor(&note, "summary", cx), editor);
+        assert!(shown(cx).contains("Old"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_heading_that_was_just_stored_does_not_rename_the_note_back(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            summary_editor(&note, "summary", cx)
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap_or_default()
+        };
+        settle(cx, |cx| shown(cx).contains("Body"));
+        execute(
+            &runtime,
+            "UPDATE session_documents
+             SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = 'summary'",
+            vec![json!(summary_body("New", "Body"))],
+        );
+        settle(cx, |cx| {
+            shown(cx).contains("Old") && shown(cx).contains("New")
+        });
+        let editor = summary_editor(&note, "summary", cx);
+        editor.update(cx, |editor, cx| editor.append_for_test(" edited", cx));
+        futures::executor::block_on(editor.update(cx, |editor, _| editor.flush()))
+            .unwrap()
+            .unwrap();
+        assert!(editor.read_with(cx, |editor, _| editor.is_dirty()));
+        editor.update(cx, |editor, cx| assert!(!editor.follow_title("New", cx)));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
