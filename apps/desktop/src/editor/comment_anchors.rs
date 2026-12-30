@@ -626,11 +626,33 @@ pub fn remap_anchors_through_change(
         was[prefix..was.len() - suffix].chars().rev(),
         now[prefix..now.len() - suffix].chars().rev(),
     );
+    let removed = &was[prefix..was.len() - suffix];
+    let added = &now[prefix..now.len() - suffix];
+    let joined = removed
+        .strip_prefix(ANCHOR_BLOCK_SEPARATOR)
+        .filter(|row| added.strip_suffix(ANCHOR_BLOCK_SEPARATOR) == Some(row));
+    let split = removed
+        .strip_suffix(ANCHOR_BLOCK_SEPARATOR)
+        .filter(|row| added.strip_prefix(ANCHOR_BLOCK_SEPARATOR) == Some(row));
     let [prefix, suffix] =
         [&was[..prefix], &was[was.len() - suffix..]].map(|shared| shared.encode_utf16().count());
     let mapping = Mapping {
         old: prefix..old_text.units() - suffix,
         inserted: new_text.units() - suffix - prefix,
+    };
+    let separator = ANCHOR_BLOCK_SEPARATOR.encode_utf16().count();
+    let step = |at: usize, old: usize, inserted: usize| Mapping {
+        old: at..at + old,
+        inserted,
+    };
+    let steps = if let Some(row) = joined {
+        let end = prefix + row.encode_utf16().count();
+        vec![step(prefix, separator, 0), step(end, 0, separator)]
+    } else if let Some(row) = split {
+        let end = prefix + separator + row.encode_utf16().count();
+        vec![step(prefix, 0, separator), step(end, separator, 0)]
+    } else {
+        vec![mapping.clone()]
     };
     let map = |position: usize, is_end: bool| {
         if position < start {
@@ -639,7 +661,11 @@ pub fn remap_anchors_through_change(
         if position >= old_end {
             return Some(position - old_end + new_end);
         }
-        let unit = mapping.map(old_text.unit_at(position - start), !is_end);
+        let unit = steps
+            .iter()
+            .fold(old_text.unit_at(position - start), |unit, step| {
+                step.map(unit, !is_end)
+            });
         let position = if is_end {
             new_text.end_pos_at_unit(unit)
         } else {
@@ -1004,6 +1030,46 @@ mod tests {
             let order: Vec<_> = restored.iter().map(|a| a.comment_id.as_ref()).collect();
             assert_eq!(order, ids);
             assert!(restored.iter().all(|a| (a.from, a.to) == (9, 13)));
+        }
+    }
+
+    #[test]
+    fn keeps_anchors_when_a_joined_row_leaves_an_empty_line() {
+        let item = |content: Value| json!({"type": "listItem", "content": content});
+        let list = |content: Value| json!({"type": "bulletList", "content": content});
+        let nested = list(json!([item(json!([p("nested beta")]))]));
+        let before = doc(json!([
+            p("first beta"),
+            list(json!([item(json!([p("row beta end"), nested]))])),
+            p("last beta")
+        ]));
+        let words = |document: &Document| {
+            let projection = DocumentTextProjection::build(document);
+            projection
+                .text
+                .match_indices("beta")
+                .map(|(byte, word)| ResolvedCommentAnchor {
+                    comment_id: "beta".into(),
+                    from: projection.pos_at_byte(byte).unwrap(),
+                    to: projection.end_pos_at_byte(byte + word.len()).unwrap(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let row = words(&before)[1].from - "row ".len();
+        let mut model = EditorModel::new(before.clone());
+        model.select(Selection::caret(row));
+        model.backspace_smart(false).unwrap();
+        let after = &model.document;
+        assert_eq!(
+            DocumentTextProjection::build(after).text,
+            "first betarow beta end\n\nnested beta\nlast beta"
+        );
+
+        let caret = model.selection.range().end;
+        for (old, new, caret) in [(&before, after, caret), (after, &before, row)] {
+            let (remapped, _) =
+                remap_anchors_through_change(&words(old), &old.root, &new.root, caret);
+            assert_eq!(remapped, words(new));
         }
     }
 }
