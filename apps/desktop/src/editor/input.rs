@@ -869,6 +869,7 @@ impl EntityInputHandler for EditorPane {
         }
         self.edited(before, result, cx);
         self.typed(Some(before), cx);
+        self.update_slash();
     }
     fn bounds_for_range(
         &mut self,

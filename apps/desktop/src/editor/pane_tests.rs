@@ -6949,3 +6949,36 @@ fn markdown_shortcuts_are_not_offered_inside_inline_code(cx: &mut TestAppContext
     });
     assert_eq!(shortcuts, [Some("#"), None]);
 }
+
+#[gpui::test]
+fn composing_after_returning_to_a_slash_shows_its_menu(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+
+    let (fixture, cx) = fixture(cx, vec![paragraph("Plan /")]);
+    let editor = fixture.editor.clone();
+    for (dismissed, shown) in [(false, true), (true, false)] {
+        caret_to_start(&editor, cx);
+        cx.simulate_keystrokes("end");
+        if dismissed {
+            cx.simulate_keystrokes("escape");
+        } else {
+            cx.update(|window, cx| window.blur(cx));
+            frame(cx);
+            cx.update(|window, cx| editor.focus_handle(cx).focus(window, cx));
+        }
+        frame(cx);
+        assert!(editor.read_with(cx, |editor, _| editor.slash.is_none()));
+        editor.update_in(cx, |editor, window, cx| {
+            editor.replace_and_mark_text_in_range(None, "bul", None, window, cx)
+        });
+        assert_eq!(
+            editor.read_with(cx, |editor, _| editor.slash.is_some()),
+            shown,
+            "dismissed: {dismissed}"
+        );
+        editor.update_in(cx, |editor, window, cx| {
+            editor.replace_and_mark_text_in_range(None, "", None, window, cx);
+            editor.unmark_text(window, cx);
+        });
+    }
+}
