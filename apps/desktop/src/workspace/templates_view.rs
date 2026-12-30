@@ -963,6 +963,7 @@ impl TemplatesView {
                         form.saving = Changes::default();
                         form.failed = result.as_ref().err().cloned();
                         if result.is_err() {
+                            let _ = crate::log_err!(result.as_ref());
                             this.noticed = true;
                             let newer = std::mem::replace(&mut form.pending, changes);
                             form.pending.merge(newer);
