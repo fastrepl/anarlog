@@ -1,3 +1,5 @@
+use std::sync::{Arc, Mutex};
+
 use gpui::{
     AnyElement, Context, Entity, EntityId, Focusable, KeyDownEvent, MouseButton, Pixels,
     SharedString, Subscription, Window, div, prelude::*, px, svg,
@@ -7,7 +9,7 @@ use super::{
     Contacts, ContactsEvent, Dismissal, Page, avatar,
     data::{Human, RelatedNote, note_date, visible_notes},
     dropdown, focus_input, icon_button, menu_trigger,
-    ops::{Field, Kind, Write, edit_additional_emails},
+    ops::{EmailRows, Field, Kind, Write},
     radio_item, red, related_note_label, text_sm, text_xs,
 };
 use crate::ui::a11y::Accessible;
@@ -37,7 +39,8 @@ const SUMMARY_PLACEHOLDER: &str = "AI-generated summary of all interactions and 
 
 struct EmailRow {
     committed: SharedString,
-    previous: Vec<String>,
+    refused: Option<SharedString>,
+    saving: usize,
     input: Entity<TextInput>,
     _subscriptions: [Subscription; 2],
 }
@@ -53,6 +56,7 @@ pub(super) struct PersonPage {
     fields: Vec<(Field, Entity<TextInput>)>,
     synced: Human,
     emails: Vec<EmailRow>,
+    email_rows: Arc<Mutex<EmailRows>>,
     new_email: Option<EmailRow>,
     pub notes: Option<Vec<RelatedNote>>,
     notes_search: Entity<TextInput>,
@@ -68,23 +72,6 @@ fn field_placeholder(field: Field, fallback: &'static str, cx: &gpui::App) -> &'
     match field {
         Field::Name | Field::JobTitle | Field::Memo => crate::i18n::t(fallback, cx),
         _ => fallback,
-    }
-}
-
-impl EmailRow {
-    fn replace(&mut self, email: &str, others: &[EmailRow]) -> Vec<String> {
-        let committed = std::mem::replace(&mut self.committed, email.to_owned().into());
-        self.previous.push(committed.to_string());
-        self.previous.retain(|email| {
-            email.is_empty()
-                || others
-                    .iter()
-                    .all(|row| row.committed.to_lowercase() != email.to_lowercase())
-        });
-        if self.previous.is_empty() {
-            self.previous.push(String::new());
-        }
-        self.previous.clone()
     }
 }
 
@@ -151,6 +138,7 @@ impl PersonPage {
             fields,
             synced: human.clone(),
             emails: Vec::new(),
+            email_rows: Arc::default(),
             new_email: None,
             notes: None,
             notes_search,
@@ -179,9 +167,16 @@ impl PersonPage {
     }
 
     pub fn sync_emails(&mut self, human: &Human, window: &mut Window, cx: &mut Context<Contacts>) {
-        for row in &mut self.emails {
-            row.previous.clear();
-        }
+        self.match_emails(human, window, cx);
+        *self.email_rows.lock().unwrap() = EmailRows::new(
+            self.emails
+                .iter()
+                .filter(|row| !row.committed.is_empty())
+                .map(|row| (row.input.entity_id().as_u64(), row.committed.to_string())),
+        );
+    }
+
+    fn match_emails(&mut self, human: &Human, window: &mut Window, cx: &mut Context<Contacts>) {
         if self
             .emails
             .iter()
@@ -232,14 +227,20 @@ fn email_row(value: SharedString, window: &mut Window, cx: &mut Context<Contacts
     let blur = cx.on_focus_out(&handle, window, move |this, _, _, cx| {
         this.commit_email(entity, cx)
     });
-    let submit = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
+    let submit = cx.subscribe_in(&input, window, |this, input, event, window, cx| {
         if matches!(event, InputEvent::Submitted) {
+            if let Some(page) = this.person_page()
+                && let Some(row) = page.emails.iter_mut().find(|row| row.input == *input)
+            {
+                row.refused = None;
+            }
             this.focus.focus(window, cx);
         }
     });
     EmailRow {
         committed: value,
-        previous: Vec::new(),
+        refused: None,
+        saving: 0,
         input,
         _subscriptions: [blur, submit],
     }
@@ -257,7 +258,6 @@ impl Contacts {
         let Some(page) = self.person_page() else {
             return;
         };
-        let id = page.id.to_string();
         if page
             .new_email
             .as_ref()
@@ -268,16 +268,9 @@ impl Contacts {
             if !email.is_empty() {
                 row.input
                     .update(cx, |input, cx| input.set_text(email.clone(), cx));
-                let previous = row.replace(&email, &page.emails);
+                let write = Self::save_email(page, &mut row, email);
                 page.emails.push(row);
-                self.write(
-                    Write::AdditionalEmail {
-                        id,
-                        previous,
-                        email,
-                    },
-                    cx,
-                );
+                self.write(write, cx);
             }
             cx.notify();
             return;
@@ -296,6 +289,13 @@ impl Contacts {
             .text
             .trim()
             .to_owned();
+        if page.emails[index]
+            .refused
+            .as_ref()
+            .is_some_and(|refused| *refused == email)
+        {
+            return;
+        }
         if page.emails[index].committed == email {
             if email.is_empty() {
                 page.emails.remove(index);
@@ -304,20 +304,12 @@ impl Contacts {
             return;
         }
         let mut row = page.emails.remove(index);
-        let previous = row.replace(&email, &page.emails);
+        let write = Self::save_email(page, &mut row, email.clone());
         if !email.is_empty() {
-            row.input
-                .update(cx, |input, cx| input.set_text(email.clone(), cx));
+            row.input.update(cx, |input, cx| input.set_text(email, cx));
             page.emails.insert(index, row);
         }
-        self.write(
-            Write::AdditionalEmail {
-                id,
-                previous,
-                email,
-            },
-            cx,
-        );
+        self.write(write, cx);
         cx.notify();
     }
 
@@ -333,17 +325,37 @@ impl Contacts {
             return;
         };
         let mut row = page.emails.remove(index);
-        let write = Write::AdditionalEmail {
-            id: page.id.to_string(),
-            previous: row.replace("", &page.emails),
-            email: String::new(),
-        };
+        let write = Self::save_email(page, &mut row, String::new());
         self.write(write, cx);
         cx.notify();
     }
 
-    pub(super) fn show_saved_email(&mut self, id: &str, previous: &[String], email: &str) {
-        if let Some(human) = std::sync::Arc::make_mut(&mut self.data)
+    fn save_email(page: &mut PersonPage, row: &mut EmailRow, email: String) -> Write {
+        row.committed = email.clone().into();
+        row.refused = None;
+        row.saving += 1;
+        Write::AdditionalEmail {
+            id: page.id.to_string(),
+            row: row.input.entity_id().as_u64(),
+            email,
+            wanted: page
+                .emails
+                .iter()
+                .map(|row| row.committed.to_string())
+                .collect(),
+            rows: page.email_rows.clone(),
+        }
+    }
+
+    pub(super) fn email_answered(
+        &mut self,
+        id: &str,
+        row: u64,
+        rows: &Mutex<EmailRows>,
+        refused: bool,
+    ) {
+        let mut rows = rows.lock().unwrap();
+        if let Some(human) = Arc::make_mut(&mut self.data)
             .humans
             .iter_mut()
             .find(|human| human.id == id)
@@ -353,23 +365,23 @@ impl Contacts {
                 .iter()
                 .map(ToString::to_string)
                 .collect();
-            if let Ok(emails) = edit_additional_emails(&human.email, emails, previous, email) {
-                human.additional_emails = emails.into_iter().map(Into::into).collect();
-            }
+            human.additional_emails = rows
+                .show_saved(&human.email, emails)
+                .into_iter()
+                .map(Into::into)
+                .collect();
         }
-    }
-
-    pub(super) fn keep_refused_email(&mut self, id: &str, previous: &[String], email: &str) {
-        let Some(page) = self.person_page().filter(|page| page.id == id) else {
-            return;
-        };
-        if let Some(row) = page
-            .emails
-            .iter_mut()
-            .find(|row| row.previous == previous && row.committed == email)
+        if let Some(page) = self.person_page()
+            && let Some(email) = page
+                .emails
+                .iter_mut()
+                .find(|email| email.input.entity_id().as_u64() == row)
         {
-            row.committed = SharedString::default();
-            row.previous.clear();
+            email.saving -= 1;
+            if refused && email.saving == 0 {
+                email.refused = Some(std::mem::take(&mut email.committed));
+                rows.forget(row);
+            }
         }
     }
 

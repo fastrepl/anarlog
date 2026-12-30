@@ -316,13 +316,9 @@ impl Contacts {
             _ => None,
         };
         let email = match &write {
-            Write::AdditionalEmail {
-                id,
-                previous,
-                email,
-            } => {
+            Write::AdditionalEmail { id, row, rows, .. } => {
                 self.saving_emails += 1;
-                Some((id.clone(), previous.clone(), email.clone()))
+                Some((id.clone(), *row, rows.clone()))
             }
             _ => None,
         };
@@ -332,16 +328,11 @@ impl Contacts {
                 Ok(reply) => reply.receive().await,
                 Err(error) => Err(error),
             };
-            if let Some((id, previous, email)) = email {
+            if let Some((id, row, rows)) = email {
                 let _ = this.update(cx, |this, cx| {
                     this.saving_emails -= 1;
-                    match &result {
-                        Ok(()) => this.show_saved_email(&id, &previous, &email),
-                        Err(ServiceError::Conflict) => {
-                            this.keep_refused_email(&id, &previous, &email);
-                        }
-                        Err(_) => {}
-                    }
+                    let refused = matches!(result, Err(ServiceError::Conflict));
+                    this.email_answered(&id, row, &rows, refused);
                     cx.notify();
                 });
             }
