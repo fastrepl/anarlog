@@ -14557,6 +14557,26 @@ fn retrying_from_the_list_keeps_the_space_discard_was_in() {
 }
 
 #[test]
+fn picking_a_template_right_after_returning_keeps_the_section_saved_on_leaving() {
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    let sections = || app.tree().root().items(Role::MultilineTextInput).len();
+    let before = sections();
+    let release = hold_saves(&app);
+    app.press(app.tree().find(Role::Button, "Add Section").id);
+    app.open(Route::Home);
+    release();
+    let release = hold_saves(&app);
+    app.open(Route::Templates);
+    assert_eq!(sections(), before + 1);
+    app.press(app.tree().find(Role::Button, "Customer discovery").id);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    release();
+    assert_eq!(sections(), before + 1);
+}
+
+#[test]
 fn picking_a_template_reads_the_list_again_when_that_failed_after_discard() {
     const TITLE: &str = "Enter template title";
 

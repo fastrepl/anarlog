@@ -342,6 +342,7 @@ impl TemplatesView {
     pub fn activate(&mut self, cx: &mut Context<Self>) {
         self.cancel.cancel();
         self.cancel = CancellationToken::new();
+        self.restoring = true;
         if let Some((dialog, _)) = &self.improving {
             dialog.update(cx, |dialog, cx| dialog.refresh(cx));
         }
@@ -691,9 +692,6 @@ impl TemplatesView {
     }
 
     fn sync_form(&mut self, cx: &mut Context<Self>) {
-        if self.restoring {
-            return;
-        }
         self.read_editors(cx);
         let id = match self.current() {
             Selection::Mine(id) => Some(id),
@@ -706,7 +704,7 @@ impl TemplatesView {
         {
             return;
         }
-        self.form = id.and_then(|id| {
+        self.form = id.filter(|_| !self.restoring).and_then(|id| {
             let template = self.template(&id)?.clone();
             Some(self.build_form(template, cx))
         });
@@ -1074,7 +1072,6 @@ impl TemplatesView {
             self.selected = Some(Selection::Mine(form.id));
         }
         self.focus.focus(window, cx);
-        self.restoring = true;
         self.activate(cx);
         cx.notify();
     }
@@ -2897,8 +2894,8 @@ impl Render for TemplatesView {
             (Some(form), _) if form.leaving && form.unsaved() => {
                 Self::render_saving(form, colors, cx)
             }
-            _ if self.restoring => div().into_any_element(),
             (_, Selection::Auto) => self.render_auto(window, cx),
+            (None, Selection::Mine(_)) if self.restoring => div().into_any_element(),
             (_, Selection::Mine(_)) => {
                 self.ensure_section_editors(window, cx);
                 self.render_form(window, cx)
