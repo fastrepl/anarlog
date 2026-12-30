@@ -1041,6 +1041,30 @@ pub fn render_row(
     let indent = row.style.indent() as f32;
     let marker_left = inset + indent - 24.;
     let marker_color = colors.foreground.opacity(0.65);
+    let number = (!matches!(row.style.marker.as_str(), "" | "•" | "[ ]" | "[x]")).then(|| {
+        let marker = SharedString::from(row.style.marker.clone());
+        let run = window.text_style().to_run(marker.len());
+        let width = window
+            .text_system()
+            .shape_line(marker.clone(), px(font_size), &[run], None)
+            .width
+            / px(1.);
+        let edge = font_size * 15. / 16.;
+        let in_cell = matches!(place, RowPlace::Cell { .. });
+        let overhang = if in_cell { 6. } else { 14. };
+        let mut fit = ((edge + overhang) / width).clamp(font_size.min(9.) / font_size, 1.);
+        if in_cell {
+            fit = fit.min((edge.max(21.) + overhang) / width);
+        }
+        let left = (edge - width * fit).max(-overhang);
+        let excess = left + width * fit - edge;
+        let shift = if in_cell { 0. } else { excess };
+        (marker, left, font_size * fit, shift)
+    });
+    let tick_length = number
+        .as_ref()
+        .map_or(8., |(_, left, ..)| (left + 12.5).clamp(0., 8.));
+    let text_left = inset + indent + number.as_ref().map_or(0., |(.., shift)| *shift);
 
     let text_stack = div()
         .relative()
@@ -1172,14 +1196,14 @@ pub fn render_row(
         .line_height(px(line_height))
         .pt(px(top))
         .pb(px(below))
-        .pl(px(inset + indent))
+        .pl(px(text_left))
         .pr(px(inset))
         .when(rule, |view| {
             view.child(
                 div()
                     .absolute()
                     .top(px(top))
-                    .left(px(inset + indent))
+                    .left(px(text_left))
                     .right(px(inset))
                     .h(px(1.))
                     .bg(colors.border),
@@ -1201,7 +1225,7 @@ pub fn render_row(
                             .absolute()
                             .left(px(1.))
                             .top(px(tick))
-                            .w(px(8.))
+                            .w(px(tick_length))
                             .h(px(1.))
                             .bg(color),
                     ),
@@ -1209,7 +1233,7 @@ pub fn render_row(
                         canvas(
                             |_, _, _| (),
                             move |bounds, (), window, _| {
-                                paint_rail_end(bounds, px(tick), color, window)
+                                paint_rail_end(bounds, px(tick), px(tick_length), color, window)
                             },
                         )
                         .size_full(),
@@ -1225,6 +1249,18 @@ pub fn render_row(
                 .w(px(3.))
                 .bg(colors.border)
         }))
+        .when_some(number, |view, (marker, left, size, _)| {
+            view.child(
+                div()
+                    .absolute()
+                    .left(px(marker_left + left))
+                    .top(px(first_line))
+                    .whitespace_nowrap()
+                    .text_size(px(size))
+                    .text_color(marker_color)
+                    .child(marker),
+            )
+        })
         .when(!row.style.marker.is_empty(), |div| {
             let marker = row.style.marker.clone();
             if matches!(marker.as_str(), "[ ]" | "[x]") {
@@ -1306,16 +1342,7 @@ pub fn render_row(
                         ),
                 )
             } else {
-                div.child(
-                    gpui::div()
-                        .absolute()
-                        .left(px(marker_left))
-                        .top(px(first_line))
-                        .w(px(font_size))
-                        .text_center()
-                        .text_color(marker_color)
-                        .child(marker),
-                )
+                div
             }
         })
         .when_some(placeholder, |view, placeholder| {
@@ -1323,7 +1350,7 @@ pub fn render_row(
                 div()
                     .absolute()
                     .top(px(first_line))
-                    .left(px(inset + indent + padding_x))
+                    .left(px(text_left + padding_x))
                     .text_color(colors.muted_foreground.opacity(0.6))
                     .child(placeholder),
             )
@@ -1383,7 +1410,13 @@ pub(crate) fn apply_marked_underline(
     out
 }
 
-fn paint_rail_end(line: Bounds<Pixels>, tick: Pixels, color: gpui::Hsla, window: &mut Window) {
+fn paint_rail_end(
+    line: Bounds<Pixels>,
+    tick: Pixels,
+    length: Pixels,
+    color: gpui::Hsla,
+    window: &mut Window,
+) {
     let line = window.pixel_snap_bounds(line);
     let width = line.size.width;
     let x = line.left() + width / 2.;
@@ -1399,7 +1432,7 @@ fn paint_rail_end(line: Bounds<Pixels>, tick: Pixels, color: gpui::Hsla, window:
         true,
         point(x - radius, y),
     );
-    path.line_to(point(line.right() + px(8.), y));
+    path.line_to(point(line.right() + length, y));
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
     }
