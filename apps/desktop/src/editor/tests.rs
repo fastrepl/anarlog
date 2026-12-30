@@ -1044,6 +1044,32 @@ fn multiline_composition_across_containers_can_cancel_and_commit() {
 }
 
 #[test]
+fn an_erased_composition_does_not_bring_a_removed_title_back() {
+    let heading = |text: &str| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
+    let shown = json!({"type":"doc","content":[heading("Old"), heading("New"),
+        {"type":"paragraph","content":[{"type":"text","text":"Body with more words"}]}]});
+    for replaced in [0, 2] {
+        let mut editor = fixture(shown.clone());
+        editor.document.added_title = editor.document.root.children.get(0).cloned();
+        let end = caret_at(&editor, &[2], 4);
+        let start = end - replaced;
+        editor.select(Selection {
+            anchor: start,
+            head: end,
+        });
+        editor.compose(None, "ㅎ", 1..1).unwrap();
+        editor.compose(None, "", 0..0).unwrap();
+        assert_eq!(editor.remove_added_title("New"), Some(5));
+        editor.compose(Some(start..start), "한", 1..1).unwrap();
+        editor.commit_composition();
+        for _ in 0..3 {
+            editor.undo().unwrap();
+            assert!(!editor.document.root.value().to_string().contains("Old"));
+        }
+    }
+}
+
+#[test]
 fn removing_an_added_title_keeps_the_edit_cursor_composition_and_undo() {
     let heading = |text: &str| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
     let body = |text: &str| json!({"type":"paragraph","content":[{"type":"text","text":text}]});

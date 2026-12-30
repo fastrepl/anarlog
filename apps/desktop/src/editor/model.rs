@@ -2248,6 +2248,7 @@ impl EditorModel {
             return None;
         }
         let added = self.document.added_title.take()?;
+        self.erased_composition = None;
         let units = added.units();
         let shift = |position: usize, first: usize| {
             if position > units {
