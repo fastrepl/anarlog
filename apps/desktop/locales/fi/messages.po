@@ -1179,6 +1179,15 @@ msgstr "Vaihda kuva"
 msgid "Change speaker"
 msgstr "Vaihda puhuja"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Puhuja: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Puhuja {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Muutokset pysyvät tällä laitteella, kunnes jatkat synkronointia."
@@ -7516,8 +7525,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Jokin meni pieleen. Kopioi tallentamaton teksti ja käynnistä sitten Anarlog uudelleen."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Tämä muistiinpano ei enää päivity. Kopioi tallentamaton teksti ja käynnistä sitten Anarlog uudelleen."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Tämä muistiinpano ei enää päivity. Kopioi koko teksti toiseen sovellukseen ennen kuin poistut muistiinpanosta."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7546,6 +7555,10 @@ msgstr "Tällä muistiinpanolla ei ole kansiota tässä laitteessa."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Kirjoittamaasi tekstiä ei ole vielä tallennettu. Kopioi se ennen kuin suljet Anarlogin."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Mitään ei muutettu, koska sisäkkäisiä tasoja olisi liikaa. Käytä vähemmän tasoja ja yritä uudelleen."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -9435,6 +9448,14 @@ msgstr "Kiinnitettyjä välilehtiä tallennetaan vielä. Yritä lopettamista uud
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Kiinnitetyt välilehdet ylittävät 64 KiB:n rajan."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Kiinnitettyjä välilehtiäsi ei voitu ladata. Tallennettua luetteloa ei voi lukea, joten se jätettiin ennalleen."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Kiinnitettyjä välilehtiäsi ei voitu ladata. Yritä uudelleen käynnistämällä Anarlog uudelleen."
 
 #: src/application.rs
 #: src/workspace/pins.rs
@@ -11627,3 +11648,11 @@ msgstr "Puhe käyttää tekoälyasetusten OpenRouter-avainta vain osoitteissa op
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT-järjestelmänvalvojasi on poistanut Google Antigravityn käytöstä."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Linkki"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Näytä vähemmän"

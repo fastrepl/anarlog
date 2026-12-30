@@ -28,12 +28,14 @@ use desktop_runtime::{
     CancellationToken, DocumentId, DocumentSnapshot, Generation, OpenSession, RenameSession,
     RuntimeHandle, SessionId,
 };
+use futures::FutureExt;
 use gpui::{
     AnyElement, AnyView, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
     Interpolate, MouseButton, MouseDownEvent, Pixels, Point, Render, SharedString, Stateful,
     Subscription, Task, Window, canvas, div, prelude::*, px, rgb, svg,
 };
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
 use tab_slide::{TabPill, TabSlide};
 
@@ -50,7 +52,8 @@ use crate::{
     chat::note_width,
     contracts::{EditorEvent, EditorInit, LaneContext, MeetingIntent, WorkspaceEvent},
     editor::{
-        EditorPane, EditorReadOnlyLocks, EditorReadOnlyReason,
+        EditorPane, EditorReadOnlyLocks, EditorReadOnlyReason, WATCH_NOTICE_DELAY,
+        WATCH_RETRY_DELAYS,
         find::{FindBar, FindTarget},
         holds::{EditorRevisions, NoteHolds},
         menu::EditorRequest,
@@ -243,8 +246,12 @@ pub struct NoteView {
     summary_locks: EditorReadOnlyLocks,
     transcript: Option<Entity<TranscriptView>>,
     details_task: Option<Task<()>>,
+    details_resume: Arc<Notify>,
     details_pending: bool,
     details_failed: bool,
+    keep_open: bool,
+    reopen_task: Option<Task<()>>,
+    details_notice: bool,
     share: Option<(SessionId, Entity<SharePopover>, Subscription)>,
     share_comments: Option<(SessionId, String, Entity<CommentsController>, Subscription)>,
     published_share_summary_id: Option<DocumentId>,
@@ -274,6 +281,7 @@ pub struct NoteView {
     metadata_bounds: Rc<Cell<gpui::Bounds<Pixels>>>,
     export: Option<(Entity<ExportModal>, Subscription)>,
     tab_menu: Option<(Point<Pixels>, TabMenu, bool)>,
+    tab_held: Option<Subscription>,
     pending_edits: Entity<super::edit_review::PendingEdits>,
     versions: versions::Versions,
     standalone: bool,
@@ -577,6 +585,7 @@ const DETAILS_FAILED: &str =
     "Couldn't load the latest note details. Reopen this note to try again.";
 const DETAILS_INCOMPLETE: &str = "Some details of this note can't be shown.";
 const NOTE_UNAVAILABLE: &str = "This note is unavailable.";
+const REOPEN_DELAY: Duration = Duration::from_secs(5);
 const NOTE_MENU_WIDTH: f32 = 224.;
 const SUBMENU_GAP: f32 = 4.;
 
@@ -940,8 +949,12 @@ impl NoteView {
             summary_locks: EditorReadOnlyLocks::empty(),
             transcript: None,
             details_task: None,
+            details_resume: Arc::default(),
             details_pending: false,
             details_failed: false,
+            keep_open: false,
+            reopen_task: None,
+            details_notice: false,
             share: None,
             share_comments: None,
             published_share_summary_id: None,
@@ -971,6 +984,7 @@ impl NoteView {
             metadata_bounds: Rc::default(),
             export: None,
             tab_menu: None,
+            tab_held: None,
             pending_edits,
             versions: Default::default(),
             standalone: false,
@@ -1564,6 +1578,7 @@ impl NoteView {
                 let session = session_id.clone();
                 cx.subscribe(&editor, move |this, _, event: &EditorEvent, cx| {
                     if let EditorEvent::Saved(snapshot) = event {
+                        this.text_saved();
                         if session.0.as_ref() != "anarlog-onboarding-demo-v1"
                             && this.details.is_welcome == Some(false)
                             && snapshot_has_content(snapshot)
@@ -1646,6 +1661,9 @@ impl NoteView {
         self.details_task = None;
         self.details_pending = false;
         self.details_failed = false;
+        self.keep_open = false;
+        self.reopen_task = None;
+        self.details_notice = false;
         self.view = None;
         self.removing_summary = None;
         self.tab_slide = None;
@@ -2054,8 +2072,10 @@ impl NoteView {
     fn watch_details(&mut self, id: SessionId, cx: &mut Context<Self>) {
         self.details_task = None;
         self.details_pending = true;
-        let reply = self.runtime.follow_query(
-            format!("SELECT s.*,
+        let runtime = self.runtime.clone();
+        let resume = self.details_resume.clone();
+        let query = format!(
+            "SELECT s.*,
                (SELECT f.id FROM folders f WHERE f.path = s.folder_path AND f.deleted_at IS NULL
                  LIMIT 1) AS folder_id,
                EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = s.id AND t.deleted_at IS NULL
@@ -2078,57 +2098,118 @@ impl NoteView {
                   ORDER BY sort_order, id) d
                ) AS summaries,
                {home}
-             FROM ({info}) s", home = home::HOME_SQL, info = meeting_info::INFO_QUERY),
-            vec![json!(id)],
+             FROM ({info}) s",
+            home = home::HOME_SQL,
+            info = meeting_info::INFO_QUERY
         );
         self.details_task = Some(cx.spawn(async move |this, cx| {
-            let result = async { reply?.receive().await }.await;
-            let mut watch = match result {
-                Ok(watch) => watch,
-                Err(error) => {
-                    let _ = this.update(cx, |this, cx| {
-                        tracing::debug!(%error, "note details could not be loaded");
-                        this.details_pending = false;
-                        this.details_failed = true;
-                        cx.notify();
-                    });
+            let executor = cx.background_executor().clone();
+            let mut delays = WATCH_RETRY_DELAYS.iter();
+            let mut overdue = None;
+            loop {
+                let _ = resume.notified().now_or_never();
+                let opened = async {
+                    runtime
+                        .follow_query(query.clone(), vec![json!(id)])?
+                        .receive()
+                        .await
+                }
+                .await;
+                let error = match opened {
+                    Err(error) => error,
+                    Ok(mut watch) => {
+                        let error = loop {
+                            let rows = watch.snapshots.borrow_and_update().rows.clone();
+                            if let Some(error) = watch
+                                .terminal_error()
+                                .or_else(|| watch.errors.try_recv().ok())
+                            {
+                                break Some(error);
+                            }
+                            let following = watch.follows_changes();
+                            if following {
+                                delays = WATCH_RETRY_DELAYS.iter();
+                                overdue = None;
+                            }
+                            if this
+                                .update(cx, |this, cx| {
+                                    this.details_loaded(&id, rows.first(), following, cx)
+                                })
+                                .is_err()
+                            {
+                                break None;
+                            }
+                            if !following {
+                                break Some(desktop_runtime::ServiceError::Failed(
+                                    "note details are not following changes".into(),
+                                ));
+                            }
+                            if watch.snapshots.changed().await.is_err() {
+                                break None;
+                            }
+                        };
+                        let _ = watch.unsubscribe().await;
+                        let Some(error) = error else {
+                            return;
+                        };
+                        error
+                    }
+                };
+                tracing::debug!(%error, "note details could not be loaded");
+                let retryable = matches!(
+                    error,
+                    desktop_runtime::ServiceError::Busy | desktop_runtime::ServiceError::Failed(_)
+                ) && !desktop_runtime::QueryWatch::opened_oversized(&error);
+                let delay = delays.next().filter(|_| retryable);
+                let updated = this.update(cx, |this, cx| {
+                    this.details_pending = false;
+                    this.details_failed = true;
+                    this.details_notice |= delay.is_none();
+                    cx.notify();
+                });
+                if updated.is_err() {
                     return;
                 }
-            };
-            loop {
-                let rows = watch.snapshots.borrow_and_update().rows.clone();
-                let error = watch
-                    .terminal_error()
-                    .or_else(|| watch.errors.try_recv().ok());
-                let terminal = error.is_some();
-                if this
-                    .update(cx, |this, cx| {
-                        if !this
-                            .current
-                            .as_ref()
-                            .is_some_and(|session| session.summary.id == id)
-                        {
-                            return;
-                        }
-                        this.details_pending = false;
-                        if let Some(error) = error {
-                            tracing::debug!(%error, "note details could not be loaded");
-                            this.details_failed = true;
-                        } else if let Some(row) = rows.first() {
-                            this.apply_details(row, cx);
-                            this.attach_share_comments_to_summary(cx);
-                        }
-                        cx.notify();
-                    })
-                    .is_err()
-                    || terminal
-                    || watch.snapshots.changed().await.is_err()
-                {
-                    break;
+                if let Some(delay) = delay {
+                    if overdue.is_none() {
+                        let notice = executor.timer(WATCH_NOTICE_DELAY);
+                        let this = this.clone();
+                        overdue = Some(cx.spawn(async move |cx| {
+                            notice.await;
+                            let _ = this.update(cx, |this, cx| {
+                                this.details_notice = true;
+                                cx.notify();
+                            });
+                        }));
+                    }
+                    executor.timer(*delay).await;
+                } else if retryable {
+                    resume.notified().await;
+                } else {
+                    return;
                 }
             }
-            let _ = watch.unsubscribe().await;
         }));
+    }
+
+    fn details_loaded(
+        &mut self,
+        id: &SessionId,
+        row: Option<&Value>,
+        following: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.session_id() != Some(id) {
+            return;
+        }
+        self.details_pending = false;
+        self.details_failed &= !following;
+        self.details_notice &= !following;
+        if let Some(row) = row {
+            self.apply_details(row, cx);
+            self.attach_share_comments_to_summary(cx);
+        }
+        cx.notify();
     }
 
     fn apply_details(&mut self, row: &Value, cx: &gpui::App) {
@@ -2546,6 +2627,7 @@ impl NoteView {
                 };
                 match result {
                     Ok(session) => {
+                        this.text_saved();
                         let updated = Arc::new(session);
                         this.current = Some(updated.clone());
                         this.newer_session = None;
@@ -3423,6 +3505,51 @@ impl NoteView {
         true
     }
 
+    fn text_focus(&self, window: &Window, cx: &gpui::App) -> Option<(FindTarget, FocusHandle)> {
+        if self.load_phase.is_opening()
+            || !self.searchable(cx)
+            || self.tab_menu.is_some()
+            || self.is_choosing_home()
+        {
+            return None;
+        }
+        let tab = current_tab(
+            self.view.as_ref(),
+            self.mode == SessionMode::Active,
+            &self.tabs(),
+        );
+        let (target, _) = self.find_target(&tab, cx)?;
+        if let FindTarget::Transcript(transcript) = &target
+            && transcript.upgrade()?.read(cx).menu_open()
+        {
+            return None;
+        }
+        let focus = target
+            .focus_handle(cx)
+            .filter(|focus| focus.is_rendered(window))?;
+        Some((target, focus))
+    }
+
+    pub(crate) fn text_is_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.text_focus(window, cx)
+            .is_some_and(|(_, focus)| focus.is_focused(window))
+    }
+
+    pub(crate) fn tab_to_text(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((target, focus)) = self.text_focus(window, cx) else {
+            return false;
+        };
+        if let FindTarget::Editor(editor) = target {
+            crate::log_err!(editor.update(cx, |editor, cx| {
+                gpui::EntityInputHandler::unmark_text(editor, window, cx)
+            }));
+        }
+        focus.focus(window, cx);
+        self.removing_summary = None;
+        self.tab_held = Some(cx.on_blur(&focus, window, |this, _, _| this.tab_held = None));
+        true
+    }
+
     fn shown_editor(&self, tab: &NoteTab) -> Option<Entity<EditorPane>> {
         match tab {
             NoteTab::Summary(id) => self
@@ -3488,7 +3615,8 @@ impl NoteView {
             return Some((state, false));
         }
         let document = document?;
-        let typing_title = self.title.focus_handle(cx).is_focused(window);
+        let title = self.title.focus_handle(cx);
+        let typing_title = title.is_focused(window) && title.is_rendered(window);
         let editor = match self.summary_editors.get(&document.id) {
             Some(summary)
                 if summary.editor.read(cx).is_dirty()
@@ -3611,6 +3739,7 @@ impl NoteView {
     fn summary_event(&mut self, id: &DocumentId, event: &EditorEvent, cx: &mut Context<Self>) {
         match event {
             EditorEvent::Saved(_) => {
+                self.text_saved();
                 self.apply_saved_summary_headings(false, cx);
                 if let Some(session_id) = self.current.as_ref().map(|s| s.summary.id.clone()) {
                     self.retry_deferred_share_reconciliation(&session_id, cx);
@@ -3639,6 +3768,43 @@ impl NoteView {
         self.transcript
             .as_ref()
             .is_some_and(|transcript| transcript.read(cx).has_blocking_drafts(cx))
+    }
+
+    fn text_saved(&mut self) {
+        self.details_resume.notify_one();
+        self.reopen_task = None;
+    }
+
+    fn update_keep_open(&mut self, cx: &mut Context<Self>) {
+        let warned = self.details_failed
+            || self
+                .meeting_info
+                .as_ref()
+                .is_some_and(|(info, _)| info.read(cx).details_failed());
+        let unsaved = warned
+            && (self.has_unsaved_title(cx)
+                || self.has_unsaved_transcript(cx)
+                || self
+                    .editors()
+                    .iter()
+                    .any(|editor| editor.read(cx).may_hold_only_copy()));
+        if unsaved || !warned {
+            self.keep_open = unsaved;
+            self.reopen_task = None;
+        } else if self.keep_open && self.reopen_task.is_none() {
+            self.reopen_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(REOPEN_DELAY).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.keep_open = false;
+                    this.reopen_task = None;
+                    cx.notify();
+                });
+            }));
+        }
+        if let Some((info, _)) = &self.meeting_info {
+            let keep_open = self.keep_open || self.shows_unopened_text(cx);
+            info.update(cx, |info, _| info.keep_open = keep_open);
+        }
     }
 
     pub fn summary_busy(&self, session: &str, cx: &gpui::App) -> bool {
@@ -4323,6 +4489,9 @@ impl NoteView {
                 let view = transcript.read(cx);
                 let state = (view.has_blocking_drafts(cx), view.edit_mode());
                 if this.transcript_state != state {
+                    if state.0 {
+                        this.reopen_task = None;
+                    }
                     this.transcript_state = state;
                     cx.notify();
                 }
@@ -5011,6 +5180,7 @@ impl Render for NoteView {
         }
         self.details.lock_row =
             summary.and_then(|summary| super::note_lock::menu_row(&summary.id, cx));
+        self.update_keep_open(cx);
         let colors = theme(window);
         let full_width = self.full_width;
         let loading = self.load_phase.is_opening();
@@ -5122,9 +5292,15 @@ impl Render for NoteView {
             .relative()
             .flex()
             .flex_col()
+            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
+                if event.keystroke.key == "tab" {
+                    this.tab_held = None;
+                }
+            }))
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let modifiers = event.keystroke.modifiers;
-                let handled = if event.keystroke.key == "escape" && this.dismiss_live_transcript(cx)
+                let handled = if this.tab_held.is_some() && event.keystroke.key == "tab"
+                    || event.keystroke.key == "escape" && this.dismiss_live_transcript(cx)
                 {
                     true
                 } else if event.keystroke.key == "tab"
@@ -5240,10 +5416,10 @@ impl Render for NoteView {
                 ))
             })
             .when(
-                self.details_failed && self.message.is_empty() && !loading,
+                self.details_notice && self.message.is_empty() && !loading,
                 |view| {
                     let failed = crate::i18n::t_resolved(
-                        if self.shows_unopened_text(cx) {
+                        if self.keep_open || self.shows_unopened_text(cx) {
                             DETAILS_INCOMPLETE
                         } else {
                             DETAILS_FAILED
@@ -6000,7 +6176,7 @@ mod tests {
     fn the_recording_tab_fits_a_long_translated_label(cx: &mut gpui::TestAppContext) {
         let directory = tempfile::tempdir().unwrap();
         let (runtime, workspace, cx) = recording_workspace(cx, directory.path());
-        cx.update(|_, cx| crate::i18n::set_locale("ru", cx));
+        cx.update(|_, cx| cx.set_global(crate::i18n::LocaleState::new("ru")));
         let id = futures::executor::block_on(
             runtime.create_note("Weekly sync".into()).unwrap().receive(),
         )
@@ -6119,7 +6295,7 @@ mod tests {
         let (runtime, workspace, note, id, cx) = live_note(cx, directory.path());
         note.update(cx, |note, cx| note.select_transcript_tab(cx));
         for locale in ["en", "ru"] {
-            cx.update(|_, cx| crate::i18n::set_locale(locale, cx));
+            cx.update(|_, cx| cx.set_global(crate::i18n::LocaleState::new(locale)));
             set_live(cx, &id, Some(SessionMode::Active));
             assert_eq!(
                 note.read_with(cx, |note, _| note.tabs()),
@@ -7485,6 +7661,31 @@ mod tests {
         "UPDATE session_documents SET deleted_at = '2099-01-01T00:00:00.000Z' WHERE id = ?";
 
     #[gpui::test]
+    fn tabbing_into_a_summary_keeps_it_when_an_earlier_removal_fails(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let first = NoteTab::Summary("first".into());
+        execute(&fixture.runtime, REFUSE_REMOVAL, vec![]);
+
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx);
+            note.remove_summary("second".into(), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        note.update_in(cx, |note, window, cx| {
+            window.blur(cx);
+            assert!(note.tab_to_text(window, cx));
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.message.is_empty())
+        });
+        note.read_with(cx, |note, _| assert_eq!(note.view.as_ref(), Some(&first)));
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn an_unsaved_summary_removed_elsewhere_stays_until_it_is_removed_here(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -7986,6 +8187,114 @@ mod tests {
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 
+    fn make_details_unreadable(fixture: &SummaryFixture) {
+        execute(
+            &fixture.runtime,
+            "INSERT INTO session_participants (id, session_id, display_name)
+             VALUES ('unreadable', ?, CAST(x'ff' AS TEXT))",
+            vec![json!(fixture.open.summary.id)],
+        );
+    }
+
+    fn make_details_readable(runtime: &RuntimeHandle) {
+        execute(runtime, "DELETE FROM session_participants", vec![]);
+    }
+
+    fn advance_between_reads(
+        runtime: &RuntimeHandle,
+        cx: &mut gpui::VisualTestContext,
+    ) -> Duration {
+        let metrics = runtime.metrics();
+        let step = Duration::from_secs((metrics.completed == metrics.accepted).into());
+        cx.executor().advance_clock(step);
+        step
+    }
+
+    fn add_summary(fixture: &SummaryFixture, id: &'static str) {
+        execute(
+            &fixture.runtime,
+            "INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+             VALUES (?, ?, 'summary', '', 'prosemirror_json', ?, 9)",
+            vec![
+                json!(id),
+                json!(fixture.open.summary.id),
+                json!(summary_body("Standup", "Body")),
+            ],
+        );
+    }
+
+    #[gpui::test]
+    fn a_short_failed_read_does_not_strand_the_summary_list(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first"]);
+        let note = fixture.note.clone();
+        make_details_unreadable(&fixture);
+        note.update(cx, |note, cx| {
+            note.open(fixture.open.summary.id.clone(), cx)
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                !note.load_phase.is_opening() && !note.details_pending
+            })
+        });
+        note.read_with(cx, |note, _| assert!(note.details.summaries.is_empty()));
+        make_details_readable(&fixture.runtime);
+        add_summary(&fixture, "second");
+
+        settle(cx, |cx| {
+            advance_between_reads(&fixture.runtime, cx);
+            note.read_with(cx, |note, _| {
+                !note.details_notice && note.tabs().contains(&NoteTab::Summary("second".into()))
+            })
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_note_opened_with_oversized_details_is_not_read_again(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        note.update(cx, |note, _| note.details_task = None);
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET body = printf('%.*c', 9000000, 'x')
+             WHERE id IN ('first', 'second')",
+            vec![],
+        );
+        note.update(cx, |note, cx| {
+            note.open(fixture.open.summary.id.clone(), cx)
+        });
+        settle(cx, |cx| note.read_with(cx, |note, _| note.details_failed));
+        note.read_with(cx, |note, _| assert!(note.details_notice));
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_save_resumes_note_details_that_stayed_unreadable(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first"]);
+        let note = fixture.note.clone();
+        make_details_unreadable(&fixture);
+        let waited = Cell::new(Duration::ZERO);
+        settle(cx, |cx| {
+            waited.set(waited.get() + advance_between_reads(&fixture.runtime, cx));
+            waited.get() > 2 * WATCH_NOTICE_DELAY
+        });
+        note.read_with(cx, |note, _| assert!(note.details_notice));
+        make_details_readable(&fixture.runtime);
+        add_summary(&fixture, "second");
+
+        let editor = summary_editor(&note, "first", cx);
+        edit_summary(&editor, summary_body("Standup", "Edited"), cx);
+        settle(cx, |cx| {
+            advance_between_reads(&fixture.runtime, cx);
+            note.read_with(cx, |note, _| {
+                !note.details_notice && note.tabs().contains(&NoteTab::Summary("second".into()))
+            })
+        });
+        drop(editor);
+        assert!(stored_body(&fixture.runtime, "first").contains("Edited"));
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
     fn summary_editor(
         note: &Entity<NoteView>,
         id: &str,
@@ -8005,6 +8314,176 @@ mod tests {
             });
             editor.read_with(cx, |editor, _| editor.is_dirty())
         });
+    }
+
+    #[gpui::test]
+    fn advice_to_reopen_waits_for_the_last_save_and_for_updates_to_resume(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let editor = summary_editor(&note, "first", cx);
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| editor.is_loaded())
+        });
+        note.update(cx, |note, _| {
+            note.details_task = None;
+            note.details_failed = true;
+        });
+        let held_after = |seconds: u64, cx: &mut gpui::VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_secs(seconds));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            note.read_with(cx, |note, _| note.keep_open)
+        };
+        for text in ["Once", "Twice"] {
+            edit_summary(&editor, summary_body("Standup", text), cx);
+            settle(cx, |cx| {
+                editor.read_with(cx, |editor, _| !editor.is_dirty())
+            });
+            assert!(held_after(3, cx), "{text}");
+        }
+        assert!(!held_after(3, cx));
+
+        execute(
+            &fixture.runtime,
+            "CREATE TRIGGER hold_text BEFORE UPDATE ON session_documents
+             BEGIN SELECT RAISE(ABORT, 'held'); END",
+            vec![],
+        );
+        edit_summary(&editor, summary_body("Standup", "Held"), cx);
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx)
+        });
+        assert!(held_after(6, cx));
+        execute(&fixture.runtime, "DROP TRIGGER hold_text", vec![]);
+        editor.update(cx, |editor, cx| editor.retry_save(cx));
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| !editor.is_dirty())
+        });
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET updated_at = CAST(x'ff' AS TEXT) WHERE id = 'first'",
+            vec![],
+        );
+        settle(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            editor.read_with(cx, |editor, _| editor.is_watch_stopped_message())
+        });
+        assert!(note.read_with(cx, |note, _| note.keep_open));
+        editor.update(cx, |editor, cx| editor.replace_content("{", cx));
+        assert!(!editor.read_with(cx, |editor, _| editor.is_watch_stopped_message()));
+        assert!(held_after(3, cx));
+        assert!(held_after(3, cx));
+
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET updated_at = '2099-01-01T00:00:00.000Z' WHERE id = 'first'",
+            vec![],
+        );
+        editor.read_with(cx, |editor, _| editor.resume_watch());
+        settle(cx, |cx| !held_after(1, cx));
+    }
+
+    #[gpui::test]
+    fn a_save_that_no_frame_saw_restarts_the_wait_for_advice_to_reopen(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, _workspace, _, cx) =
+            crate::workspace::shell::tests::shortcut_workspace(cx, directory.path());
+        let open =
+            futures::executor::block_on(runtime.create_note("Planning".into()).unwrap().receive())
+                .unwrap();
+        execute(
+            &runtime,
+            "INSERT INTO session_documents (id, session_id, kind, title, body_format, body)
+             VALUES ('summary', ?, 'summary', '', 'prosemirror_json', ?)",
+            vec![
+                json!(open.summary.id),
+                json!(summary_body("Planning", "Body")),
+            ],
+        );
+        execute(
+            &runtime,
+            "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t', ?, ?)",
+            vec![
+                json!(open.summary.id),
+                json!(r#"[{"id":"w","text":"Hello","start_ms":0,"end_ms":500,"channel":0}]"#),
+            ],
+        );
+        let (note_window, cx) = cx.add_window_view(|window, cx| {
+            crate::note_window::NoteWindow::new(
+                runtime.clone(),
+                open,
+                directory.path().to_path_buf(),
+                gpui::WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        let note = note_window.read_with(cx, |view, _| view.note());
+        settle(cx, |cx| {
+            note_window.read_with(cx, |view, cx| view.is_editor_loaded(cx))
+                && note.read_with(cx, |note, _| {
+                    note.details.has_transcript && !note.summary_editors.is_empty()
+                })
+        });
+        let memo = note.read_with(cx, |note, _| note.memo().unwrap());
+        let summary = summary_editor(&note, "summary", cx);
+        note.update(cx, |note, cx| note.select_transcript_tab(cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.transcript.is_some())
+        });
+        let transcript = note.read_with(cx, |note, _| note.transcript.clone().unwrap());
+        transcript.update(cx, |view, cx| view.set_edit_mode(true, cx));
+        settle(cx, |cx| {
+            transcript.read_with(cx, |view, _| view.has_segment_editor())
+        });
+        cx.update(|window, cx| window.replace_root(cx, |_, _| gpui::Empty));
+        note.update(cx, |note, _| {
+            note.details_task = None;
+            note.details_failed = true;
+        });
+        let frame_after = |seconds: u64, cx: &mut gpui::VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_secs(seconds));
+            cx.run_until_parked();
+            note.update(cx, |note, cx| {
+                note.update_keep_open(cx);
+                note.keep_open
+            })
+        };
+
+        for text in ["memo", "summary", "transcript", "title"] {
+            note.update(cx, |note, _| note.keep_open = true);
+            assert!(frame_after(0, cx), "{text}");
+            assert!(frame_after(3, cx), "{text}");
+            match text {
+                "memo" => edit_summary(&memo, summary_body("Agenda", "Typed"), cx),
+                "summary" => edit_summary(&summary, summary_body("Planning", "Typed"), cx),
+                "transcript" => note.update(cx, |note, cx| {
+                    transcript.update(cx, |view, cx| view.edit_first_segment("Typed", cx));
+                    note.flush_transcript(false, cx);
+                }),
+                _ => note.update(cx, |note, cx| {
+                    note.edit_title_draft("Typed".into(), cx);
+                    note.rename(cx);
+                }),
+            }
+            settle(cx, |cx| {
+                note.read_with(cx, |note, cx| {
+                    !note.has_unsaved_title(cx)
+                        && !note.has_unsaved_transcript(cx)
+                        && !note
+                            .editors()
+                            .iter()
+                            .any(|editor| editor.read(cx).is_dirty())
+                })
+            });
+            assert!(frame_after(3, cx), "{text}");
+            assert!(!frame_after(6, cx), "{text}");
+        }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
@@ -8410,6 +8889,55 @@ mod tests {
         });
         note.update(cx, |note, cx| note.restore_title(cx));
         settle(cx, |cx| first_line(cx).as_deref() == Some("Theirs"));
+    }
+
+    #[gpui::test]
+    fn pressing_restore_on_summary_reopens_the_summary_under_the_saved_title(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        cx.update(|window, _| window.activate_window());
+        execute(
+            &runtime,
+            "CREATE TRIGGER refuse_title BEFORE UPDATE OF title ON sessions BEGIN SELECT RAISE(ABORT, 'synthetic'); END",
+            vec![],
+        );
+        let shown = |title: &str, cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, cx| {
+                note.summary_editors.values().any(|summary| {
+                    let body = summary.editor.read(cx).document_body();
+                    body.and_then(|body| first_line_title(&body)).as_deref() == Some(title)
+                })
+            })
+        };
+        note.update(cx, |note, cx| {
+            note.edit_title_draft("Mine".into(), cx);
+            note.leave_title(cx);
+        });
+        settle(cx, |cx| {
+            shown("Mine", cx) && note.read_with(cx, |note, _| note.rename_state.is_failed())
+        });
+        execute(&runtime, "DROP TRIGGER refuse_title", vec![]);
+        note.update_in(cx, |note, window, cx| {
+            note.title_actions[1].focus(window, cx)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_keystrokes("enter");
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                !note.is_busy() && note.title.read(cx).buffer.text == "Old"
+            })
+        });
+        settle(cx, |cx| shown("Old", cx));
+        cx.simulate_input("New ");
+        settle(cx, |_| {
+            first_line_title(&stored_body(&runtime, "summary")).as_deref() == Some("New Old")
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]

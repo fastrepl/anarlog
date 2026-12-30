@@ -1187,6 +1187,15 @@ msgstr "Cheñch ar poltred"
 msgid "Change speaker"
 msgstr "Cheñch komzer"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Komzer: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Komzer {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Chom a ra ar c'hemmoù war an trevnad-mañ betek ma adkrogit gant ar goubredañ."
@@ -9471,8 +9480,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Ur gudenn a zo bet. Eilit an destenn n'eo ket gwaredet, ha goude-se adlañsit Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Ne vez ket hizivaet an notenn-mañ ken. Eilit an destenn n'eo ket gwaredet, ha goude-se adlañsit Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Ne vez ket hizivaet an notenn-mañ ken. Eilit he zestenn a-bezh en un arload all a-raok kuitaat anezhi."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -9501,6 +9510,10 @@ msgstr "N'eus teuliad ebet evit an notenn-mañ war an trevnad-mañ."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "N'eo ket gwaredet c'hoazh ar pezh hoc'h eus skrivet. Eilit anezhañ a-raok serriñ Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "N'eus bet cheñchet netra, rak re a liveoù enklozet a vefe bet. Implijit nebeutoc'h a liveoù, ha goude-se esaeit adarre."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11268,6 +11281,14 @@ msgstr "Ere arload (deep link) didalvoudek pe n'eo ket skoret"
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Mont a ra an ivinelloù spilhennet dreist ar vevenn 64 Kio."
 
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "N'eus ket bet gallet kargañ hoc'h ivinelloù spilhennet. Ne c'haller ket lenn ar roll miret, setu n'eo ket bet cheñchet."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "N'eus ket bet gallet kargañ hoc'h ivinelloù spilhennet. Adlañsit Anarlog evit esaeañ adarre."
+
 #: src/application.rs
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the read limit; stored data retained."
@@ -11515,3 +11536,11 @@ msgstr "Ne vez rannet alc'hwez OpenRouter an Naouegezh gant ar Vouezh nemet evit
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Diweredekaet eo bet Google Antigravity gant ho merour IT."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Liamm"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Diskouez nebeutoc'h"

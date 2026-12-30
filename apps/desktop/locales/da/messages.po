@@ -1143,6 +1143,15 @@ msgstr "Skift foto"
 msgid "Change speaker"
 msgstr "Skift taler"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Taler: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Taler {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Ændringer bliver på denne enhed, indtil du genoptager synkroniseringen."
@@ -8398,8 +8407,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Noget gik galt. Kopiér tekst, der ikke er gemt, og genstart derefter Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Denne note opdateres ikke længere. Kopiér tekst, der ikke er gemt, og genstart derefter Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Denne note opdateres ikke længere. Kopiér al teksten til en anden app, før du forlader noten."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -8428,6 +8437,10 @@ msgstr "Denne note har ingen mappe på denne enhed."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Det, du har skrevet, er ikke gemt endnu. Kopiér det, før du lukker Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Intet blev ændret, fordi der ville blive for mange niveauer. Brug færre niveauer, og prøv igen."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -9863,6 +9876,14 @@ msgstr "Fastgjorte faner er stadig ved at blive gemt. Prøv at slutte igen, når
 #: src/workspace/pins.rs
 msgid "Pinned tabs exceed the 64 KiB limit."
 msgstr "Fastgjorte faner overskrider grænsen på 64 KiB."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. The saved list can't be read, so it was left unchanged."
+msgstr "Dine fastgjorte faner kunne ikke indlæses. Den gemte liste kan ikke læses, så den er ikke ændret."
+
+#: src/workspace/pins.rs
+msgid "Couldn't load your pinned tabs. Restart Anarlog to try again."
+msgstr "Dine fastgjorte faner kunne ikke indlæses. Genstart Anarlog for at prøve igen."
 
 #: src/application.rs
 #: src/workspace/pins.rs
@@ -11502,3 +11523,11 @@ msgstr "Stemme deler kun OpenRouter-nøglen fra Intelligens med openrouter.ai, e
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Din it-administrator har slået Google Antigravity fra."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Vis mindre"

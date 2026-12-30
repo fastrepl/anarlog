@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use anlg_transcript::{
     ChannelProfile, ProvisionalSpeakerLabel, RenderTranscriptHuman, RenderTranscriptInput,
@@ -105,6 +105,13 @@ pub fn self_display_label_for(locale: &str, name: Option<&str>) -> String {
     }
 }
 
+pub fn unnamed_display_label(label: &str, cx: &gpui::App) -> String {
+    match label.strip_prefix("Speaker ") {
+        Some(number) => crate::i18n::tf("Speaker {number}", &[("number", number)], cx),
+        None => self_display_label(None, cx),
+    }
+}
+
 pub fn owns_microphone(segment: &RenderedTranscriptSegment) -> bool {
     segment.provisional_speaker.as_ref().is_some_and(|speaker| {
         matches!(
@@ -137,7 +144,8 @@ pub fn encode_self_human_id(id: &str) -> Result<String> {
 pub fn parse_speaker_context(metadata_json: Option<&str>) -> Option<SpeakerContext> {
     let metadata = metadata_json.filter(|raw| !raw.trim().is_empty())?;
     let value = serde_json::from_str::<Value>(metadata).ok()?;
-    let context = SpeakerContext::from_stored_value(value.get("speaker_context")?);
+    let context =
+        SpeakerContext::from_stored_value(value.get("speaker_context")?).without_name_guesses();
     (!context.is_empty()).then_some(context)
 }
 
@@ -431,107 +439,6 @@ fn renumber_unknown_speakers(segments: &mut [RenderedTranscriptSegment]) {
     }
 }
 
-pub fn render_participant(
-    human_id: &str,
-    name: Option<&str>,
-    display_name: Option<&str>,
-) -> RenderTranscriptHuman {
-    let name = [name, display_name]
-        .into_iter()
-        .flatten()
-        .map(str::trim)
-        .find(|name| !name.is_empty())
-        .unwrap_or_default();
-    RenderTranscriptHuman {
-        human_id: human_id.trim().into(),
-        name: name.into(),
-    }
-}
-
-fn sole_remote_participant<'a>(
-    participants: &[RenderTranscriptHuman],
-    self_human_id: Option<&str>,
-    own_segments: impl IntoIterator<Item = &'a RenderedTranscriptSegment>,
-) -> Option<RenderTranscriptHuman> {
-    let local: HashSet<&str> = own_segments
-        .into_iter()
-        .filter(|segment| segment.key.channel == ChannelProfile::DirectMic)
-        .flat_map(|segment| {
-            [
-                segment.key.speaker_human_id.as_deref(),
-                segment
-                    .provisional_speaker
-                    .as_ref()
-                    .and_then(|speaker| speaker.human_id.as_deref()),
-            ]
-        })
-        .flatten()
-        .chain(self_human_id.map(str::trim))
-        .filter(|id| !id.is_empty())
-        .collect();
-    let mut others = participants
-        .iter()
-        .filter(|participant| !local.contains(participant.human_id.as_str()));
-    let remote = others.next()?;
-    if remote.human_id.is_empty() || others.any(|other| other.human_id != remote.human_id) {
-        return None;
-    }
-    let name = remote.name.trim();
-    (!name.is_empty()).then(|| RenderTranscriptHuman {
-        human_id: remote.human_id.clone(),
-        name: name.to_owned(),
-    })
-}
-
-fn name_remote_voices<'a>(
-    segments: impl IntoIterator<Item = &'a mut RenderedTranscriptSegment>,
-    remote: &RenderTranscriptHuman,
-) -> bool {
-    let mut labeled_any = false;
-    for segment in segments {
-        if segment.key.channel == ChannelProfile::RemoteParty
-            && segment.key.speaker_human_id.is_none()
-            && segment.provisional_speaker.is_none()
-        {
-            segment.speaker_label = remote.name.clone();
-            segment.provisional_speaker = Some(ProvisionalSpeakerLabel {
-                name: remote.name.clone(),
-                human_id: Some(remote.human_id.clone()),
-                reason: SpeakerResolutionReason::SoleRemoteParticipant,
-            });
-            labeled_any = true;
-        }
-    }
-    labeled_any
-}
-
-fn name_sole_remote(
-    segments: &mut [RenderedTranscriptSegment],
-    participants: &[RenderTranscriptHuman],
-    self_human_id: Option<&str>,
-    own_words: &HashSet<String>,
-) -> (Option<RenderTranscriptHuman>, bool) {
-    let is_own = |segment: &RenderedTranscriptSegment| {
-        segment
-            .words
-            .first()
-            .and_then(|word| word.id.as_deref())
-            .is_some_and(|id| own_words.contains(id))
-    };
-    let remote = sole_remote_participant(
-        participants,
-        self_human_id,
-        segments.iter().filter(|segment| is_own(segment)),
-    );
-    let labeled = remote.as_ref().is_some_and(|remote| {
-        name_remote_voices(
-            segments.iter_mut().filter(|segment| is_own(segment)),
-            remote,
-        )
-    });
-    (remote, labeled)
-}
-
 fn format_unnamed_explicit_self_assignments(
     segments: &mut [RenderedTranscriptSegment],
     unnamed_self_id: Option<&str>,
@@ -639,59 +546,17 @@ fn render_group_segments(
 pub fn render_session_transcript_segments(
     entries: Vec<RenderTranscriptEntry>,
     speaker_context: Option<SpeakerContext>,
-    participants: &[RenderTranscriptHuman],
     default_self_human_id: Option<String>,
     humans: Vec<RenderTranscriptHuman>,
 ) -> Vec<RenderedTranscriptSegment> {
-    render_session_transcript(
-        entries,
-        speaker_context,
-        participants,
-        default_self_human_id,
-        humans,
-    )
-    .0
-}
-
-pub fn render_session_transcript(
-    entries: Vec<RenderTranscriptEntry>,
-    speaker_context: Option<SpeakerContext>,
-    participants: &[RenderTranscriptHuman],
-    default_self_human_id: Option<String>,
-    humans: Vec<RenderTranscriptHuman>,
-) -> (
-    Vec<RenderedTranscriptSegment>,
-    Option<RenderTranscriptHuman>,
-) {
     let default_self = default_self_human_id
         .as_deref()
         .map(str::trim)
         .filter(|id| !id.is_empty())
         .map(str::to_owned);
-    let names_remote = !speaker_context.as_ref().is_some_and(|context| {
-        context
-            .intervals
-            .iter()
-            .any(|interval| interval.shared_microphone)
-    });
     if entries.is_empty() {
-        let remote = names_remote
-            .then(|| sole_remote_participant(participants, default_self.as_deref(), []))
-            .flatten();
-        return (Vec::new(), remote);
+        return Vec::new();
     }
-    let participant_human_ids: Vec<String> = participants
-        .iter()
-        .filter(|participant| !participant.human_id.is_empty())
-        .map(|participant| participant.human_id.clone())
-        .collect();
-    let own_words: HashSet<String> = entries
-        .iter()
-        .filter(|entry| {
-            entry.default_direct_mic_self && entry.self_human_id == TranscriptSelfOverride::Inherit
-        })
-        .flat_map(|entry| entry.input.words.iter().map(|word| word.id.clone()))
-        .collect();
     let effective_groups: Vec<(Option<String>, bool)> = entries
         .iter()
         .map(|entry| {
@@ -725,27 +590,17 @@ pub fn render_session_transcript(
                 speaker_context,
                 preview: None,
                 transcripts,
-                participant_human_ids,
+                participant_human_ids: Vec::new(),
                 self_human_id: group_self,
                 humans,
             },
             default_direct_mic_self,
             default_self.as_deref(),
         );
-        let (remote, labeled_remote) = if names_remote {
-            name_sole_remote(
-                &mut segments,
-                participants,
-                default_self.as_deref(),
-                &own_words,
-            )
-        } else {
-            (None, false)
-        };
-        if labeled_self || labeled_remote {
+        if labeled_self {
             renumber_unknown_speakers(&mut segments);
         }
-        return (segments, remote);
+        return segments;
     }
 
     let mut combined = Vec::new();
@@ -768,7 +623,7 @@ pub fn render_session_transcript(
                 speaker_context: speaker_context.clone(),
                 preview: None,
                 transcripts: group_transcripts,
-                participant_human_ids: participant_human_ids.clone(),
+                participant_human_ids: Vec::new(),
                 self_human_id: group_self,
                 humans: humans.clone(),
             },
@@ -780,20 +635,9 @@ pub fn render_session_transcript(
 
     let all_transcripts: Vec<RenderTranscriptInput> =
         entries.into_iter().map(|entry| entry.input).collect();
-    let remote = if names_remote {
-        name_sole_remote(
-            &mut combined,
-            participants,
-            default_self.as_deref(),
-            &own_words,
-        )
-        .0
-    } else {
-        None
-    };
     anlg_transcript::sort_rendered_transcript_segments(&all_transcripts, &mut combined);
     renumber_unknown_speakers(&mut combined);
-    (combined, remote)
+    combined
 }
 
 pub fn render_transcript_segments(
@@ -1030,7 +874,6 @@ mod tests {
         let named = render_session_transcript_segments(
             entries(),
             None,
-            &[],
             Some("h-bob".into()),
             humans.clone(),
         );
@@ -1042,7 +885,7 @@ mod tests {
         );
         assert_eq!(named_starts, [0, 200, 2_000, 4_000, 4_200]);
 
-        let unnamed = render_session_transcript_segments(entries(), None, &[], None, humans);
+        let unnamed = render_session_transcript_segments(entries(), None, None, humans);
         let unnamed_labels: Vec<&str> = unnamed.iter().map(|s| s.speaker_label.as_str()).collect();
         assert_eq!(
             unnamed_labels,
@@ -1051,7 +894,7 @@ mod tests {
     }
 
     #[test]
-    fn a_resumed_recording_names_its_remote_voice_after_the_person_an_imported_mic_names() {
+    fn a_resumed_recording_numbers_its_remote_voice_beside_the_person_an_imported_mic_names() {
         let entries = vec![
             RenderTranscriptEntry {
                 input: RenderTranscriptInput {
@@ -1087,12 +930,11 @@ mod tests {
             name: "Bob Smith".into(),
         };
 
-        let (segments, remote) = render_session_transcript(
+        let segments = render_session_transcript_segments(
             entries,
             None,
-            std::slice::from_ref(&jane),
             Some("h-bob".into()),
-            vec![jane.clone(), bob],
+            vec![jane, bob],
         );
 
         assert_eq!(
@@ -1100,9 +942,8 @@ mod tests {
                 .iter()
                 .map(|s| s.speaker_label.as_str())
                 .collect::<Vec<_>>(),
-            ["Jane Doe", "Speaker 1", "Bob Smith", "Jane Doe"]
+            ["Jane Doe", "Speaker 1", "Bob Smith", "Speaker 1"]
         );
-        assert_eq!(remote, Some(jane));
     }
 
     #[test]
@@ -1112,7 +953,7 @@ mod tests {
             name: "Jane Doe".into(),
         };
 
-        let (segments, _) = render_session_transcript(
+        let segments = render_session_transcript_segments(
             vec![
                 RenderTranscriptEntry {
                     input: RenderTranscriptInput {
@@ -1140,9 +981,8 @@ mod tests {
                 },
             ],
             None,
-            std::slice::from_ref(&jane),
             None,
-            vec![jane.clone()],
+            vec![jane],
         );
 
         assert_eq!(
@@ -1150,7 +990,7 @@ mod tests {
                 .iter()
                 .map(|s| s.speaker_label.as_str())
                 .collect::<Vec<_>>(),
-            ["You", "Speaker 1", "You", "Jane Doe"]
+            ["You", "Speaker 1", "You", "Speaker 1"]
         );
     }
 
@@ -1175,7 +1015,7 @@ mod tests {
             name: "Ana Lima".into(),
         };
 
-        let (segments, remote) = render_session_transcript(
+        let segments = render_session_transcript_segments(
             vec![RenderTranscriptEntry {
                 input: RenderTranscriptInput {
                     started_at: Some(0),
@@ -1186,13 +1026,62 @@ mod tests {
                 default_direct_mic_self: true,
             }],
             Some(context),
-            std::slice::from_ref(&ana),
             None,
-            vec![ana.clone()],
+            vec![ana],
         );
 
         assert_eq!(segments[1].speaker_label, "Speaker 2");
-        assert_eq!(remote, None);
+    }
+
+    #[test]
+    fn saved_invitees_and_titles_leave_remote_voices_numbered_until_the_call_shows_who_spoke() {
+        let labels = |participants: Value, meetings: Value| {
+            let metadata = json!({"speaker_context": {
+                "intervals": [{
+                    "start_ms": 0, "end_ms": 40_000, "active_call": true, "calendar_call": false,
+                    "mic_isolated": true, "shared_microphone": false,
+                    "title": "Jane x Ana", "self_names": ["Jane"], "participants": participants,
+                }],
+                "meetings": meetings,
+            }});
+            render_session_transcript_segments(
+                vec![RenderTranscriptEntry {
+                    input: RenderTranscriptInput {
+                        started_at: Some(0),
+                        words: vec![word("w1", "Mine.", 0, 0), word("w2", "Remote.", 200, 1)],
+                        assignments: vec![],
+                    },
+                    self_human_id: TranscriptSelfOverride::Inherit,
+                    default_direct_mic_self: true,
+                }],
+                parse_speaker_context(Some(&metadata.to_string())),
+                Some("h-jane".into()),
+                vec![RenderTranscriptHuman {
+                    human_id: "h-jane".into(),
+                    name: "Jane Doe".into(),
+                }],
+            )
+            .into_iter()
+            .map(|segment| segment.speaker_label)
+            .collect::<Vec<_>>()
+        };
+        let ana = json!([{"human_id": "h-ana", "name": "Ana Lima"}]);
+
+        assert_eq!(labels(json!([]), json!([])), ["Jane Doe", "Speaker 1"]);
+        assert_eq!(labels(ana.clone(), json!([])), ["Jane Doe", "Speaker 1"]);
+        let call = json!([{
+            "capture_id": "call", "started_at_ms": 0, "ended_at_ms": 40_000,
+            "browser": {
+                "platform": "google_meet",
+                "participants": [
+                    {"id": "me", "name": "Jane Doe", "is_self": true},
+                    {"id": "ana", "name": "Ana Lima"},
+                ],
+                "rosters": [{"at_ms": 0, "participants": [0, 1], "count": 2}],
+                "last_heard_ms": 40_000,
+            },
+        }]);
+        assert_eq!(labels(ana, call), ["Jane Doe", "Ana Lima"]);
     }
 
     #[test]
@@ -1255,7 +1144,6 @@ mod tests {
                 },
             ],
             None,
-            &[],
             Some("h-bob".into()),
             vec![
                 RenderTranscriptHuman {
@@ -1313,7 +1201,6 @@ mod tests {
                 },
             ],
             None,
-            &[],
             Some("h-bob".into()),
             vec![RenderTranscriptHuman {
                 human_id: "h-jane".into(),
@@ -1456,7 +1343,6 @@ mod tests {
                 default_direct_mic_self: false,
             }],
             Some(context.clone()),
-            &[],
             Some("h-me".into()),
             humans.clone(),
         );
@@ -1498,7 +1384,6 @@ mod tests {
                 },
             ],
             Some(context),
-            &[],
             Some("h-me".into()),
             humans,
         );
@@ -1567,7 +1452,6 @@ mod tests {
                 default_direct_mic_self: false,
             }],
             Some(context.clone()),
-            &[],
             Some("h-me".into()),
             humans.clone(),
         );

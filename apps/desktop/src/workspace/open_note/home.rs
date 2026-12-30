@@ -322,6 +322,10 @@ impl NoteView {
         )
     }
 
+    pub(super) fn is_choosing_home(&self) -> bool {
+        self.home.confirm.is_some() || self.home.moving.is_some()
+    }
+
     pub(super) fn home_dialog(
         &self,
         colors: Theme,
@@ -445,7 +449,12 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{test_support::block_until, ui::a11y::TestA11yWindow};
+    use crate::{
+        contracts::{EditorInit, LaneContext},
+        editor::EditorPane,
+        test_support::block_until,
+        ui::a11y::TestA11yWindow,
+    };
 
     fn account(pro: bool) -> account::Account {
         account::Account {
@@ -567,12 +576,35 @@ mod tests {
         set_pro(&window, true);
         assert_eq!(home_item(&window), Some((keep_label(), false)));
         assert!(!has_chip(&window, "Personal"));
-        window.update_view(|note, _, cx| note.choose_home(cx));
+        window.update_view(|note, window, cx| {
+            let init = EditorInit {
+                session_id: session.clone(),
+                document: note.current.as_ref().unwrap().note.clone().unwrap(),
+                return_focus: cx.focus_handle(),
+            };
+            let context = LaneContext {
+                runtime: runtime.clone(),
+            };
+            let memo = cx.new(|cx| EditorPane::new(context, init, window, cx));
+            note.set_content(&session, memo.into(), cx);
+        });
+        block_until("the note's text", || {
+            window.draw_tree();
+            window.update_view(|note, window, cx| note.tab_to_text(window, cx))
+        });
+        window.update_view(|note, window, cx| {
+            note.choose_home(cx);
+            assert!(!note.tab_to_text(window, cx));
+        });
         let (before, device) = workspace_of(&runtime, &session.0);
         assert_ne!(before, device);
         block_until("the confirm", || {
             window.update_view(|note, _, _| note.home.confirm == Some(0))
         });
+        assert!(
+            !window.update_view(|note, window, cx| note.tab_to_text(window, cx)),
+            "Tab does not reach the text behind the question"
+        );
 
         window.update_view(|note, _, cx| note.move_home(Home::Device, cx));
         settle(&window, Home::Device);
