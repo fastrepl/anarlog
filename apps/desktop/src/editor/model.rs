@@ -73,6 +73,7 @@ struct InputRuleUndo {
     trigger_range: Range<usize>,
     trigger_text: String,
     stored_marks: Option<Vec<Value>>,
+    marks_chosen: bool,
     revision: u64,
 }
 
@@ -585,6 +586,7 @@ impl EditorModel {
                 trigger_range: range.clone(),
                 trigger_text: text.to_owned(),
                 stored_marks,
+                marks_chosen: false,
                 revision: self.revision,
             });
         }
@@ -603,12 +605,12 @@ impl EditorModel {
             let before = model.checkpoint();
             model.document.root = rule.before.root;
             model.selection = rule.before.selection;
-            model.stored_marks = None;
-            if model.joins_code(rule.trigger_range.start)? {
-                model.stored_marks = rule.stored_marks;
-            }
+            let chosen = model.stored_marks.take();
+            model.stored_marks = rule.stored_marks;
             model.replace(rule.trigger_range, &rule.trigger_text)?;
-            model.stored_marks = None;
+            if rule.marks_chosen {
+                model.stored_marks = chosen;
+            }
             model.record(before, 4096);
             Ok(())
         })?;
@@ -1418,18 +1420,11 @@ impl EditorModel {
     }
 
     fn replace_shortcut(&mut self, range: Range<usize>, replacement: &str) -> EditResult<()> {
-        if !self.joins_code(range.start)? {
-            return self.replace(range, replacement);
-        }
-        self.stored_marks = Some(self.insertion_marks(range.end)?);
+        let marks = self.insertion_marks(range.end)?;
+        let stored_marks = self.stored_marks.replace(marks);
         let result = self.replace(range, replacement);
-        self.stored_marks = None;
+        self.stored_marks = stored_marks;
         result
-    }
-
-    fn joins_code(&self, position: usize) -> EditResult<bool> {
-        let marks = self.insertion_marks(position)?;
-        Ok(marks.iter().any(|mark| mark["type"] == "code"))
     }
 
     fn insertion_marks(&self, position: usize) -> EditResult<Vec<Value>> {
@@ -1715,6 +1710,9 @@ impl EditorModel {
                 .unwrap_or_default();
             toggle_marks(&mut marks, kind, None);
             self.stored_marks = Some(marks);
+            if let Some(rule) = &mut self.last_input_rule {
+                rule.marks_chosen = true;
+            }
             self.typing = None;
             return Ok(());
         }
