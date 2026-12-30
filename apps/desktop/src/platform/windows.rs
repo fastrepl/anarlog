@@ -440,6 +440,13 @@ pub fn set_floating_frame(window: &Window, frame: FloatingFrame, cx: &App) {
     let _ = (window, frame, cx);
 }
 
+pub(crate) fn keep_wider_window_on_screen(window: &Window, by: Pixels) {
+    #[cfg(target_os = "linux")]
+    linux::keep_wider_window_on_screen(window, by);
+    #[cfg(not(target_os = "linux"))]
+    let _ = (window, by);
+}
+
 pub fn clips_floating_panel(cx: &App) -> bool {
     cfg!(target_os = "linux") && cx.compositor_name() == "X11"
 }
@@ -949,6 +956,56 @@ mod linux {
         });
         if clipped.is_none() {
             tracing::warn!("Could not clip the floating panel");
+        }
+    }
+
+    pub(super) fn keep_wider_window_on_screen(window: &gpui::Window, by: gpui::Pixels) {
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return;
+        };
+        let RawWindowHandle::Xcb(handle) = handle.as_raw() else {
+            return;
+        };
+        let x_window = handle.window.get();
+        let Some(mut placement) = floating_placement(window) else {
+            return;
+        };
+        placement.frame.width = f64::from(window.viewport_size().width) * placement.scale;
+        let x = placement.x_when_wider(f64::from(by) * placement.scale);
+        if placement.frame.x - x < 1. {
+            return;
+        }
+        let moved = with_drag_connection(|connection| {
+            let extents = connection
+                .intern_atom(false, b"_NET_FRAME_EXTENTS")
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?
+                .atom;
+            let extents = connection
+                .get_property(false, x_window, extents, AtomEnum::CARDINAL, 0, 4)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?
+                .value32()
+                .map_or(Vec::new(), Iterator::collect);
+            let (left, top) = match extents[..] {
+                [left, _, top, _] => (left as i32, top as i32),
+                _ => (0, 0),
+            };
+            connection
+                .configure_window(
+                    x_window,
+                    &ConfigureWindowAux::new()
+                        .x(x.round() as i32 - left)
+                        .y(placement.frame.y.round() as i32 - top),
+                )
+                .map_err(|_| ())?
+                .check()
+                .map_err(|_| ())
+        });
+        if moved.is_none() {
+            tracing::warn!("Could not keep the window on the screen");
         }
     }
 
