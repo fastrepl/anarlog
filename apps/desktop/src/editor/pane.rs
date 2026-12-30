@@ -46,7 +46,7 @@ use super::{
 };
 use crate::{
     contracts::{EditorEvent, EditorInit, LaneContext},
-    platform::spellcheck::SpellChecker,
+    platform::{context_menu::NativeMenu, spellcheck::SpellChecker},
     product::trial::{KEY_REPEAT_DELAY, KEY_REPEAT_GAP},
     ui::{
         a11y::Accessible,
@@ -314,6 +314,7 @@ pub struct EditorPane {
     pending_reveal: Option<usize>,
     rows_changed: bool,
     clipboard_generation: u64,
+    clipboard_edits: Rc<()>,
     pub(super) external_generation: u64,
     in_flight_external_reload: Option<ExternalRevision>,
     pub(super) watch_cancel: CancellationToken,
@@ -661,6 +662,7 @@ impl EditorPane {
             pending_reveal: None,
             rows_changed: false,
             clipboard_generation: 0,
+            clipboard_edits: Rc::default(),
             external_generation: 0,
             in_flight_external_reload: None,
             watch_cancel: CancellationToken::new(),
@@ -1062,6 +1064,7 @@ impl EditorPane {
             pending_reveal: None,
             rows_changed: false,
             clipboard_generation: 0,
+            clipboard_edits: Rc::default(),
             external_generation: 0,
             in_flight_external_reload: None,
             watch_cancel,
@@ -5230,6 +5233,7 @@ impl EditorPane {
         let source = self.init.document.id.0.clone();
         self.clipboard_generation += 1;
         let generation = self.clipboard_generation;
+        let edit = cut.then(|| self.clipboard_edits.clone());
         let job = cx
             .background_executor()
             .spawn(async move { clipboard::copy(&document, selection, &source) });
@@ -5273,6 +5277,7 @@ impl EditorPane {
                 }
                 cx.notify();
             });
+            drop(edit);
         })
         .detach();
     }
@@ -5297,6 +5302,7 @@ impl EditorPane {
         let source = model.document.original.clone();
         self.clipboard_generation += 1;
         let generation = self.clipboard_generation;
+        let edit = self.clipboard_edits.clone();
         let code = model
             .document
             .resolve(selection.head)
@@ -5355,6 +5361,7 @@ impl EditorPane {
                 this.edited(revision, result, cx);
                 this.typed(Some(revision), cx);
             });
+            drop(edit);
         }).detach();
     }
 
@@ -5741,6 +5748,49 @@ impl EditorPane {
             || self.model.as_ref().is_some_and(EditorModel::composing)
     }
 
+    fn can_append_move(&self, snapshot: &DocumentSnapshot, cx: &App) -> bool {
+        !self.is_dirty()
+            && self.brief_preview_base_model.is_none()
+            && self.link_input.is_none()
+            && self.text_menu.is_none()
+            && !NativeMenu::active(cx)
+            && Rc::strong_count(&self.clipboard_edits) == 1
+            && self.model.as_ref().is_some_and(|model| !model.composing())
+            && self
+                .journal
+                .as_ref()
+                .is_some_and(|journal| journal.wrote_move(snapshot))
+    }
+
+    fn append_move(
+        &mut self,
+        document: &Document,
+        snapshot: &DocumentSnapshot,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (Some(model), Some(journal)) = (&mut self.model, &self.journal) else {
+            return false;
+        };
+        let Some(blocks) = model.blocks_appended_in(document) else {
+            return false;
+        };
+        if !journal.adopt_move(snapshot.clone(), model.revision) {
+            return false;
+        }
+        model.append_to_every_version(&blocks);
+        let rows = self.list_count;
+        self.list_count = model.document.root.children.render_blocks();
+        let handles: Vec<_> = (rows..self.list_count)
+            .map(|index| self.block_attachment_focus(index, cx))
+            .collect();
+        self.list.splice_focusable(rows..rows, handles);
+        self.init.document = snapshot.clone();
+        self.pending_composition_publish = false;
+        self.enter(SyncState::Clean);
+        cx.notify();
+        true
+    }
+
     fn set_deferred_external(&mut self, external: ExternalRevision) {
         match &mut self.lifecycle {
             DocumentLifecycle::Loaded(SyncState::Clean | SyncState::ExternalUpdateDeferred(_)) => {
@@ -5990,7 +6040,7 @@ impl EditorPane {
                 return;
             }
             DocumentLifecycle::Loaded(SyncState::Clean | SyncState::ExternalUpdateDeferred(_)) => {
-                if self.defers_external_revision() {
+                if self.defers_external_revision() && !self.can_append_move(&snapshot, cx) {
                     let generation = self.next_external_generation();
                     self.enter(SyncState::ExternalUpdateDeferred(ExternalRevision {
                         generation,
@@ -6110,6 +6160,12 @@ impl EditorPane {
                     return;
                 }
                 if this.defers_external_revision() {
+                    if this.can_append_move(&snapshot, cx)
+                        && let Ok(document) = &parsed
+                        && this.append_move(document, &snapshot, cx)
+                    {
+                        return;
+                    }
                     this.set_deferred_external(ExternalRevision {
                         generation,
                         snapshot,

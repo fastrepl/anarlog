@@ -246,6 +246,40 @@ impl EditorModel {
         }
     }
 
+    pub fn blocks_appended_in(&self, document: &Document) -> Option<Sequence<NodeRef>> {
+        let (shown, stored) = (&self.document.root.children, &document.root.children);
+        let (before, appended) = stored.split(shown.len());
+        (0..shown.len())
+            .all(|index| {
+                matches!((shown.get(index), before.get(index)),
+                    (Some(shown), Some(stored)) if shown.value() == stored.value())
+            })
+            .then_some(appended)
+    }
+
+    pub fn append_to_every_version(&mut self, blocks: &Sequence<NodeRef>) {
+        let mut document = self.document.clone();
+        let mut append = |root: &mut NodeRef, selection: &mut Selection| {
+            document.root = root.clone();
+            let units = document.units();
+            for end in [&mut selection.anchor, &mut selection.head] {
+                if *end >= units {
+                    *end = document.normalize_caret(*end, true);
+                }
+            }
+            *root = root.with_children(root.children.concat(blocks));
+        };
+        append(&mut self.document.root, &mut self.selection);
+        for entry in self.undo.iter_mut().chain(&mut self.redo) {
+            append(&mut entry.before.root, &mut entry.before.selection);
+            append(&mut entry.after.root, &mut entry.after.selection);
+        }
+        self.last_mapping = None;
+        self.last_input_rule = None;
+        self.typing = None;
+        self.erased_composition = None;
+    }
+
     pub fn select(&mut self, selection: Selection) {
         self.selection = selection;
         self.stored_marks = None;
