@@ -237,6 +237,7 @@ fn block_lines(block: &Value, lines: &mut Vec<String>) {
                 let marker = item_marker(block, item, index);
                 let mut first = Some(marker.clone());
                 let mut list_above = None;
+                let mut next_number = None;
                 for child in content(item) {
                     let mut written = Vec::new();
                     block_lines(child, &mut written);
@@ -245,6 +246,12 @@ fn block_lines(block: &Value, lines: &mut Vec<String>) {
                         _ => pad(&marker),
                     };
                     let indent = list_above.map_or(indent, |above: usize| indent.min(above + 1));
+                    let start = (child["type"] == "orderedList")
+                        .then(|| child["attrs"]["start"].as_u64().unwrap_or(1));
+                    let continues =
+                        start.is_some() && start == next_number && list_above == Some(indent);
+                    let indent = indent + usize::from(continues);
+                    next_number = start.map(|start| start + content(child).len() as u64);
                     list_above = is_list(child).then_some(indent);
                     let indent = " ".repeat(indent);
                     let mut written = written.into_iter();
@@ -502,5 +509,40 @@ mod tests {
             .map(|block| &block["type"])
             .collect::<Vec<_>>();
         assert_eq!(kinds, ["paragraph", "bulletList", "bulletList"]);
+    }
+
+    #[test]
+    fn a_numbered_list_below_another_keeps_its_number_after_reopening() {
+        use crate::editor::model::{EditorModel, Selection};
+
+        let open = |source: &str, row: &str| {
+            let mut editor = EditorModel::new(document(source).unwrap());
+            let end = (0..=editor.document.units())
+                .find_map(|position| {
+                    let block = editor.document.resolve(position).ok()?;
+                    let children = &block.node.children;
+                    (crate::editor::document::inline_text(children) == row)
+                        .then(|| block.start + children.units())
+                })
+                .unwrap();
+            editor.select(Selection::caret(end));
+            editor
+        };
+        let mut editor = open(
+            "- Parent\n  - A\n   9. Lift\n    1. First\n   2. Second",
+            "Lift",
+        );
+        assert!(editor.move_list_item(true).unwrap());
+        let saved = text(&editor.document.root.value());
+        assert_eq!(saved, "- Lift\n- Parent\n  - A\n   1. First\n    2. Second");
+
+        let mut editor = open(&saved, "First");
+        editor.split_block().unwrap();
+        let caret = editor.selection.head;
+        editor.type_text(caret..caret, "New").unwrap();
+        assert_eq!(
+            text(&editor.document.root.value()),
+            "- Lift\n- Parent\n  - A\n   1. First\n   2. New\n    2. Second"
+        );
     }
 }
