@@ -1,5 +1,5 @@
 use std::{
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -18,6 +18,7 @@ use crate::{
 
 static PENDING_FLOWS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 const FLOW_MAX_AGE: Duration = Duration::from_secs(15 * 60);
+const MAX_PHOTO_BYTES: usize = 2 * 1024 * 1024;
 
 fn pending_flows() -> MutexGuard<'static, Vec<(String, Instant)>> {
     let mut flows = PENDING_FLOWS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -47,6 +48,40 @@ fn bind_integration_page(url: &mut Url, account: &str) {
     url.query_pairs_mut()
         .append_pair("account_id", account)
         .append_pair("state", &begin_integration_flow());
+}
+
+fn google_photo_url(url: &str) -> Option<Url> {
+    Url::parse(url).ok().filter(|url| {
+        url.scheme() == "https"
+            && url
+                .host_str()
+                .is_some_and(|host| host.ends_with(".googleusercontent.com"))
+    })
+}
+
+async fn fetch_google_photo(url: &str) -> Option<Vec<u8>> {
+    static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(15))
+            .build()
+            .ok()
+    });
+    let mut response = CLIENT
+        .as_ref()?
+        .get(google_photo_url(url)?)
+        .send()
+        .await
+        .ok()
+        .filter(|response| response.status().is_success())?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > MAX_PHOTO_BYTES {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Some(bytes)
 }
 
 impl CloudServices {
@@ -301,6 +336,24 @@ impl CloudServices {
         })
     }
 
+    async fn delete_connection(
+        &self,
+        lease: &super::auth::AuthLease,
+        integration: &str,
+        connection: &str,
+    ) -> Result<bool> {
+        let response = self
+            .core
+            .api(
+                lease,
+                Method::DELETE,
+                "/nango/connections",
+                Some(&json!({"integration_id": integration, "connection_id": connection})),
+            )
+            .await?;
+        Ok(response["status"] == "ok")
+    }
+
     fn calendar_flow(
         &self,
         provider: CalendarProviderType,
@@ -328,16 +381,10 @@ impl CloudServices {
                 if cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
                 }
-                let response = this
-                    .core
-                    .api(
-                        &lease,
-                        Method::DELETE,
-                        "/nango/connections",
-                        Some(&json!({"integration_id":integration,"connection_id":connection})),
-                    )
-                    .await?;
-                if response["status"] != "ok" {
+                if !this
+                    .delete_connection(&lease, integration, &connection)
+                    .await?
+                {
                     return Err(failure("Calendar disconnect was not confirmed"));
                 }
                 return Ok(());
@@ -441,6 +488,49 @@ impl crate::product::integrations::Integrations for CloudServices {
                     this.core
                         .api(&lease, Method::POST, &path, Some(&body))
                         .await
+                })?
+                .receive()
+                .await
+        })
+    }
+
+    fn disconnect(
+        &self,
+        integration: &'static str,
+        connection: String,
+    ) -> BoxFuture<'static, Result<()>> {
+        let this = self.clone();
+        Box::pin(async move {
+            this.runtime
+                .clone()
+                .service(move |_| async move {
+                    let account = this
+                        .identity()
+                        .account_id
+                        .ok_or_else(|| failure("Sign in to continue"))?;
+                    let lease = this.core.auth.lease(&account, false).await?;
+                    if this
+                        .delete_connection(&lease, integration, &connection)
+                        .await?
+                    {
+                        Ok(())
+                    } else {
+                        Err(failure("Malformed cloud response"))
+                    }
+                })?
+                .receive()
+                .await
+        })
+    }
+
+    fn photo(&self, url: String) -> BoxFuture<'static, Result<Vec<u8>>> {
+        let runtime = self.runtime.clone();
+        Box::pin(async move {
+            runtime
+                .abandonable_service(move |_| async move {
+                    fetch_google_photo(&url)
+                        .await
+                        .ok_or_else(|| failure("Photo is unavailable"))
                 })?
                 .receive()
                 .await

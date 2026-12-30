@@ -140,6 +140,7 @@ pub struct WorkspaceView {
     pub(super) templates: Entity<TemplatesView>,
     pub(super) folders: Entity<FoldersView>,
     pub(super) contacts: Option<Entity<Contacts>>,
+    google_contacts_cleanup: Option<Task<()>>,
     pub(super) chat: Entity<ChatView>,
     pub(super) automations: Entity<AutomationsView>,
     pub(super) navigation: Navigation,
@@ -645,6 +646,7 @@ impl WorkspaceView {
             templates,
             folders,
             contacts: None,
+            google_contacts_cleanup: None,
             chat,
             automations,
             navigation,
@@ -1042,6 +1044,8 @@ impl WorkspaceView {
         if let Some(contacts) = &self.contacts {
             contacts.update(cx, |contacts, cx| contacts.set_viewer(viewer.clone(), cx));
         }
+        self.google_contacts_cleanup =
+            viewer.map(|account| super::contacts::google::clean_up(&self.runtime, account, cx));
     }
 
     pub fn set_calendar_week_start(&mut self, week_start: u8, cx: &mut Context<Self>) {

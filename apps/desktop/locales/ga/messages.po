@@ -11663,3 +11663,15 @@ msgstr "Nasc"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Taispeáin níos lú"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Iompórtáil ó Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Iompórtáilte ó Google Contacts. Cuir na sonraí seo in eagar ansin, agus sioncronaigh arís."

@@ -6,7 +6,7 @@ use gpui::{
 use super::{
     BLUE_600, BLUE_700, Contacts, ContactsEvent, Dismissal, avatar,
     data::{Human, Item, Organization, Selection, SortOption},
-    dropdown, focus_input, icon_button, menu_trigger,
+    dropdown, focus_input, google, icon_button, menu_trigger,
     ops::Kind,
     radio_item, text_xs,
 };
@@ -807,8 +807,17 @@ impl Render for ContactsList {
                                     matches!(item, Item::Person(human) if data.is_self(&human.id, &owner));
                                 self.item(*item, is_self, active(item.selection()), colors, cx)
                             })),
-                    ),
+                    )
+                    .children(google::rows(
+                        &self.contacts,
+                        &search,
+                        self.sort,
+                        &self.scroll,
+                        colors,
+                        cx,
+                    )),
             )
+            .children(google::card(&self.contacts, colors, cx))
             .when_some(self.menu.clone(), |view, menu| {
                 let items = Self::menu_actions(&menu, cx)
                     .into_iter()

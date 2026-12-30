@@ -11605,3 +11605,15 @@ msgstr "IT 관리자가 Google Antigravity를 사용 중지했어요."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "링크"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Google Contacts에서 가져오기"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Google Contacts에서 가져온 정보예요. 바꾸려면 Google Contacts에서 수정한 뒤 다시 동기화하세요."

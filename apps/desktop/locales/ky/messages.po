@@ -11551,3 +11551,15 @@ msgstr "Шилтеме"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Азыраак көрсөтүү"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Google Contacts'тан импорттоо"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Google Contacts'тан импорттолгон. Бул маалыматты ошол жерден өзгөртүп, кайра шайкештириңиз."

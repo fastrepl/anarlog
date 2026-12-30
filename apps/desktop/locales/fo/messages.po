@@ -11774,3 +11774,15 @@ msgstr "Leinkja"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Vís minni"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Flyt inn úr Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Innflutt úr Google Contacts. Broyt hesar upplýsingar har, og samstilla so aftur."

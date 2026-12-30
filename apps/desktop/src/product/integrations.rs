@@ -99,6 +99,12 @@ pub trait Integrations: Send + Sync {
         return_to: &'static str,
     ) -> BoxFuture<'static, Result<()>>;
     fn post(&self, path: String, body: Value) -> BoxFuture<'static, Result<Value>>;
+    fn disconnect(
+        &self,
+        integration: &'static str,
+        connection: String,
+    ) -> BoxFuture<'static, Result<()>>;
+    fn photo(&self, url: String) -> BoxFuture<'static, Result<Vec<u8>>>;
 }
 
 #[derive(Clone)]
@@ -165,6 +171,8 @@ pub mod fake {
         pub responses: Mutex<Vec<(String, Result<Value>)>>,
         pub on_connect: Mutex<Vec<Connection>>,
         pub open_error: Mutex<Option<ServiceError>>,
+        pub disconnect_error: Mutex<Option<ServiceError>>,
+        pub photos: Mutex<Vec<(String, Vec<u8>)>>,
     }
 
     impl FakeIntegrations {
@@ -218,6 +226,35 @@ pub mod fake {
                 .map(|index| responses.remove(index).1)
                 .unwrap_or_else(|| Err(failure("no response")));
             Box::pin(async move { response })
+        }
+
+        fn disconnect(
+            &self,
+            integration: &'static str,
+            connection: String,
+        ) -> BoxFuture<'static, Result<()>> {
+            let result = match self.disconnect_error.lock().unwrap().clone() {
+                Some(error) => Err(error),
+                None => {
+                    self.connections.lock().unwrap().retain(|item| {
+                        item.integration_id != integration || item.connection_id != connection
+                    });
+                    Ok(())
+                }
+            };
+            Box::pin(async move { result })
+        }
+
+        fn photo(&self, url: String) -> BoxFuture<'static, Result<Vec<u8>>> {
+            let photo = self
+                .photos
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(known, _)| *known == url)
+                .map(|(_, bytes)| bytes.clone())
+                .ok_or_else(|| failure("no photo"));
+            Box::pin(async move { photo })
         }
     }
 }

@@ -11655,3 +11655,15 @@ msgstr "Dolen"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Dangos llai"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Mewnforio o Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Mewnforiwyd o Google Contacts. Golygwch y manylion hyn yno, yna cysonwch eto."

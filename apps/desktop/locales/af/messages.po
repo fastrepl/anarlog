@@ -11543,3 +11543,15 @@ msgstr "Skakel"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Wys minder"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Voer in vanaf Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Ingevoer vanaf Google Contacts. Wysig hierdie besonderhede daar en sinkroniseer dan weer."

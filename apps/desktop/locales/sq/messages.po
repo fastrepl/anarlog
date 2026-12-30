@@ -11782,3 +11782,15 @@ msgstr "Lidhje"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Shfaq më pak"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Importo nga Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Importuar nga Google Contacts. Ndryshoji këto të dhëna atje, pastaj sinkronizo përsëri."

@@ -11551,3 +11551,15 @@ msgstr "Връзка"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Показване на по-малко"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Импортиране от Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Импортирано от Google Contacts. Редактирайте тези данни там и синхронизирайте отново."

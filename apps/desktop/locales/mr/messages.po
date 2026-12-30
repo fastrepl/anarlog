@@ -11889,3 +11889,15 @@ msgstr "लिंक"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "कमी दाखवा"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Google Contacts मधून इम्पोर्ट करा"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Google Contacts मधून इम्पोर्ट केले. ही माहिती तिथे बदला, नंतर पुन्हा सिंक करा."

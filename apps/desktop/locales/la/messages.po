@@ -11376,3 +11376,15 @@ msgstr "Nexus"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Pauciora ostendere"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Importare ex Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Ex Google Contacts importatum. Has res ibi recense, deinde iterum synchroniza."

@@ -1084,6 +1084,18 @@ mod tests {
         fn post(&self, _: String, _: Value) -> futures::future::BoxFuture<'static, Result<Value>> {
             Box::pin(async { Err(ServiceError::Closed) })
         }
+
+        fn disconnect(
+            &self,
+            _: &'static str,
+            _: String,
+        ) -> futures::future::BoxFuture<'static, Result<()>> {
+            Box::pin(async { Err(ServiceError::Closed) })
+        }
+
+        fn photo(&self, _: String) -> futures::future::BoxFuture<'static, Result<Vec<u8>>> {
+            Box::pin(async { Err(ServiceError::Closed) })
+        }
     }
 
     fn signed_in_view(

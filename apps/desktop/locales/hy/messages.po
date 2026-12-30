@@ -11774,3 +11774,15 @@ msgstr "Հղում"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Ցույց տալ ավելի քիչ"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Ներմուծել Google Contacts-ից"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Ներմուծված է Google Contacts-ից։ Խմբագրեք այս տվյալները այնտեղ, ապա նորից համաժամացրեք։"

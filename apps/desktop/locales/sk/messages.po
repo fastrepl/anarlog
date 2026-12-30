@@ -11541,3 +11541,15 @@ msgstr "Odkaz"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Zobraziť menej"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Importovať z Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Importované z Google Contacts. Upravte tieto údaje tam a potom znova synchronizujte."

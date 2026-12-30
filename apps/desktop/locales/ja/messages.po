@@ -11516,3 +11516,15 @@ msgstr "IT管理者によってGoogle Antigravityがオフにされています�
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "リンク"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Google Contactsからインポート"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Google Contactsからインポートした情報です。変更する場合はGoogle Contactsで編集してから、もう一度同期してください。"

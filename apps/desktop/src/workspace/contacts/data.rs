@@ -52,13 +52,17 @@ impl Human {
         }
     }
 
-    fn emails(&self) -> HashSet<String> {
+    pub fn emails(&self) -> HashSet<String> {
         std::iter::once(&self.email)
             .chain(&self.additional_emails)
-            .map(|email| email.trim().to_lowercase())
+            .map(|email| email_key(email))
             .filter(|email| !email.is_empty())
             .collect()
     }
+}
+
+pub fn email_key(email: &str) -> String {
+    email.trim().to_lowercase()
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -85,6 +89,7 @@ pub struct ContactsData {
 pub enum Selection {
     Person(SharedString),
     Organization(SharedString),
+    Google(SharedString),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

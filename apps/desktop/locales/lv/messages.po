@@ -11549,3 +11549,15 @@ msgstr "Saite"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Rādīt mazāk"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Importēt no Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Importēts no Google Contacts. Rediģējiet šo informāciju tur un pēc tam sinhronizējiet vēlreiz."
