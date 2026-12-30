@@ -3244,6 +3244,43 @@ fn exports_keep_touching_formats_apart_after_the_repeat_limit() {
 }
 
 #[test]
+fn exports_keep_a_line_break_in_a_heading_apart_after_the_repeat_limit() {
+    let url = format!("https://example.invalid/{}", "a".repeat(2_000));
+    let link = |text: &str| json!({"type":"text","text":text,"marks":[{"type":"link","attrs":{"href":url}}]});
+    let body = |block: Value| json!(json!({"type":"doc","content":[block]}).to_string());
+    let mut meeting = data::parse("md", "Pasted", "").unwrap().remove(0);
+    let memo = &mut meeting.documents[0];
+    memo["body_format"] = json!("prosemirror_json");
+    let text = vec!["b"; 201].join("\n\n");
+    memo["body"] = body(json!({"type":"paragraph","content":[link(&text)]}));
+    let mut summary = memo.clone();
+    summary["id"] = json!("summary");
+    summary["kind"] = json!("summary");
+    summary["body"] = body(json!({"type":"heading","attrs":{"level":3},"content":[
+        link("one\n\ntwo\n\nthree"), {"type":"hardBreak"}, link("four")
+    ]}));
+    meeting.documents.push(summary);
+
+    for format in [Format::Markdown, Format::Pdf] {
+        let options = ExportOptions {
+            format,
+            memo: true,
+            ..Default::default()
+        };
+        let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
+        let rendered = anlg_tiptap::md_to_tiptap_json(&input.enhanced_md).unwrap();
+        let mut shown = String::new();
+        for node in rendered["content"][0]["content"].as_array().unwrap() {
+            let text = node["text"].as_str().unwrap();
+            assert!(text.trim().is_empty() || node["marks"][0]["attrs"]["href"] == url);
+            shown += text;
+        }
+        let words: Vec<_> = shown.split_whitespace().collect();
+        assert_eq!(words, ["one", "two", "three", "four"], "{format:?}");
+    }
+}
+
+#[test]
 fn storage_move_checks_containment_tampering_and_rolls_back_pointer() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");

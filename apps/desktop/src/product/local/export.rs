@@ -398,7 +398,12 @@ fn typed_text(
                 *spare = spare.saturating_sub(*size);
                 push(&marks, &format!("{close}{space}{open}"));
             } else {
-                push(&marks, &(placeholder(names, "  ".into()) + "\n "));
+                push(
+                    &marks,
+                    &(placeholder(names, "  ".into())
+                        + "\n"
+                        + &placeholder(names, "&#x20;".into())),
+                );
             }
         } else {
             push(&marks, space);
