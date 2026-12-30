@@ -1670,6 +1670,10 @@ msgstr "मीटिंग नोट्स ईमेल करता आल्�
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "एक्सपोर्ट करता आले नाही. सेटिंग्जमध्ये एक्सपोर्टचे ठिकाण तपासा आणि पुन्हा प्रयत्न करा."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF तयार करता आले नाही. Markdown निवडा आणि पुन्हा प्रयत्न करा."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "वर्कस्पेसचे सदस्य लोड करता आले नाहीत."
@@ -11880,7 +11884,7 @@ msgstr "तुमच्या IT ॲडमिनने Google Antigravity बं
 
 #: src/editor/pane/toolbar.rs
 msgid "Link"
-msgstr "दुवा"
+msgstr "लिंक"
 
 #: src/editor/pane/toolbar.rs
 msgid "Show less"

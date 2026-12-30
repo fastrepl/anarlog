@@ -2521,10 +2521,9 @@ impl EditorPane {
                             self.set_external_available_message();
                         }
                     } else if self.current_external().is_none()
-                        && !self.is_watch_stopped_message()
                         && !self.is_nested_too_deeply_message()
                     {
-                        self.message.clear();
+                        self.restore_message();
                     }
                 }
                 cx.emit(EditorEvent::Saved(effective_snapshot));
@@ -3281,7 +3280,7 @@ impl EditorPane {
             DocumentLifecycle::Loaded(SyncState::SaveError { external }) => {
                 let external = external.take();
                 self.enter(SyncState::Dirty { external });
-                self.message.clear();
+                self.restore_message();
                 self.publish_pending_composition(cx);
                 if let Some(journal) = &self.journal {
                     journal.retry();
@@ -3331,11 +3330,8 @@ impl EditorPane {
                     self.message = error;
                 }
             }
-        } else if !self.is_remotely_deleted() && !self.is_watch_stopped_message() {
-            match self.unsaved_warning.clone() {
-                Some(warning) => self.show_warning(warning),
-                None => self.message.clear(),
-            }
+        } else if !self.is_remotely_deleted() {
+            self.restore_message();
         }
         let Some(model) = &mut self.model else {
             return;
@@ -5318,6 +5314,7 @@ impl EditorPane {
                 let address = clipboard::web_address(&text)?;
                 clipboard::label_selected(&document, selection.range()).then_some(address)
             });
+            let mut mail_links = false;
             let slice = || {
                 if let Some(metadata) = metadata { return clipboard::parse_slice(&metadata, &destination); }
                 if rich
@@ -5325,7 +5322,9 @@ impl EditorPane {
                     && clipboard.get_text().is_ok_and(|current| current == text)
                     && let Ok(html) = clipboard.get().html()
                 {
-                    return super::html::parse(&html);
+                    let (document, mail) = super::html::parse_with_mail_links(&html)?;
+                    mail_links = mail;
+                    return Ok((document, true));
                 }
                 if text.len() > 1024 * 1024 { return Err("Paste exceeds the 1 MiB transaction limit".into()); }
                 let content: Vec<_> = text.split('\n').map(|line| serde_json::json!({
@@ -5335,7 +5334,7 @@ impl EditorPane {
                 Document::parse(serde_json::json!({"type":"doc","content":content}).to_string().into()).map(|document| (document, true))
             };
             slice().map(|(fragment, open)| match address {
-                Some(address) if clipboard::shows_only_address(&fragment, &address) => Prepared::Link(address),
+                Some(address) if !mail_links && clipboard::shows_only_address(&fragment, &address) => Prepared::Link(address),
                 _ => Prepared::Slice(fragment, open),
             })
         });
@@ -5623,6 +5622,16 @@ impl EditorPane {
             self.message = warning.shown.clone();
         }
         self.save_warning = Some(warning);
+    }
+
+    fn restore_message(&mut self) {
+        if let Some(warning) = self.unsaved_warning.clone() {
+            self.show_warning(warning);
+        } else if !self.watch_stopped {
+            self.message.clear();
+        } else if !self.is_watch_stopped_message() {
+            self.warn_watch_stopped("");
+        }
     }
 
     fn warn_watch_stopped(&mut self, error: &str) {
@@ -6135,9 +6144,7 @@ impl EditorPane {
                             this.pending_composition_publish = false;
                             this.projection.clear();
                             this.enter(SyncState::Clean);
-                            if !this.is_watch_stopped_message() {
-                                this.message.clear();
-                            }
+                            this.restore_message();
                         }
                         Some(RebaseOutcome::Stale) => {
                             if matches!(

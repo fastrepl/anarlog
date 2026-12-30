@@ -1706,6 +1706,10 @@ msgstr "Doedd dim modd anfon nodiadau'r cyfarfod drwy e-bost."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Doedd dim modd allforio. Gwiriwch y lleoliad allforio yn y Gosodiadau a rhowch gynnig arall arni."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Doedd dim modd creu'r PDF. Dewiswch Markdown a rhowch gynnig arall arni."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Doedd dim modd llwytho aelodau'r man gwaith."

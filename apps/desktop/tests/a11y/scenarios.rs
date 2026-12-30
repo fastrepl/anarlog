@@ -2030,6 +2030,89 @@ impl Drop for HeldNotionSearches {
 }
 
 #[test]
+fn a_slow_automation_lookup_holds_up_neither_notes_nor_quitting() {
+    use desktop_gpui::workspace::automation_runner::AutomationClient;
+    use std::io::{BufRead as _, ErrorKind};
+
+    let app = Harness::start();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let client = AutomationClient::new(&address, "synthetic".into(), "Fixture".into()).unwrap();
+    let workspace = app.app.update(|cx| {
+        let window = app.window.update(cx, |root, _, _| root.workspace().clone());
+        window.unwrap()
+    });
+    app.app
+        .update(|cx| workspace.update(cx, |view, cx| view.set_automation_client(Some(client), cx)));
+    let asked = |request: &str| {
+        let (stream, _) = app.until(request, |_| listener.accept().ok());
+        stream.set_nonblocking(false).unwrap();
+        let mut line = String::new();
+        let mut reader = std::io::BufReader::new(stream);
+        reader.read_line(&mut line).unwrap();
+        assert!(line.starts_with(request), "{line}");
+        while line != "\r\n" {
+            line.clear();
+            assert!(reader.read_line(&mut line).unwrap() > 0);
+        }
+        reader.into_inner()
+    };
+    let nothing_asked = || {
+        app.settle();
+        let waiting = listener.accept().map(drop).map_err(|error| error.kind());
+        assert_eq!(waiting, Err(ErrorKind::WouldBlock));
+    };
+    let finishes = |work: futures::future::BoxFuture<'static, desktop_runtime::Result<()>>| {
+        let (sender, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(futures::executor::block_on(work).is_ok()));
+        let finished = finished.recv_timeout(std::time::Duration::from_secs(4));
+        assert_eq!(finished, Ok(true), "a running lookup holds nothing up");
+    };
+    let saves = || {
+        let note = app.runtime.create_note("Saved during a lookup".into());
+        finishes(Box::pin(async { note?.receive().await.map(drop) }));
+    };
+
+    for _ in 0..desktop_runtime::SERVICE_CAPACITY + 4 {
+        app.until("room for other network work", |_| {
+            let job = app
+                .runtime
+                .abandonable_service(|_| futures::future::pending::<desktop_runtime::Result<()>>());
+            job.ok()
+        });
+    }
+    app.open(Route::Automations);
+    let recaps = {
+        let tree = app.tree();
+        tree.find(Role::Button, "Post standup recaps, Enabled").id
+    };
+    app.focus(recaps);
+    app.key_press("enter");
+    let mut first = asked("GET /nango/connections ");
+    saves();
+    app.app
+        .update(|cx| workspace.update(cx, |view, cx| view.integrations_changed(cx)));
+    nothing_asked();
+    HeldNotionSearches::write(&mut first, 200, serde_json::json!({"connections": []}));
+    let mut second = asked("GET /nango/connections ");
+    let connected = serde_json::json!({"connections": [
+        {"integration_id": "slack", "connection_id": "slack", "status": "connected"},
+        {"integration_id": "linear", "connection_id": "linear", "status": "connected"}
+    ]});
+    HeldNotionSearches::write(&mut second, 200, connected);
+
+    let mut channels = asked("GET /messenger/slack/channels ");
+    saves();
+    nothing_asked();
+    HeldNotionSearches::write(&mut channels, 200, serde_json::json!({"channels": []}));
+    let _teams = asked("POST /ticket/linear/list-teams ");
+    saves();
+    let runtime = app.runtime.clone();
+    finishes(Box::pin(async move { runtime.shutdown().await }));
+}
+
+#[test]
 fn the_folders_header_creates_a_folder_and_takes_focus_back() {
     let app = Harness::start();
     app.open(Route::Folders);
@@ -14676,4 +14759,35 @@ fn leaving_a_note_from_the_processing_dialog_saves_its_half_typed_title() {
 
     assert_eq!(current_route(&app), Route::settings("transcription"));
     assert_eq!(stored_note_title(&app), "Weekly product sync\u{d55c}");
+}
+
+#[test]
+fn a_refused_edit_does_not_make_a_note_forget_that_it_stopped_updating() {
+    const STOPPED: &str =
+        "This note stopped updating. Copy all its text to another app before you leave.";
+    let app = Harness::start();
+    run_sql(
+        &app,
+        r#"INSERT INTO sessions (id, title) VALUES ('stopped', 'Stopped');
+         INSERT INTO session_documents (id, session_id, kind, body_format, body, updated_at)
+         VALUES ('stopped', 'stopped', 'note', 'prosemirror_json',
+             '{"type":"doc","content":[{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Only item"}]}]}]}]}',
+             '2026-01-01T00:00:00.000Z');"#,
+    );
+    app.open(Route::Session(SessionId("stopped".into())));
+    run_sql(
+        &app,
+        "UPDATE session_documents SET updated_at = CAST(x'ff' AS TEXT) WHERE id = 'stopped';",
+    );
+    let stopped = || {
+        app.until("the stopped note", |tree| {
+            tree.try_find(Role::Status, STOPPED).map(|_| ())
+        })
+    };
+    stopped();
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["tab"]);
+    assert!(app.tree().try_find(Role::Status, STOPPED).is_none());
+    app.keys(&["right"]);
+    stopped();
 }

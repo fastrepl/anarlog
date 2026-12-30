@@ -1721,6 +1721,10 @@ msgstr "Could not email the meeting notes."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Could not export. Check the export location in Settings and try again."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Could not create the PDF. Choose Markdown and try again."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Could not load workspace members."

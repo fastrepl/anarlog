@@ -1706,6 +1706,10 @@ msgstr "Белешке са састанка нису могле да се по�
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Извоз није успео. Проверите локацију извоза у Подешавањима и покушајте поново."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF није могао да се направи. Изаберите Markdown и покушајте поново."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Чланови радног простора нису могли да се учитају."

@@ -609,7 +609,7 @@ impl TranscriptStore {
                     for assignment in &assignments {
                         if let SpeakerScope::AllUnnumbered { key, speaker_label } = &assignment.scope
                         {
-                            let (target_key, target_label, target_provisional_human_id) =
+                            let (target_key, target_label, target_provisional) =
                                 resolved_speaker_target(
                                     rendered,
                                     &assignment.anchor,
@@ -635,7 +635,7 @@ impl TranscriptStore {
                                 &snapshot_words,
                                 target_key,
                                 target_label,
-                                target_provisional_human_id,
+                                target_provisional,
                             ) {
                                 if seen.insert(word_id.clone()) {
                                     word_ids.push(word_id);
@@ -1809,6 +1809,14 @@ fn unify_speaker_index(snapshot: &mut Transcript, word_ids: &[String], speaker_i
     snapshot.hints = hints;
 }
 
+fn provisional_identity(segment: &RenderedTranscriptSegment) -> Option<Option<&str>> {
+    segment
+        .provisional_speaker
+        .as_ref()
+        .map(|provisional| provisional.human_id.as_deref())
+        .filter(|human_id| human_id.is_some() || !super::speaker::owns_microphone(segment))
+}
+
 fn resolved_speaker_target<'a>(
     rendered: &'a [RenderedTranscriptSegment],
     anchor: &str,
@@ -1831,12 +1839,7 @@ fn resolved_speaker_target<'a>(
             (
                 &segment.key,
                 segment.speaker_label.as_str(),
-                Some(
-                    segment
-                        .provisional_speaker
-                        .as_ref()
-                        .and_then(|provisional| provisional.human_id.as_deref()),
-                ),
+                provisional_identity(segment),
             )
         })
         .unwrap_or((fallback_key, fallback_label, None))
@@ -1847,20 +1850,14 @@ fn matching_speaker_word_ids(
     transcript_words: &std::collections::HashSet<&str>,
     target_key: &anlg_transcript::SegmentKey,
     target_label: &str,
-    target_provisional_human_id: Option<Option<&str>>,
+    target_provisional: Option<Option<&str>>,
 ) -> Vec<String> {
     let mut word_ids = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for segment in rendered {
         if &segment.key != target_key
             || segment.speaker_label != target_label
-            || target_provisional_human_id.is_some_and(|expected| {
-                segment
-                    .provisional_speaker
-                    .as_ref()
-                    .and_then(|provisional| provisional.human_id.as_deref())
-                    != expected
-            })
+            || provisional_identity(segment) != target_provisional
         {
             continue;
         }
@@ -1908,14 +1905,14 @@ pub(crate) fn same_speaker_word_ids_in_transcript(
     fallback_key: &anlg_transcript::SegmentKey,
     fallback_label: &str,
 ) -> Vec<String> {
-    let (target_key, target_label, target_provisional_human_id) =
+    let (target_key, target_label, target_provisional) =
         resolved_speaker_target(rendered, anchor, fallback_key, fallback_label);
     matching_speaker_word_ids(
         rendered,
         transcript_words,
         target_key,
         target_label,
-        target_provisional_human_id,
+        target_provisional,
     )
 }
 
@@ -2720,6 +2717,95 @@ mod tests {
         assert_eq!(named, ["First", "Again"]);
 
         runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn apply_to_all_keeps_a_name_from_the_call_apart_from_a_number_that_reads_the_same() {
+        for (clicked, renamed) in [
+            ("guest1", ["guest1", "guest2"]),
+            ("unknown1", ["unknown1", "unknown2"]),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                database: directory.path().join("library.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            for sql in [
+                r#"INSERT INTO sessions (id, title, metadata_json) VALUES ('s', 'Sync', '{"speaker_context":{"intervals":[],"meetings":[{"capture_id":"call","started_at_ms":0,"ended_at_ms":80000,"provider_restarts_ms":[40000],"browser":{"platform":"google_meet","participants":[{"id":"me","name":"Me","is_self":true},{"id":"guest","name":"Speaker 1"},{"id":"third","name":"Cy"}],"rosters":[{"at_ms":0,"participants":[0,1],"count":2},{"at_ms":40000,"participants":[0,1,2],"count":3}],"last_heard_ms":80000}}]}}')"#,
+                "INSERT INTO humans (id, name) VALUES ('ana', 'Ana')",
+                r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+                VALUES ('t', 's', 0, 80000, '[{"id":"guest1","text":"One","start_ms":5000,"end_ms":5500,"channel":1},{"id":"guest2","text":"Two","start_ms":30000,"end_ms":30500,"channel":1},{"id":"unknown1","text":"Three","start_ms":45000,"end_ms":45500,"channel":1},{"id":"unknown2","text":"Four","start_ms":60000,"end_ms":60500,"channel":1}]')"#,
+            ] {
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap();
+            }
+            let store = TranscriptStore(runtime.clone());
+            let segments = || async {
+                store
+                    .load(SessionId("s".into()), CancellationToken::new())
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+                    .segments
+            };
+            let before = segments().await;
+            assert!(
+                before
+                    .iter()
+                    .all(|segment| segment.speaker_label == "Speaker 1")
+            );
+            let target = before
+                .iter()
+                .find(|segment| {
+                    segment
+                        .words
+                        .iter()
+                        .any(|word| word.id.as_deref() == Some(clicked))
+                })
+                .unwrap();
+
+            store
+                .assign_participant(
+                    SessionId("s".into()),
+                    SpeakerAssignment {
+                        transcript_id: "t".into(),
+                        anchor: clicked.into(),
+                        human_id: "ana".into(),
+                        scope: SpeakerScope::AllUnnumbered {
+                            key: target.key.clone(),
+                            speaker_label: target.speaker_label.clone(),
+                        },
+                    },
+                    None,
+                    None,
+                )
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+
+            let after = segments().await;
+            let named: Vec<&str> = after
+                .iter()
+                .filter(|segment| segment.speaker_label == "Ana")
+                .flat_map(|segment| segment.words.iter().filter_map(|word| word.id.as_deref()))
+                .collect();
+            assert_eq!(named, renamed);
+
+            runtime.shutdown().await.unwrap();
+        }
     }
 
     #[tokio::test]

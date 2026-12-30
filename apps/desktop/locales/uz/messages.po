@@ -1714,6 +1714,10 @@ msgstr "Uchrashuv qaydlarini emailga yuborib bo'lmadi."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Eksport qilib bo'lmadi. Sozlamalarda eksport joyini tekshirib, qayta urinib ko'ring."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF yaratib bo'lmadi. Markdown formatini tanlab, qayta urinib ko'ring."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Ish maydoni a'zolarini yuklab bo'lmadi."

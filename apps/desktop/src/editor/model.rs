@@ -621,21 +621,16 @@ impl EditorModel {
             }
         }
 
-        let mut offset = resolved.offset.saturating_sub(128);
-        let left = loop {
-            match split_inline(&resolved.node.children, offset) {
-                Ok((_, right)) => {
-                    let Ok((left, _)) = split_inline(&right, resolved.offset - offset) else {
-                        return None;
-                    };
-                    break left;
-                }
-                Err(_) if offset < resolved.offset => offset += 1,
-                Err(_) => return None,
+        let (left, tail_at_block_start) =
+            inline_before(&resolved.node.children, resolved.offset, 128)?;
+        let (mut masked_tail, mut unlinked_units) = mask_links_and_code(&left, typed_link);
+        if !text.starts_with(char::is_alphanumeric) {
+            let start = resolved.offset - left.units();
+            let before = word_before(&resolved.node.children, start, typed_link);
+            if mask_addresses(&mut masked_tail, &before.unwrap_or_default()) {
+                unlinked_units = 0;
             }
-        };
-        let tail_at_block_start = offset == 0;
-        let (masked_tail, unlinked_units) = mask_links_and_code(&left, typed_link);
+        }
         self.try_inline_input_rule(
             &range,
             &left,
@@ -3639,6 +3634,65 @@ fn mask_links_and_code(
     }
     masked.reverse();
     (masked.concat(), unlinked_units.unwrap_or(units))
+}
+
+fn inline_before(
+    children: &Sequence<NodeRef>,
+    offset: usize,
+    units: usize,
+) -> Option<(Sequence<NodeRef>, bool)> {
+    let through = split_inline(children, offset).ok()?.0;
+    (offset.saturating_sub(units)..=offset)
+        .find_map(|start| Some((split_inline(&through, start).ok()?.1, start == 0)))
+}
+
+fn word_before(
+    children: &Sequence<NodeRef>,
+    offset: usize,
+    typed_link: Option<&Value>,
+) -> Option<String> {
+    [128, 2048].into_iter().find_map(|units| {
+        let (left, at_block_start) = inline_before(children, offset, units)?;
+        let (text, _) = mask_links_and_code(&left, typed_link);
+        match text.rsplit_once(char::is_whitespace) {
+            Some((_, word)) => Some(word.to_owned()),
+            None => at_block_start.then_some(text),
+        }
+    })
+}
+
+fn mask_addresses(tail: &mut String, before: &str) -> bool {
+    const DELIMITERS: [char; 5] = ['*', '_', '~', '=', '`'];
+    let text = format!("{before}{tail}");
+    let mut rest = text.as_str();
+    let mut masked = String::with_capacity(text.len());
+    let mut after_address = false;
+    while let Some(address) = super::clipboard::address_run(rest) {
+        masked.push_str(&rest[..address.start]);
+        after_address = address.end == rest.len();
+        let mut kept = &rest[address.clone()];
+        if after_address {
+            kept = kept.trim_end_matches(DELIMITERS);
+            let mut in_word = false;
+            masked = masked
+                .chars()
+                .map(|c| {
+                    in_word = c.is_alphanumeric() || (in_word && c == '_');
+                    let in_address = DELIMITERS.contains(&c) && kept.contains(c);
+                    if in_address || (in_word && c == '_') {
+                        '\u{fffc}'
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+        }
+        masked.push_str(&"\u{fffc}".repeat(kept.len()));
+        rest = &rest[address.start + kept.len()..];
+    }
+    masked.push_str(rest);
+    *tail = masked.chars().skip(before.chars().count()).collect();
+    after_address
 }
 
 fn has_marks(children: &Sequence<NodeRef>, units: usize) -> bool {

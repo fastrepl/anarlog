@@ -1714,6 +1714,10 @@ msgstr "Nepavyko išsiųsti susitikimo užrašų el. paštu."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Nepavyko eksportuoti. Patikrinkite eksportavimo vietą nustatymuose ir bandykite dar kartą."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Nepavyko sukurti PDF. Pasirinkite Markdown ir bandykite dar kartą."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Nepavyko įkelti darbo srities narių."

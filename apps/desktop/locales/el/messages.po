@@ -1714,6 +1714,10 @@ msgstr "Δεν ήταν δυνατή η αποστολή των σημειώσε
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Δεν ήταν δυνατή η εξαγωγή. Ελέγξτε την τοποθεσία εξαγωγής στις Ρυθμίσεις και δοκιμάστε ξανά."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Δεν ήταν δυνατή η δημιουργία του PDF. Επιλέξτε Markdown και δοκιμάστε ξανά."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Δεν ήταν δυνατή η φόρτωση των μελών του χώρου εργασίας."

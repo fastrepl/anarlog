@@ -1714,6 +1714,10 @@ msgstr "Notele întâlnirii nu au putut fi trimise prin e-mail."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Exportul nu a reușit. Verificați locația de export în Setări și încercați din nou."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF-ul nu a putut fi creat. Alegeți Markdown și încercați din nou."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Membrii spațiului de lucru nu au putut fi încărcați."

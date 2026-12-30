@@ -1706,6 +1706,10 @@ msgstr "Die Meeting-Notizen konnten nicht per E-Mail gesendet werden."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Export fehlgeschlagen. Prüfen Sie den Speicherort für Exporte in den Einstellungen und versuchen Sie es erneut."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Die PDF-Datei konnte nicht erstellt werden. Wählen Sie Markdown und versuchen Sie es erneut."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Die Workspace-Mitglieder konnten nicht geladen werden."

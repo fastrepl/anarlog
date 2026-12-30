@@ -1530,6 +1530,10 @@ msgstr "D'Reuniounsnotize konnten net per E-Mail geschéckt ginn."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Den Export huet net geklappt. Kontrolléiert d'Exportplaz an den Astellungen a probéiert nach eng Kéier."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "De PDF konnt net erstallt ginn. Wielt Markdown a probéiert nach eng Kéier."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "D'Membere vum Aarbechtsberäich konnten net geluede ginn."
