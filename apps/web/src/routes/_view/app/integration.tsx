@@ -51,7 +51,8 @@ const INTEGRATION_DISPLAY: Record<
   },
   "google-contacts": {
     name: "Google Contacts",
-    description: "See the people in your Google Contacts in Anarlog",
+    description:
+      "Anarlog will read your Google contacts to show them in your contact list. It can’t change them, and we never use them to train AI.",
     connectingHint: "Finish authorization with Google, then return to Anarlog",
   },
   outlook: {
@@ -194,11 +195,11 @@ function StartInDesktop() {
   return (
     <IntegrationPageLayout>
       <h1 className="font-sans text-3xl tracking-tight text-stone-700">
-        Start in the desktop app
+        Start in Anarlog
       </h1>
       <p className="text-neutral-600">
-        To connect Google Contacts for the first time, open Contacts in Anarlog
-        and choose Import from Google Contacts.
+        In the desktop app, open Contacts and choose Import from Google
+        Contacts.
       </p>
     </IntegrationPageLayout>
   );

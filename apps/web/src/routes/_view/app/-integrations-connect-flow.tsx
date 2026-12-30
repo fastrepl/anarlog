@@ -271,7 +271,9 @@ export function ConnectFlow({
       {!isConnecting && flow.status !== "success" && (
         <div className="flex flex-col items-center gap-1">
           <p className="text-sm text-neutral-600">
-            Connect {display.name} to the Anarlog account{" "}
+            {isGoogleContacts
+              ? "Anarlog account"
+              : `Connect ${display.name} to the Anarlog account`}{" "}
             <span className="font-medium text-stone-700">{account.email}</span>
           </p>
           <button
@@ -302,28 +304,6 @@ export function ConnectFlow({
           <li>
             Event context is only included if you sync, share, or use AI on a
             note.
-          </li>
-        </ul>
-      )}
-
-      {isGoogleContacts && !isConnecting && flow.status !== "success" && (
-        <ul className="flex list-disc flex-col gap-2 pl-5 text-left text-sm leading-6 text-neutral-600">
-          <li>
-            Read-only access — Anarlog can’t create, edit, or delete your Google
-            contacts.
-          </li>
-          <li>
-            Names, email addresses, companies, job titles, and photo links are
-            used only to fill your contacts in Anarlog.
-          </li>
-          <li>
-            This data passes through our API and Nango, which processes it on
-            our behalf. Anarlog saves it only on your device. Photos load
-            directly from Google when they’re shown and aren’t saved.
-          </li>
-          <li>
-            We don’t use this data to train AI, sell it, or share it with anyone
-            for their own use.
           </li>
         </ul>
       )}
@@ -360,9 +340,7 @@ export function ConnectFlow({
                 : "https://docs.anarlog.so/calendar#manage-or-delete-connected-calendar-data"
             }
           >
-            {isGoogleContacts
-              ? "Google Contacts instructions"
-              : "calendar data instructions"}
+            {isGoogleContacts ? "import details" : "calendar data instructions"}
           </a>
           .
         </p>
