@@ -194,6 +194,7 @@ struct Known {
     heard: Vec<bool>,
     extra: Vec<bool>,
     gone: Vec<bool>,
+    disputed: Vec<bool>,
 }
 
 impl Known {
@@ -276,7 +277,7 @@ impl Known {
                 (again || spoken_before(false) >= half && !talked_over, extra)
             })
             .unzip();
-        let gone = words
+        let gone: Vec<_> = words
             .iter()
             .zip(&repeated)
             .map(|(old, repeated)| {
@@ -291,6 +292,47 @@ impl Known {
                         < (old.end - old.start) * MIN_HEARD_RATIO
             })
             .collect();
+        let collapsed = [MIC_CHANNEL, REMOTE_CHANNEL, MIXED_CHANNEL].map(|channel| {
+            !next
+                .iter()
+                .any(|word| word.timed && compatible(word.channel, channel))
+        });
+        let disputed = next
+            .iter()
+            .enumerate()
+            .map(|(index, word)| {
+                let nearby = times.over(word.start - TEXT_WINDOW_MS, word.end + TEXT_WINDOW_MS);
+                word.usable
+                    && nearby
+                        .map(|(at, _)| &words[at])
+                        .filter(|old| collapsed[old.channel as usize])
+                        .any(|old| {
+                            let repeated = old.text == word.text;
+                            let said_by_both = || {
+                                times.over(old.start, old.end).any(|(at, _)| {
+                                    words[at].text == old.text
+                                        && compatible(word.channel, words[at].channel)
+                                })
+                            };
+                            let spare = || {
+                                heard
+                                    .over(old.start - TEXT_WINDOW_MS, old.end + TEXT_WINDOW_MS)
+                                    .any(|(at, _)| {
+                                        at != index
+                                            && same[at].is_none()
+                                            && next[at].text == word.text
+                                    })
+                            };
+                            if same[index].is_some() {
+                                return repeated && said_by_both() && spare();
+                            }
+                            let overlap = word.end.min(old.end) - word.start.max(old.start);
+                            repeated
+                                || substantial(overlap, word.end - word.start, old.end - old.start)
+                                    && !said_by_both()
+                        })
+            })
+            .collect();
         Self {
             words,
             times,
@@ -298,6 +340,7 @@ impl Known {
             heard: is_heard,
             extra,
             gone,
+            disputed,
         }
     }
 }
@@ -829,24 +872,26 @@ fn gather(
             }
         }
     }
-    evidence.crowded = evidence.pieces.iter().enumerate().any(|(at, left)| {
-        evidence.pieces[at + 1..].iter().any(|right| {
-            human(left) != human(right)
-                && substantial(
-                    left.end.min(right.end) - left.start.max(right.start),
-                    left.end - left.start,
-                    right.end - right.start,
-                )
+    evidence.crowded = known.disputed[index]
+        || evidence.pieces.iter().enumerate().any(|(at, left)| {
+            evidence.pieces[at + 1..].iter().any(|right| {
+                human(left) != human(right)
+                    && substantial(
+                        left.end.min(right.end) - left.start.max(right.start),
+                        left.end - left.start,
+                        right.end - right.start,
+                    )
+            })
         })
-    }) || heard.over(word.start, word.end).any(|(at, overlap)| {
-        let other = &next[at];
-        let rival = if other.channel == word.channel {
-            other.speaker != word.speaker
-        } else {
-            crosses_layout || compatible(word.channel, other.channel)
-        };
-        at != index && rival && substantial(overlap, length, other.end - other.start)
-    });
+        || heard.over(word.start, word.end).any(|(at, overlap)| {
+            let other = &next[at];
+            let rival = if other.channel == word.channel {
+                other.speaker != word.speaker
+            } else {
+                crosses_layout || compatible(word.channel, other.channel)
+            };
+            at != index && rival && substantial(overlap, length, other.end - other.start)
+        });
     if let Some(first) = evidence.pieces.first()
         && word.usable
         && !evidence.crowded
@@ -1877,6 +1922,86 @@ mod tests {
         let (shown, unmatched, _) = carry(&[old], &transcript("n", &next));
         assert_eq!(shown, "- - -");
         assert_eq!(unmatched, ["ana"]);
+    }
+
+    #[test]
+    fn words_from_a_channel_that_disappeared_take_no_name_from_the_other() {
+        let names = [voice("me", MIC, None), voice("ana", REMOTE, Some(0))];
+        let mine = |text, start| (text, start, start + 400, MIC, None);
+        let hers = |text, start| (text, start, start + 400, REMOTE, Some(0));
+        let mic = |text, start| (text, start, start + 400, MIC, None);
+        let remote = |text, start| (text, start, start + 400, REMOTE, None);
+        let talking_over = vec![
+            mine("we", 0),
+            mine("launch", 500),
+            mine("monday", 1_000),
+            hers("hello", 100),
+            hers("review", 600),
+            hers("draft", 1_100),
+        ];
+        let together = vec![
+            mine("yes", 0),
+            mine("launch", 2_000),
+            hers("yes", 50),
+            hers("review", 1_000),
+        ];
+        let echo = vec![
+            mine("hello", 50),
+            mine("review", 550),
+            hers("hello", 0),
+            hers("review", 500),
+            hers("draft", 1_000),
+        ];
+        for (old, next, expected) in [
+            (
+                &talking_over,
+                vec![
+                    remote("we", 0),
+                    remote("hello", 100),
+                    remote("launch", 500),
+                    remote("review", 600),
+                    remote("monday", 1_000),
+                    remote("drafts", 1_100),
+                ],
+                "- ana - ana - -",
+            ),
+            (
+                &talking_over,
+                vec![
+                    mic("we", 0),
+                    mic("hello", 100),
+                    mic("launch", 500),
+                    mic("review", 600),
+                    mic("mondays", 1_000),
+                    mic("draft", 1_100),
+                ],
+                "me - me - - -",
+            ),
+            (
+                &together,
+                vec![
+                    remote("yes", 0),
+                    remote("yes", 50),
+                    remote("review", 1_000),
+                    remote("launch", 2_000),
+                ],
+                "- - ana -",
+            ),
+            (
+                &echo,
+                vec![
+                    remote("hello", 0),
+                    remote("reviews", 500),
+                    remote("draft", 1_000),
+                ],
+                "ana ana ana",
+            ),
+        ] {
+            let old = named(transcript("o", old), &names);
+            let (shown, unmatched, _) = carry(&[old], &transcript("n", &next));
+            assert_eq!(shown, expected);
+            assert!(!unmatched.is_empty());
+        }
     }
 
     #[test]
