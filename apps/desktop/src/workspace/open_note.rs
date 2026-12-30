@@ -798,7 +798,11 @@ impl NoteView {
             }
         });
         let deactivated = cx.observe_window_activation(window, |this, window, cx| {
-            if !window.is_window_active() && trial::covers(&this.title, window, cx) {
+            if window.is_window_active() {
+                return;
+            }
+            this.leave_conflict_press();
+            if trial::covers(&this.title, window, cx) {
                 this.leave_title(cx);
             }
         });

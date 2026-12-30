@@ -174,7 +174,8 @@ pub(super) struct Versions {
     history: Option<History>,
     banner: Option<ConflictBanner>,
     pressed: Option<ConflictPress>,
-    listed_at_press: Vec<Conflict>,
+    listed_at_key_press: Vec<Conflict>,
+    listed_at_mouse_press: Vec<Conflict>,
     replaced: Option<Instant>,
 }
 
@@ -182,6 +183,16 @@ struct ConflictPress {
     key: Option<&'static str>,
     settled: Option<Instant>,
     released: Option<Instant>,
+    away: bool,
+    awaits_release: bool,
+}
+
+fn conflict_key(key: &str) -> Option<&'static str> {
+    match key {
+        "enter" => Some("enter"),
+        "space" | "nobreakspace" => Some("space"),
+        _ => None,
+    }
 }
 
 struct ConflictBanner {
@@ -249,6 +260,13 @@ impl Versions {
         }
     }
 
+    fn take_listed_at_press(&mut self, event: &ClickEvent) -> Vec<Conflict> {
+        std::mem::take(match event {
+            ClickEvent::Keyboard(_) => &mut self.listed_at_key_press,
+            _ => &mut self.listed_at_mouse_press,
+        })
+    }
+
     pub(super) fn reset(&mut self) {
         self.cancel.cancel();
         self.cancel = CancellationToken::new();
@@ -264,7 +282,8 @@ impl Versions {
         self.next_generation = self.next_generation.wrapping_add(1);
         self.banner = None;
         self.pressed = None;
-        self.listed_at_press.clear();
+        self.listed_at_key_press.clear();
+        self.listed_at_mouse_press.clear();
         self.replaced = None;
     }
 }
@@ -880,6 +899,8 @@ impl NoteView {
                     key: None,
                     settled: Some(now),
                     released: (!down).then_some(now),
+                    away: false,
+                    awaits_release: false,
                 });
             }
             text.focus(window, cx);
@@ -992,11 +1013,13 @@ impl NoteView {
         if event.keystroke.modifiers.modified() {
             return;
         }
-        self.versions.listed_at_press = listed.to_vec();
+        self.versions.listed_at_key_press = listed.to_vec();
         self.versions.pressed = Some(ConflictPress {
             key: Some(key),
             settled: None,
             released: None,
+            away: false,
+            awaits_release: false,
         });
     }
 
@@ -1006,28 +1029,26 @@ impl NoteView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let now = cx.background_executor().now();
         let on_banner = self
             .versions
             .banner
             .as_ref()
             .is_some_and(|banner| banner.stops.iter().any(|stop| stop.is_focused(window)));
-        let key = match event.keystroke.key.as_str() {
-            "enter" => "enter",
-            "space" => "space",
-            _ => {
-                if !on_banner {
-                    self.versions.pressed = None;
-                }
-                return false;
-            }
+        let Some(key) = conflict_key(&event.keystroke.key) else {
+            self.versions.pressed.take_if(|press| {
+                !on_banner
+                    && (press.awaits_release || press.settled.is_none() || press.released.is_some())
+            });
+            return false;
         };
-        let now = cx.background_executor().now();
         let modified = event.keystroke.modifiers.modified();
         self.versions.pressed.take_if(|press| {
             let within =
                 |at: Option<Instant>, limit| at.is_some_and(|at| now.duration_since(at) < limit);
-            let held =
-                event.is_held || press.released.is_none() || within(press.released, HELD_KEY_GAP);
+            let down =
+                press.released.is_none() && (on_banner || !press.away || press.awaits_release);
+            let held = event.is_held || down || within(press.released, HELD_KEY_GAP);
             let again = (on_banner || press.key.is_none())
                 && !modified
                 && within(press.settled, REPEATED_PRESS);
@@ -1038,12 +1059,26 @@ impl NoteView {
         };
         press.key = Some(key);
         press.released = None;
+        press.away = false;
+        press.awaits_release = false;
         true
+    }
+
+    pub(super) fn leave_conflict_press(&mut self) {
+        if let Some(press) = &mut self.versions.pressed {
+            press.away = true;
+            press.awaits_release = cfg!(target_os = "linux")
+                && press.key.is_some()
+                && press.settled.is_some()
+                && press.released.is_none();
+        }
     }
 
     pub(super) fn release_conflict_press(&mut self, key: &str, cx: &mut Context<Self>) {
         if let Some(press) = &mut self.versions.pressed
-            && press.key.is_none_or(|pressed| pressed == key)
+            && press
+                .key
+                .is_none_or(|pressed| Some(pressed) == conflict_key(key))
         {
             press.released = Some(cx.background_executor().now());
         }
@@ -1069,9 +1104,14 @@ impl NoteView {
                     },
                     settled: Some(now),
                     released: Some(now),
+                    away: false,
+                    awaits_release: false,
                 })
             }
-            _ => None,
+            _ => self.versions.pressed.take().map(|press| ConflictPress {
+                settled: Some(cx.background_executor().now()),
+                ..press
+            }),
         };
         settle(self, cx);
     }
@@ -1110,7 +1150,7 @@ impl NoteView {
                     {
                         cx.stop_propagation();
                     } else if event.button == MouseButton::Left {
-                        this.versions.listed_at_press = listed.clone();
+                        this.versions.listed_at_mouse_press = listed.clone();
                     }
                 }))
                 .child(banner)
@@ -1154,7 +1194,7 @@ impl NoteView {
                     &shown,
                     event,
                     |this, cx| {
-                        let listed = std::mem::take(&mut this.versions.listed_at_press);
+                        let listed = this.versions.take_listed_at_press(event);
                         action(this, listed, cx)
                     },
                     cx,
@@ -1321,9 +1361,8 @@ impl NoteView {
                                     button
                                         .cursor_pointer()
                                         .hover(|style| style.bg(colors.accent))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            let listed =
-                                                std::mem::take(&mut this.versions.listed_at_press);
+                                        .on_click(cx.listener(|this, event, _, cx| {
+                                            let listed = this.versions.take_listed_at_press(event);
                                             this.dismiss_versions(listed, cx)
                                         }))
                                 },
@@ -3112,6 +3151,34 @@ mod tests {
     }
 
     #[gpui::test]
+    fn shift_tab_reaches_the_banner_from_a_list_item_that_cannot_be_outdented(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (shared, note, memo) = conflicted(&[], cx);
+        let mut visual = in_window(&note, cx);
+        let paragraph =
+            |text| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]});
+        let draft = json!({"type": "doc", "content": [{"type": "bulletList", "content": [
+            {"type": "listItem", "content": [
+                paragraph("Bullet"),
+                {"type": "taskList", "content": [
+                    {"type": "taskItem", "attrs": {"status": "todo"}, "content": [paragraph("Task")]},
+                ]},
+            ]},
+        ]}]});
+        memo.update(cx, |memo, cx| memo.replace_content(&draft.to_string(), cx));
+        visual.simulate_keystrokes("ctrl-end");
+        let text = memo.read_with(cx, |memo, _| memo.document_body().unwrap());
+        visual.simulate_keystrokes("shift-tab");
+        assert_eq!(focused_stop(&note, &mut visual), Some(2));
+        assert_eq!(
+            memo.read_with(cx, |memo, _| memo.document_body().unwrap()),
+            text
+        );
+        let _ = block_on(shared.runtime.shutdown());
+    }
+
+    #[gpui::test]
     fn a_version_arriving_during_a_press_stays_open(cx: &mut gpui::TestAppContext) {
         for (way, repeats) in [
             ("mouse", None),
@@ -3120,6 +3187,7 @@ mod tests {
             ("enter", Some(false)),
             ("enter", Some(true)),
             ("notice", None),
+            ("mouse with space", None),
         ] {
             let (shared, note, memo) = if way == "notice" {
                 let shared = Shared::new(cx);
@@ -3137,7 +3205,10 @@ mod tests {
                 "save-conflict-keep"
             };
             let position = visual.debug_bounds(choice).unwrap().center();
-            let with_mouse = matches!(way, "mouse" | "notice");
+            let with_mouse = matches!(way, "mouse" | "notice" | "mouse with space");
+            if way == "mouse with space" {
+                visual.simulate_keystrokes("shift-tab shift-tab shift-tab");
+            }
             if with_mouse {
                 visual.simulate_mouse_down(position, MouseButton::Left, Default::default());
             } else {
@@ -3148,6 +3219,10 @@ mod tests {
             listed(&note, &["a", "b"], cx);
             if let Some(held) = repeats {
                 press(&mut visual, &memo, way, held);
+            }
+            if way == "mouse with space" {
+                press(&mut visual, &memo, "space", false);
+                visual.simulate_mouse_move(position, Some(MouseButton::Left), Default::default());
             }
             if with_mouse {
                 visual.simulate_mouse_up(position, MouseButton::Left, Default::default());
@@ -3252,6 +3327,11 @@ mod tests {
                         cx.executor().advance_clock(REPEATED_PRESS);
                         press(&mut visual, &memo, key, held);
                     }
+                    tap(&mut visual, &memo, "f5");
+                    for held in [false, true] {
+                        cx.executor().advance_clock(HELD_KEY_GAP / 2);
+                        press(&mut visual, &memo, key, held);
+                    }
                     release(&mut visual, key);
                     assert_eq!(text(cx), draft, "{key} still held");
                     cx.executor().advance_clock(HELD_KEY_GAP);
@@ -3271,18 +3351,160 @@ mod tests {
     #[gpui::test]
     fn a_missed_key_release_does_not_silence_later_typing(cx: &mut gpui::TestAppContext) {
         for key in ["enter", "space"] {
+            for waited in [Duration::ZERO, HELD_KEY_GAP] {
+                let (shared, note, memo) = conflicted(&[], cx);
+                let mut visual = in_window(&note, cx);
+                visual.simulate_keystrokes("shift-tab shift-tab shift-tab");
+                press(&mut visual, &memo, key, false);
+                cx.executor().advance_clock(waited);
+                tap(&mut visual, &memo, "escape");
+                tap(&mut visual, &memo, "x");
+                let typed = memo.read_with(cx, |memo, _| memo.document_body().unwrap());
+                tap(&mut visual, &memo, key);
+                assert_ne!(
+                    memo.read_with(cx, |memo, _| memo.document_body().unwrap()),
+                    typed,
+                    "{key} {waited:?}"
+                );
+                let _ = block_on(shared.runtime.shutdown());
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn a_key_held_while_the_mouse_chooses_is_not_typed(cx: &mut gpui::TestAppContext) {
+        for (key, split, left, held) in [
+            ("enter", false, "never", true),
+            ("enter", true, "never", true),
+            ("space", false, "never", true),
+            ("space", true, "never", true),
+            ("space", false, "before", true),
+            ("space", false, "before", false),
+            ("space", false, "after", false),
+        ] {
+            let (shared, note, memo) = conflicted(&[], cx);
+            let mut visual = in_window(&note, cx);
+            let text = |cx: &mut gpui::TestAppContext| {
+                memo.read_with(cx, |memo, _| memo.document_body().unwrap())
+            };
+            let leave = |visual: &mut gpui::VisualTestContext| {
+                visual.update(|window, _| window.activate_window());
+                visual.run_until_parked();
+                visual.deactivate_window();
+                visual.run_until_parked();
+            };
+            let draft = text(cx);
+            visual.simulate_keystrokes("shift-tab shift-tab shift-tab");
+            let position = visual.debug_bounds("save-conflict-keep").unwrap().center();
+            press(&mut visual, &memo, key, false);
+            if left == "before" {
+                leave(&mut visual);
+                if held {
+                    press(&mut visual, &memo, key, false);
+                }
+            }
+            visual.simulate_mouse_move(position, None, Default::default());
+            visual.simulate_click(position, Default::default());
+            assert!(memo.read_with(cx, |memo, _| !memo.save_conflict()));
+            if left == "after" {
+                leave(&mut visual);
+                if cfg!(target_os = "linux") {
+                    tap(&mut visual, &memo, key);
+                    assert_eq!(text(cx), draft, "{key} {split} {left} {held}");
+                    cx.executor().advance_clock(HELD_KEY_GAP);
+                }
+            }
+            if held {
+                tap(&mut visual, &memo, "f5");
+                for _ in 0..3 {
+                    cx.executor().advance_clock(REPEATED_PRESS);
+                    if split {
+                        release(&mut visual, key);
+                    }
+                    press(&mut visual, &memo, key, false);
+                }
+                release(&mut visual, key);
+                assert_eq!(text(cx), draft, "{key} {split} {left}");
+                cx.executor().advance_clock(HELD_KEY_GAP);
+            }
+            tap(&mut visual, &memo, key);
+            assert_ne!(text(cx), draft, "{key} {split} {left} {held}");
+            let _ = block_on(shared.runtime.shutdown());
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[gpui::test]
+    fn a_key_held_while_the_window_is_left_after_a_choice_is_not_typed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for key in ["enter", "space"] {
+            for after in ["held", "split", "released", "typed"] {
+                let (shared, note, memo) = conflicted(&[], cx);
+                let mut visual = in_window(&note, cx);
+                let text = |cx: &mut gpui::TestAppContext| {
+                    memo.read_with(cx, |memo, _| memo.document_body().unwrap())
+                };
+                let mut before = text(cx);
+                visual.simulate_keystrokes("shift-tab shift-tab shift-tab");
+                let position = visual.debug_bounds("save-conflict-keep").unwrap().center();
+                press(&mut visual, &memo, key, false);
+                visual.simulate_click(position, Default::default());
+                assert!(memo.read_with(cx, |memo, _| !memo.save_conflict()));
+                visual.update(|window, _| window.activate_window());
+                visual.run_until_parked();
+                visual.deactivate_window();
+                visual.run_until_parked();
+                visual.update(|window, _| window.activate_window());
+                visual.run_until_parked();
+                cx.executor().advance_clock(REPEATED_PRESS);
+                if after == "typed" {
+                    tap(&mut visual, &memo, "x");
+                    before = text(cx);
+                } else {
+                    press(&mut visual, &memo, key, false);
+                    for _ in 0..if after == "released" { 0 } else { 3 } {
+                        cx.executor().advance_clock(REPEATED_PRESS);
+                        if after == "split" {
+                            release(&mut visual, key);
+                        }
+                        press(&mut visual, &memo, key, false);
+                    }
+                    release(&mut visual, key);
+                    assert_eq!(text(cx), before, "{key} {after}");
+                    cx.executor().advance_clock(HELD_KEY_GAP);
+                }
+                tap(&mut visual, &memo, key);
+                assert_ne!(text(cx), before, "{key} {after}");
+                let _ = block_on(shared.runtime.shutdown());
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn typing_right_after_a_choice_keeps_every_key(cx: &mut gpui::TestAppContext) {
+        for (up, waited) in [
+            ("space", Duration::from_millis(40)),
+            ("nobreakspace", HELD_KEY_GAP),
+        ] {
             let (shared, note, memo) = conflicted(&[], cx);
             let mut visual = in_window(&note, cx);
             visual.simulate_keystrokes("shift-tab shift-tab shift-tab");
-            press(&mut visual, &memo, key, false);
-            tap(&mut visual, &memo, "escape");
-            tap(&mut visual, &memo, "x");
-            let typed = memo.read_with(cx, |memo, _| memo.document_body().unwrap());
-            tap(&mut visual, &memo, key);
+            tap(&mut visual, &memo, "space");
+            assert!(memo.read_with(cx, |memo, _| !memo.save_conflict()));
+            press(&mut visual, &memo, "space", false);
+            release(&mut visual, up);
+            cx.executor().advance_clock(waited);
+            if up == "space" {
+                tap(&mut visual, &memo, "x");
+                cx.executor().advance_clock(waited);
+            }
+            let before = memo.read_with(cx, |memo, _| memo.document_body().unwrap());
+            tap(&mut visual, &memo, "space");
             assert_ne!(
                 memo.read_with(cx, |memo, _| memo.document_body().unwrap()),
-                typed,
-                "{key}"
+                before,
+                "{up}"
             );
             let _ = block_on(shared.runtime.shutdown());
         }
