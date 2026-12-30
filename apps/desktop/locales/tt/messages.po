@@ -1670,6 +1670,10 @@ msgstr "Очрашу язмаларын e-mail аша җибәреп булма�
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Экспортлап булмады. Көйләүләрдә экспорт урынын тикшерегез һәм кабатлап карагыз."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF булдырып булмады. Markdown сайлагыз һәм кабатлап карагыз."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Эш мәйданы әгъзаларын йөкләп булмады."
@@ -5286,6 +5290,17 @@ msgstr "Автоматик өстәүне туктату"
 msgid "Stop listening"
 msgstr "Яздыруны туктату"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Яздыруны туктату"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Яздыруны дәвам итү"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Очрашу беткәч яздыруны туктату"
@@ -7478,7 +7493,7 @@ msgstr "Башланырга {0} мин"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog {seconds} секундтан яздыруны туктатачак."
 
 #: src/meeting/config.rs
@@ -7492,7 +7507,7 @@ msgstr "Очрашу чатын яздыру өчен эш өстәленең м
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Сез калдырып киткән бер язма сакланмады; кабатлап карау өчен аны яңадан ачыгыз."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Катнашучыларның берсе яздыруга риза булмады. Anarlog яздыруны туктатты."
 
 msgid "Account refresh: {error}"

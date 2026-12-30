@@ -6774,6 +6774,340 @@ fn saving_alone_does_not_say_updates_are_back(cx: &mut TestAppContext) {
     assert_eq!(notice(&editor, cx), stopped);
 }
 
+fn move_text_into(fixture: &Fixture, note: &SessionId, cx: &mut VisualTestContext) {
+    use crate::meeting::{
+        ai::{MeetingTool, ToolContext},
+        tools::{Approvals, executor},
+    };
+    run_sql(
+        fixture,
+        r#"INSERT INTO sessions (id, title) VALUES ('from', 'From');
+        INSERT INTO session_documents (id, session_id, kind, body) VALUES ('from', 'from', 'note',
+        '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Budget"}]}]}');"#
+            .into(),
+    );
+    let approvals = Approvals::default();
+    let call = executor(fixture._runtime.clone(), approvals.clone(), None)(
+        MeetingTool::MoveMeetingContents {
+            source_meeting_id: Some("from".into()),
+            target_meeting_id: note.0.to_string(),
+        },
+        ToolContext {
+            call_id: "move".into(),
+            review: Some(Arc::new(|_| true)),
+            ..Default::default()
+        },
+        Default::default(),
+    );
+    let moved = fixture._runtime.service(move |_| call).unwrap();
+    wait_until(cx.executor(), "the move wait for review", || {
+        approvals.is_pending("move")
+    });
+    approvals.resolve("move", true);
+    assert_eq!(block_on(moved.receive()).unwrap()["status"], "moved");
+}
+
+#[gpui::test]
+fn text_moved_into_an_open_note_keeps_the_cursor_and_undo(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Agenda"), paragraph("Owners")]);
+    let editor = fixture.editor.clone();
+    let runtime = fixture._runtime.clone();
+    let shown = |agenda: &str| json!([paragraph(agenda), paragraph("Owners"), paragraph("Budget")]);
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    let saved = |cx: &mut VisualTestContext| {
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| !editor.is_dirty())
+        });
+        let open = runtime
+            .open_session(note.clone(), Default::default())
+            .unwrap();
+        let document = block_on(open.receive()).unwrap().note.unwrap();
+        let body: Value = serde_json::from_str(&document.body).unwrap();
+        body["content"].clone()
+    };
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+        let model = editor.model.as_mut().unwrap();
+        model.select(super::model::Selection::caret(1));
+    });
+    type_x(&editor, cx);
+    saved(cx);
+    let selection = editor.read_with(cx, |editor, _| editor.model.as_ref().unwrap().selection);
+
+    move_text_into(&fixture, &note, cx);
+    settle(cx, |cx| body(&editor, cx)["content"] == shown("xAgenda"));
+    assert_eq!(saved(cx), shown("xAgenda"));
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.model.as_ref().unwrap().selection, selection);
+        assert!(!editor.has_external());
+    });
+    type_x(&editor, cx);
+    assert_eq!(saved(cx), shown("xxAgenda"));
+    for text in ["xAgenda", "Agenda"] {
+        editor.update(cx, |editor, cx| editor.undo_for_test(cx));
+        assert_eq!(saved(cx), shown(text));
+    }
+}
+
+#[gpui::test]
+fn a_move_that_drops_blank_lines_still_asks_and_saves_nothing(cx: &mut TestAppContext) {
+    let blank = json!({"type": "paragraph"});
+    let (fixture, cx) = fixture(cx, vec![paragraph("Agenda"), blank, paragraph("Owners")]);
+    let editor = fixture.editor.clone();
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    block_on(editor.update(cx, |editor, _| editor.flush()))
+        .unwrap()
+        .unwrap();
+    move_text_into(&fixture, &note, cx);
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.has_external())
+    });
+    assert_eq!(texts(&editor, cx), ["Agenda", "", "Owners"]);
+    assert!(!editor.read_with(cx, |editor, _| editor.is_dirty()));
+}
+
+#[gpui::test]
+fn another_change_with_the_time_of_a_move_still_asks(cx: &mut TestAppContext) {
+    let (fixture, editor, cx) = followed_note(cx);
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    move_text_into(&fixture, &note, cx);
+    settle(cx, |cx| texts(&editor, cx) == ["First", "Budget"]);
+
+    let other = json!({"type": "doc", "content":
+        [paragraph("First"), paragraph("Budget"), paragraph("Other")]});
+    run_sql(
+        &fixture,
+        format!(
+            "UPDATE session_documents SET body = '{other}' WHERE id = '{}';",
+            note.0
+        ),
+    );
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.has_external())
+    });
+    assert_eq!(texts(&editor, cx), ["First", "Budget"]);
+}
+
+#[gpui::test]
+fn a_move_does_not_answer_for_an_earlier_outside_change(cx: &mut TestAppContext) {
+    let (fixture, editor, cx) = followed_note(cx);
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    let other = json!({"type": "doc", "content": [paragraph("First"), paragraph("Other")]});
+    run_sql(
+        &fixture,
+        format!(
+            "UPDATE session_documents SET body = '{other}' WHERE id = '{}';",
+            note.0
+        ),
+    );
+    let waiting = |text: &'static str| {
+        let editor = editor.clone();
+        move |cx: &mut VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                matches!(&editor.lifecycle,
+                    DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(external))
+                        if external.snapshot.body.contains(text))
+            })
+        }
+    };
+    settle(cx, waiting("Other"));
+    move_text_into(&fixture, &note, cx);
+    settle(cx, waiting("Budget"));
+    assert_eq!(texts(&editor, cx), ["First"]);
+}
+
+#[gpui::test]
+fn typing_over_a_fully_selected_note_leaves_the_text_moved_after_it(cx: &mut TestAppContext) {
+    let (fixture, editor, cx) = followed_note(cx);
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+        let model = editor.model.as_mut().unwrap();
+        model.select(super::model::Selection {
+            anchor: 0,
+            head: model.document.units(),
+        });
+    });
+    move_text_into(&fixture, &note, cx);
+    settle(cx, |cx| texts(&editor, cx) == ["First", "Budget"]);
+    for _ in 0..2 {
+        type_x(&editor, cx);
+        assert_eq!(texts(&editor, cx), ["x", "Budget"]);
+        editor.update(cx, |editor, cx| editor.undo_for_test(cx));
+        assert_eq!(texts(&editor, cx), ["First", "Budget"]);
+    }
+}
+
+#[gpui::test]
+fn undoing_a_replaced_composition_keeps_the_text_moved_after_it_was_erased(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, editor, cx) = followed_note(cx);
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    let compose = |text: &str, cx: &mut VisualTestContext| {
+        editor.update_in(cx, |editor, window, cx| {
+            gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                editor, None, text, None, window, cx,
+            )
+        });
+    };
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+        let model = editor.model.as_mut().unwrap();
+        model.select(super::model::Selection::caret(1));
+    });
+    compose("ㅎ", cx);
+    compose("", cx);
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| !editor.is_dirty())
+    });
+    move_text_into(&fixture, &note, cx);
+    settle(cx, |cx| texts(&editor, cx) == ["First", "Budget"]);
+
+    compose("ㅎ", cx);
+    editor.update(cx, |editor, cx| editor.undo_for_test(cx));
+    assert_eq!(texts(&editor, cx), ["First", "Budget"]);
+}
+
+#[gpui::test]
+fn a_move_that_matches_a_brief_preview_still_asks(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![]);
+    let editor = fixture.editor.clone();
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    let preview = json!({"type": "doc", "content": [paragraph("Budget")]}).to_string();
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+        editor.set_brief_preview(None, &preview, cx).unwrap();
+    });
+    move_text_into(&fixture, &note, cx);
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.has_external())
+    });
+}
+
+#[gpui::test]
+fn a_move_that_lands_while_a_link_is_entered_keeps_the_address(cx: &mut TestAppContext) {
+    let (fixture, editor, cx) = followed_note(cx);
+    cx.update(|window, _| window.activate_window());
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+        let model = editor.model.as_mut().unwrap();
+        let start = model.document.edge_caret(false);
+        model.select(super::model::Selection {
+            anchor: start,
+            head: start + 5,
+        });
+        editor.open_link_editor(window, cx);
+    });
+    frame(cx);
+    let input = editor.read_with(cx, |editor, _| {
+        editor.link_input.as_ref().unwrap().input.clone()
+    });
+    input.update(cx, |input, cx| {
+        input.set_text("https://example.com".into(), cx)
+    });
+    move_text_into(&fixture, &note, cx);
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.has_external())
+            || texts(&editor, cx) == ["First", "Budget"]
+    });
+    cx.simulate_keystrokes("enter");
+    assert!(body(&editor, cx).to_string().contains("example.com"));
+}
+
+#[gpui::test]
+fn a_right_click_menu_still_cuts_when_text_is_moved_in_while_it_is_open(cx: &mut TestAppContext) {
+    use crate::platform::context_menu::NativeMenu;
+    for native in [false, true] {
+        let (fixture, cx) = fixture(&mut *cx, vec![paragraph("alpha beta")]);
+        let editor = fixture.editor.clone();
+        block_on(editor.update(cx, |editor, _| editor.flush()))
+            .unwrap()
+            .unwrap();
+        let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+        select_text(&editor, "alpha", cx);
+        right_click(&editor, "alpha", cx);
+        let target = editor.read_with(cx, |editor, _| {
+            editor.text_menu.as_ref().unwrap().target.clone()
+        });
+        let open = native.then(|| {
+            editor.update(cx, |editor, _| editor.close_text_menu());
+            cx.update(|_, cx| NativeMenu::begin(cx))
+        });
+        move_text_into(&fixture, &note, cx);
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| editor.has_external())
+                || texts(&editor, cx) == ["alpha beta", "Budget"]
+        });
+        drop(open);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.choose_from_text_menu(&target, 0, window, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(texts(&editor, cx)[0], " beta", "native {native}");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("alpha".into())
+        );
+    }
+}
+
+#[gpui::test]
+fn a_cut_or_paste_over_the_whole_note_finishes_when_text_is_moved_in(cx: &mut TestAppContext) {
+    for cut in [true, false] {
+        let (fixture, cx) = fixture(&mut *cx, vec![paragraph("First")]);
+        let editor = fixture.editor.clone();
+        block_on(editor.update(cx, |editor, _| editor.flush()))
+            .unwrap()
+            .unwrap();
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| !editor.is_dirty())
+        });
+        let runtime = &fixture._runtime;
+        let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+        let open = runtime.open_session(note.clone(), Default::default());
+        let before = block_on(open.unwrap().receive()).unwrap().note.unwrap();
+        let mut moved = before.clone();
+        moved.observed_seq = None;
+        moved.updated_at = "2099-01-01T00:00:00.000Z".into();
+        moved.body = json!({"type": "doc", "content": [paragraph("First"), paragraph("Budget")]})
+            .to_string()
+            .into();
+        let after = moved.clone();
+        let expected = runtime.submit(move |services| async move {
+            services.expect_move(
+                &note.0,
+                (&before.updated_at, &before.body),
+                Some((&after.updated_at, &after.body)),
+            );
+            Ok(())
+        });
+        block_on(expected.unwrap().receive()).unwrap();
+        select_text(&editor, "First", cx);
+        frame(cx);
+        editor.update(cx, |editor, cx| {
+            let model = editor.model.as_mut().unwrap();
+            model.select(super::model::Selection {
+                anchor: 0,
+                head: model.document.units(),
+            });
+            if cut {
+                editor.copy(true, cx);
+            } else {
+                editor.paste("pasted".into(), None, false, cx);
+            }
+            editor.remote_revision(moved, cx);
+            assert!(editor.has_external(), "cut {cut}");
+        });
+        cx.run_until_parked();
+        assert_eq!(texts(&editor, cx), [if cut { "" } else { "pasted" }]);
+    }
+}
+
 type WatchResults =
     futures::channel::mpsc::Receiver<Result<desktop_runtime::DocumentWatchEvent, String>>;
 
@@ -6899,7 +7233,12 @@ fn unsaved_text_stays_the_warning_when_updates_also_stop(cx: &mut TestAppContext
     interrupt_reads(&fixture);
     type_x(&editor, cx);
     settle(cx, |cx| {
-        editor.read_with(cx, |editor, _| editor.has_failed_save())
+        editor.read_with(cx, |editor, _| {
+            matches!(
+                editor.lifecycle,
+                DocumentLifecycle::Loaded(SyncState::SaveError { .. })
+            )
+        })
     });
     let unsaved = notice(&editor, cx);
     editor.update_in(cx, |editor, window, cx| {
@@ -7348,5 +7687,17 @@ fn composing_a_slash_does_not_open_a_second_menu(cx: &mut TestAppContext) {
             editor, None, " /h", None, window, cx,
         );
         assert!(editor.mention.is_some() && editor.slash.is_none());
+    });
+}
+
+#[gpui::test]
+fn a_divider_at_the_start_of_a_numbered_item_opens(cx: &mut TestAppContext) {
+    let list = json!({"type": "orderedList", "attrs": {"start": 10}, "content": [
+        {"type": "listItem", "content": [{"type": "horizontalRule"}, paragraph("Below")]}
+    ]});
+    let (fixture, cx) = fixture(cx, vec![list]);
+    let editor = fixture.editor.clone();
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.layouts.len() == 2)
     });
 }

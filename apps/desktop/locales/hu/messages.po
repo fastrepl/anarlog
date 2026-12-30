@@ -1714,6 +1714,10 @@ msgstr "Nem sikerült elküldeni e-mailben a megbeszélés jegyzeteit."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Nem sikerült exportálni. Ellenőrizze az exportálás helyét a Beállításokban, és próbálja újra."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Nem sikerült létrehozni a PDF-et. Válassza a Markdown formátumot, és próbálja újra."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Nem sikerült betölteni a munkaterület tagjait."
@@ -5334,6 +5338,17 @@ msgstr "Automatikus hozzáadás leállítása"
 msgid "Stop listening"
 msgstr "Felvétel leállítása"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Felvétel leállítása"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Felvétel folytatása"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Felvétel leállítása a megbeszélés végén"
@@ -7292,7 +7307,7 @@ msgstr "{0} perccel előtte"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Az Anarlog {seconds} másodperc múlva leállítja a felvételt."
 
 #: src/workspace/automations/view.rs
@@ -9154,7 +9169,7 @@ msgstr "Új"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Az egyik elhagyott jegyzete nem lett mentve; az újrapróbáláshoz nyissa meg újra."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Egy résztvevő elutasította a felvételt. Az Anarlog leállította a felvételt."
 
 msgid "Account refresh: {error}"

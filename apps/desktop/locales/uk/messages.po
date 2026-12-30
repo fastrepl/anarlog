@@ -68,7 +68,7 @@ msgid "{0} minutes before start"
 msgstr "За {0} хв до початку"
 
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog припинить запис через {seconds} с."
 
 #. placeholder {0}: transferTarget?.email
@@ -348,7 +348,7 @@ msgstr "Нотатка в цій спільній папці вкладена н
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Нотатку, яку ви залишили, не збережено; відкрийте її знову, щоб повторити спробу."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Учасник відмовився від запису. Anarlog припинив запис."
 
 #: src/application/lifecycle.rs
@@ -2657,6 +2657,10 @@ msgstr "Не вдалося надіслати нотатки зустрічі �
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Не вдалося експортувати. Перевірте місце експорту в налаштуваннях і спробуйте ще раз."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Не вдалося створити PDF. Виберіть Markdown і спробуйте ще раз."
 
 #: src/workspace/open_note/brief.rs
 msgid "Could not format the pre-meeting brief"
@@ -9395,6 +9399,17 @@ msgstr "Припинити автододавання"
 #: src/sidebar/timeline/item.tsx
 msgid "Stop listening"
 msgstr "Зупинити запис"
+
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Зупинити запис"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Продовжити запис"
 
 msgid "Stop recording and finish saving before closing the window."
 msgstr "Зупиніть запис і дочекайтеся завершення збереження, перш ніж закривати вікно."

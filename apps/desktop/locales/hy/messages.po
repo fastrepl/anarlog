@@ -1706,6 +1706,10 @@ msgstr "Չհաջողվեց էլ. փոստով ուղարկել հանդիպմա�
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Չհաջողվեց արտահանել։ Ստուգեք արտահանման վայրը կարգավորումներում և նորից փորձեք։"
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Չհաջողվեց ստեղծել PDF-ը։ Ընտրեք Markdown և նորից փորձեք։"
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Չհաջողվեց բեռնել աշխատանքային տարածքի անդամներին։"
@@ -5326,6 +5330,17 @@ msgstr "Դադարեցնել ավտոմատ ավելացումը"
 msgid "Stop listening"
 msgstr "Դադարեցնել լսելը"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Ավարտել ձայնագրումը"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Վերսկսել ձայնագրումը"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Կանգնեցնել ձայնագրումը, երբ հանդիպումն ավարտվի"
@@ -6450,8 +6465,8 @@ msgstr "Այս ընդհանուր պանակի նշումներից մեկը չ�
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Նշումը, որից դուրս եկաք, չի պահվել. նորից բացեք այն՝ կրկին փորձելու համար։"
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Մասնակիցներից մեկը մերժել է ձայնագրումը։ Anarlog-ը դադարեցրել է լսելը։"
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Մասնակիցներից մեկը մերժել է ձայնագրումը։ Anarlog-ը կանգնեցրել է ձայնագրումը։"
 
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
@@ -11673,8 +11688,8 @@ msgstr "Սկսվելուց {0} րոպե առաջ"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog-ը կդադարեցնի լսելը {seconds} վայրկյանից։"
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog-ը կկանգնեցնի ձայնագրումը {seconds} վայրկյանից։"
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "{agent} was not found on this machine."

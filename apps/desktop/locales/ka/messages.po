@@ -1706,6 +1706,10 @@ msgstr "შეხვედრის ჩანიშვნები ელფო�
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "ექსპორტი ვერ მოხერხდა. შეამოწმეთ ექსპორტის ადგილი პარამეტრებში და სცადეთ ხელახლა."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF ვერ შეიქმნა. აირჩიეთ Markdown და სცადეთ ხელახლა."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "სამუშაო სივრცის წევრები ვერ ჩაიტვირთა."
@@ -5326,6 +5330,17 @@ msgstr "ავტომატური დამატების შეწყ�
 msgid "Stop listening"
 msgstr "მოსმენის შეწყვეტა"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "ჩაწერის შეწყვეტა"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "ჩაწერის გაგრძელება"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "ჩაწერის შეწყვეტა შეხვედრის დასრულებისას"
@@ -6450,8 +6465,8 @@ msgstr "ამ გაზიარებულ საქაღალდეში 
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "ჩანიშვნა, რომლიდანაც გახვედით, არ შენახულა; ხელახლა საცდელად ისევ გახსენით."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "მონაწილემ ჩაწერაზე უარი თქვა. Anarlog-მა მოსმენა შეწყვიტა."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "მონაწილემ ჩაწერაზე უარი თქვა. Anarlog-მა ჩაწერა შეწყვიტა."
 
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
@@ -11673,8 +11688,8 @@ msgstr "დაწყებამდე {0} წუთით ადრე"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog {seconds} წამში შეწყვეტს მოსმენას."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog {seconds} წამში შეწყვეტს ჩაწერას."
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "{agent} was not found on this machine."

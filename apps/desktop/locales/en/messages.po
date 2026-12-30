@@ -1721,6 +1721,10 @@ msgstr "Could not email the meeting notes."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Could not export. Check the export location in Settings and try again."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Could not create the PDF. Choose Markdown and try again."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Could not load workspace members."
@@ -5392,6 +5396,12 @@ msgstr "Stop auto-add"
 msgid "Stop listening"
 msgstr "Stop listening"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Stop recording"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Stop recording when the meeting ends"
@@ -7225,8 +7235,8 @@ msgid "Restarting in {0}s"
 msgstr "Restarting in {0}s"
 
 #: src/editor/transcript.rs
-msgid "Resume listening"
-msgstr "Resume listening"
+msgid "Resume recording"
+msgstr "Resume recording"
 
 #: src/chat/tools_view.rs
 msgid "Reverted"
@@ -7610,8 +7620,8 @@ msgstr "{0} minutes before start"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog will stop recording in {seconds} seconds."
 
 #: src/meeting/config.rs
 msgid "{0} The audio is saved, so you can transcribe it after the meeting."
@@ -7630,8 +7640,8 @@ msgid "Share meeting"
 msgstr "Share meeting"
 
 #: src/application/meeting_schedule.rs
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "A participant declined, so Anarlog stopped recording."
 
 #: src/application/account_refresh.rs
 msgid "Account refresh: {error}"

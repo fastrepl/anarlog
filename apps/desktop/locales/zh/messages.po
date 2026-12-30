@@ -1542,6 +1542,10 @@ msgstr "无法通过电子邮件发送会议记录。"
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "无法导出。检查“设置”中的导出位置，然后重试。"
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "无法创建 PDF。请选择 Markdown，然后重试。"
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "无法加载工作区成员。"
@@ -5027,6 +5031,12 @@ msgstr "停止自动添加"
 #: src/sidebar/timeline/item.tsx
 msgid "Stop listening"
 msgstr "停止聆听"
+
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "停止录音"
 
 #: src/chat/components/input/index.tsx
 msgid "Stop response"
@@ -8718,16 +8728,16 @@ msgid "Release {key} to finish"
 msgstr "松开 {key} 结束"
 
 #: src/editor/transcript.rs
-msgid "Resume listening"
-msgstr "继续聆听"
+msgid "Resume recording"
+msgstr "继续录音"
 
 #: src/application.rs
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "刚才离开的笔记未保存；重新打开即可重试。"
 
 #: src/meeting/schedule/capture.rs
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "有参会者拒绝录音。Anarlog 已停止聆听。"
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "有参会者拒绝录音。Anarlog 已停止录音。"
 
 #: src/application/account_refresh.rs
 msgid "Account refresh: {error}"
@@ -8746,8 +8756,8 @@ msgid "Anarlog retries at the next launch, or you can discard its unrecovered au
 msgstr "Anarlog 会在下次启动时重试，你也可以丢弃未恢复的音频。"
 
 #: src/meeting/schedule/auto_stop.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog 将在 {seconds} 秒后停止聆听。"
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog 将在 {seconds} 秒后停止录音。"
 
 #: src/meeting/automation/apps.rs
 msgid "Are you in a meeting?"

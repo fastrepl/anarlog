@@ -1706,6 +1706,10 @@ msgstr "Белешке са састанка нису могле да се по�
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Извоз није успео. Проверите локацију извоза у Подешавањима и покушајте поново."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF није могао да се направи. Изаберите Markdown и покушајте поново."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Чланови радног простора нису могли да се учитају."
@@ -5325,6 +5329,17 @@ msgstr "Заустави аутоматско додавање"
 #: src/sidebar/timeline/item.tsx
 msgid "Stop listening"
 msgstr "Заустави слушање"
+
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Заустави снимање"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Настави снимање"
 
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
@@ -8958,8 +8973,8 @@ msgstr "{0} мин пре почетка"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog ће престати да слуша за {seconds} с."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog ће зауставити снимање за {seconds} с."
 
 #: src/workspace/automations/view.rs
 msgid "When to generate"
@@ -9224,8 +9239,8 @@ msgstr "Дај звездицу на GitHub-у"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Белешка коју сте напустили није сачувана; поново је отворите да бисте покушали опет."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Један учесник је одбио снимање. Anarlog је престао да слуша."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Један учесник је одбио снимање. Anarlog је зауставио снимање."
 
 msgid "Account refresh: {error}"
 msgstr "Освежавање налога: {error}"

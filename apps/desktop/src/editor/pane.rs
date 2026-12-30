@@ -46,7 +46,7 @@ use super::{
 };
 use crate::{
     contracts::{EditorEvent, EditorInit, LaneContext},
-    platform::spellcheck::SpellChecker,
+    platform::{context_menu::NativeMenu, spellcheck::SpellChecker},
     product::trial::{KEY_REPEAT_DELAY, KEY_REPEAT_GAP},
     ui::{
         a11y::Accessible,
@@ -314,6 +314,7 @@ pub struct EditorPane {
     pending_reveal: Option<usize>,
     rows_changed: bool,
     clipboard_generation: u64,
+    clipboard_edits: Rc<()>,
     pub(super) external_generation: u64,
     in_flight_external_reload: Option<ExternalRevision>,
     pub(super) watch_cancel: CancellationToken,
@@ -662,6 +663,7 @@ impl EditorPane {
             pending_reveal: None,
             rows_changed: false,
             clipboard_generation: 0,
+            clipboard_edits: Rc::default(),
             external_generation: 0,
             in_flight_external_reload: None,
             watch_cancel: CancellationToken::new(),
@@ -1064,6 +1066,7 @@ impl EditorPane {
             pending_reveal: None,
             rows_changed: false,
             clipboard_generation: 0,
+            clipboard_edits: Rc::default(),
             external_generation: 0,
             in_flight_external_reload: None,
             watch_cancel,
@@ -2523,10 +2526,9 @@ impl EditorPane {
                             self.set_external_available_message();
                         }
                     } else if self.current_external().is_none()
-                        && !self.is_watch_stopped_message()
                         && !self.is_nested_too_deeply_message()
                     {
-                        self.message.clear();
+                        self.restore_message();
                     }
                 }
                 cx.emit(EditorEvent::Saved(effective_snapshot));
@@ -3283,7 +3285,7 @@ impl EditorPane {
             DocumentLifecycle::Loaded(SyncState::SaveError { external }) => {
                 let external = external.take();
                 self.enter(SyncState::Dirty { external });
-                self.message.clear();
+                self.restore_message();
                 self.publish_pending_composition(cx);
                 if let Some(journal) = &self.journal {
                     journal.retry();
@@ -3333,11 +3335,8 @@ impl EditorPane {
                     self.message = error;
                 }
             }
-        } else if !self.is_remotely_deleted() && !self.is_watch_stopped_message() {
-            match self.unsaved_warning.clone() {
-                Some(warning) => self.show_warning(warning),
-                None => self.message.clear(),
-            }
+        } else if !self.is_remotely_deleted() {
+            self.restore_message();
         }
         let Some(model) = &mut self.model else {
             return;
@@ -5274,6 +5273,7 @@ impl EditorPane {
         let source = self.init.document.id.0.clone();
         self.clipboard_generation += 1;
         let generation = self.clipboard_generation;
+        let edit = cut.then(|| self.clipboard_edits.clone());
         let job = cx
             .background_executor()
             .spawn(async move { clipboard::copy(&document, selection, &source) });
@@ -5317,6 +5317,7 @@ impl EditorPane {
                 }
                 cx.notify();
             });
+            drop(edit);
         })
         .detach();
     }
@@ -5341,6 +5342,7 @@ impl EditorPane {
         let source = model.document.original.clone();
         self.clipboard_generation += 1;
         let generation = self.clipboard_generation;
+        let edit = self.clipboard_edits.clone();
         let code = model
             .document
             .resolve(selection.head)
@@ -5358,6 +5360,7 @@ impl EditorPane {
                 let address = clipboard::web_address(&text)?;
                 clipboard::label_selected(&document, selection.range()).then_some(address)
             });
+            let mut mail_links = false;
             let slice = || {
                 if let Some(metadata) = metadata { return clipboard::parse_slice(&metadata, &destination); }
                 if rich
@@ -5365,7 +5368,9 @@ impl EditorPane {
                     && clipboard.get_text().is_ok_and(|current| current == text)
                     && let Ok(html) = clipboard.get().html()
                 {
-                    return super::html::parse(&html);
+                    let (document, mail) = super::html::parse_with_mail_links(&html)?;
+                    mail_links = mail;
+                    return Ok((document, true));
                 }
                 if text.len() > 1024 * 1024 { return Err("Paste exceeds the 1 MiB transaction limit".into()); }
                 let content: Vec<_> = text.split('\n').map(|line| serde_json::json!({
@@ -5375,7 +5380,7 @@ impl EditorPane {
                 Document::parse(serde_json::json!({"type":"doc","content":content}).to_string().into()).map(|document| (document, true))
             };
             slice().map(|(fragment, open)| match address {
-                Some(address) if clipboard::shows_only_address(&fragment, &address) => Prepared::Link(address),
+                Some(address) if !mail_links && clipboard::shows_only_address(&fragment, &address) => Prepared::Link(address),
                 _ => Prepared::Slice(fragment, open),
             })
         });
@@ -5396,6 +5401,7 @@ impl EditorPane {
                 this.edited(revision, result, cx);
                 this.typed(Some(revision), cx);
             });
+            drop(edit);
         }).detach();
     }
 
@@ -5665,6 +5671,16 @@ impl EditorPane {
         self.save_warning = Some(warning);
     }
 
+    fn restore_message(&mut self) {
+        if let Some(warning) = self.unsaved_warning.clone() {
+            self.show_warning(warning);
+        } else if !self.watch_stopped {
+            self.message.clear();
+        } else if !self.is_watch_stopped_message() {
+            self.warn_watch_stopped("");
+        }
+    }
+
     fn warn_watch_stopped(&mut self, error: &str) {
         self.warn_as(
             format!("{WATCH_STOPPED_PREFIX} {error}"),
@@ -5770,6 +5786,49 @@ impl EditorPane {
             || self.is_dirty()
             || self.link_input.is_some()
             || self.model.as_ref().is_some_and(EditorModel::composing)
+    }
+
+    fn can_append_move(&self, snapshot: &DocumentSnapshot, cx: &App) -> bool {
+        !self.is_dirty()
+            && self.brief_preview_base_model.is_none()
+            && self.link_input.is_none()
+            && self.text_menu.is_none()
+            && !NativeMenu::active(cx)
+            && Rc::strong_count(&self.clipboard_edits) == 1
+            && self.model.as_ref().is_some_and(|model| !model.composing())
+            && self
+                .journal
+                .as_ref()
+                .is_some_and(|journal| journal.wrote_move(snapshot))
+    }
+
+    fn append_move(
+        &mut self,
+        document: &Document,
+        snapshot: &DocumentSnapshot,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (Some(model), Some(journal)) = (&mut self.model, &self.journal) else {
+            return false;
+        };
+        let Some(blocks) = model.blocks_appended_in(document) else {
+            return false;
+        };
+        if !journal.adopt_move(snapshot.clone(), model.revision) {
+            return false;
+        }
+        model.append_to_every_version(&blocks);
+        let rows = self.list_count;
+        self.list_count = model.document.root.children.render_blocks();
+        let handles: Vec<_> = (rows..self.list_count)
+            .map(|index| self.block_attachment_focus(index, cx))
+            .collect();
+        self.list.splice_focusable(rows..rows, handles);
+        self.init.document = snapshot.clone();
+        self.pending_composition_publish = false;
+        self.enter(SyncState::Clean);
+        cx.notify();
+        true
     }
 
     fn set_deferred_external(&mut self, external: ExternalRevision) {
@@ -6021,7 +6080,7 @@ impl EditorPane {
                 return;
             }
             DocumentLifecycle::Loaded(SyncState::Clean | SyncState::ExternalUpdateDeferred(_)) => {
-                if self.defers_external_revision() {
+                if self.defers_external_revision() && !self.can_append_move(&snapshot, cx) {
                     let generation = self.next_external_generation();
                     self.enter(SyncState::ExternalUpdateDeferred(ExternalRevision {
                         generation,
@@ -6141,6 +6200,12 @@ impl EditorPane {
                     return;
                 }
                 if this.defers_external_revision() {
+                    if this.can_append_move(&snapshot, cx)
+                        && let Ok(document) = &parsed
+                        && this.append_move(document, &snapshot, cx)
+                    {
+                        return;
+                    }
                     this.set_deferred_external(ExternalRevision {
                         generation,
                         snapshot,
@@ -6175,9 +6240,7 @@ impl EditorPane {
                             this.pending_composition_publish = false;
                             this.projection.clear();
                             this.enter(SyncState::Clean);
-                            if !this.is_watch_stopped_message() {
-                                this.message.clear();
-                            }
+                            this.restore_message();
                         }
                         Some(RebaseOutcome::Stale) => {
                             if matches!(

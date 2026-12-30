@@ -1678,6 +1678,10 @@ msgstr "No se pudieron enviar por correo las notas de la reunión."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "No se pudo exportar. Comprueba la ubicación de exportación en Ajustes e inténtalo de nuevo."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "No se pudo crear el PDF. Elige Markdown e inténtalo de nuevo."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "No se pudieron cargar los miembros del espacio de trabajo."
@@ -5282,6 +5286,12 @@ msgstr "Detener adición automática"
 msgid "Stop listening"
 msgstr "Dejar de escuchar"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Dejar de grabar"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Detener la grabación cuando termine la reunión"
@@ -7466,7 +7476,7 @@ msgstr "Primero quita los adjuntos de esta nota de la copia de seguridad en la n
 
 #: src/editor/transcript.rs
 #: src/workspace/open_note.rs
-msgid "Resume listening"
+msgid "Resume recording"
 msgstr "Reanudar grabación"
 
 #: src/product/cloud/note_homes_view.rs
@@ -7513,8 +7523,8 @@ msgid "A note you left was not saved; reopen it to retry."
 msgstr "Una nota de la que saliste no se guardó; vuelve a abrirla para reintentarlo."
 
 #: src/meeting/schedule/capture.rs
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Un participante rechazó la grabación. Anarlog dejó de escuchar."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Un participante rechazó la grabación. Anarlog dejó de grabar."
 
 #: src/application/account_refresh.rs
 msgid "Account refresh: {error}"
@@ -7533,8 +7543,8 @@ msgid "Anarlog retries at the next launch, or you can discard its unrecovered au
 msgstr "Anarlog lo reintentará la próxima vez que se abra, o puedes descartar el audio no recuperado."
 
 #: src/meeting/schedule/auto_stop.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog dejará de escuchar en {seconds} s."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog dejará de grabar en {seconds} s."
 
 #: src/meeting/automation/apps.rs
 msgid "Are you in a meeting?"

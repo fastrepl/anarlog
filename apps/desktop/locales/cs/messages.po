@@ -1714,6 +1714,10 @@ msgstr "Poznámky ze schůzky se nepodařilo odeslat e-mailem."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Export se nezdařil. Zkontrolujte umístění exportů v Nastavení a zkuste to znovu."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF se nepodařilo vytvořit. Vyberte Markdown a zkuste to znovu."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Členy pracovního prostoru se nepodařilo načíst."
@@ -5286,6 +5290,17 @@ msgstr "Ukončit automatické přidávání"
 msgid "Stop listening"
 msgstr "Zastavit nahrávání"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Zastavit nahrávání"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Pokračovat v nahrávání"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Zastavit nahrávání po skončení schůzky"
@@ -6406,8 +6421,8 @@ msgstr "Některá poznámka v této sdílené složce je vnořená příliš hlu
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Poznámka, ze které jste odešli, se neuložila. Otevřete ji a zkuste to znovu."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Účastník odmítl nahrávání. Anarlog přestal poslouchat."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Účastník odmítl nahrávání. Anarlog přestal nahrávat."
 
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
@@ -11458,8 +11473,8 @@ msgstr "{0} min před začátkem"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog přestane poslouchat za {seconds} s."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog přestane nahrávat za {seconds} s."
 
 msgid "{agent} was not found on this machine."
 msgstr "{agent} nebyl v tomto počítači nalezen."

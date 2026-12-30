@@ -70,7 +70,7 @@ fn labels(notification: &Notification, locale: &str, now_unix: i64) -> Notificat
             .map(|seconds| {
                 crate::i18n::tf_for(
                     locale,
-                    "Anarlog will stop listening in {seconds} seconds.",
+                    "Anarlog will stop recording in {seconds} seconds.",
                     &[("seconds", &seconds.to_string())],
                 )
             })

@@ -1714,6 +1714,10 @@ msgstr "Kan de vergadernotities niet mailen."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Kan niet exporteren. Controleer de exportlocatie in Instellingen en probeer het opnieuw."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Kan de pdf niet maken. Kies Markdown en probeer het opnieuw."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Kan de leden van de werkruimte niet laden."
@@ -5322,6 +5326,12 @@ msgstr "Automatisch toevoegen stoppen"
 msgid "Stop listening"
 msgstr "Luisteren stoppen"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Opname stoppen"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Opname stoppen wanneer de vergadering eindigt"
@@ -6532,8 +6542,8 @@ msgstr "Nu transcriberen"
 
 #: src/editor/transcript.rs
 #: src/workspace/open_note.rs
-msgid "Resume listening"
-msgstr "Luisteren hervatten"
+msgid "Resume recording"
+msgstr "Opname hervatten"
 
 #: src/editor/transcript.rs
 msgid "Clear transcript"
@@ -9131,8 +9141,8 @@ msgid "A note you left was not saved; reopen it to retry."
 msgstr "Een notitie die je hebt verlaten, is niet opgeslagen; open die opnieuw om het nog eens te proberen."
 
 #: src/meeting/schedule/capture.rs
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Een deelnemer heeft de opname geweigerd. Anarlog is gestopt met luisteren."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Een deelnemer heeft de opname geweigerd. Anarlog is gestopt met opnemen."
 
 #: src/application/account_refresh.rs
 msgid "Account refresh: {error}"
@@ -9387,8 +9397,8 @@ msgstr "Is je vergadering afgelopen?"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Over {seconds} sec. stopt Anarlog met luisteren."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Over {seconds} sec. stopt Anarlog met opnemen."
 
 #: src/editor/transcript.rs
 msgid "Draft copied to clipboard"

@@ -1670,6 +1670,10 @@ msgstr "Impossible d'envoyer les notes de réunion par e-mail."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Impossible d'exporter. Vérifiez l'emplacement d'exportation dans les Réglages et réessayez."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Impossible de créer le PDF. Choisissez Markdown et réessayez."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Impossible de charger les membres de l'espace de travail."
@@ -5197,7 +5201,7 @@ msgstr "Passer à Pro"
 
 #: src/services/event-notification/index.ts
 msgid "Start recording"
-msgstr "Démarrer l'enregistrement"
+msgstr "Lancer l'enregistrement"
 
 #: src/main/empty.tsx
 msgid "Start Recording"
@@ -5273,6 +5277,12 @@ msgstr "Arrêter l'ajout automatique"
 #: src/sidebar/timeline/item.tsx
 msgid "Stop listening"
 msgstr "Arrêter l'écoute"
+
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Arrêter l'enregistrement"
 
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
@@ -7458,7 +7468,7 @@ msgstr "Retirez d'abord les pièces jointes de cette note de la sauvegarde cloud
 
 #: src/editor/transcript.rs
 #: src/workspace/open_note.rs
-msgid "Resume listening"
+msgid "Resume recording"
 msgstr "Enregistrer la suite"
 
 #: src/product/cloud/note_homes_view.rs
@@ -7505,8 +7515,8 @@ msgid "A note you left was not saved; reopen it to retry."
 msgstr "Une note que vous avez quittée n'a pas été enregistrée ; rouvrez-la pour réessayer."
 
 #: src/meeting/schedule/capture.rs
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Un participant a refusé l'enregistrement. Anarlog a arrêté l'écoute."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Un participant a refusé l'enregistrement. Anarlog a arrêté d'enregistrer."
 
 #: src/application/account_refresh.rs
 msgid "Account refresh: {error}"
@@ -7525,8 +7535,8 @@ msgid "Anarlog retries at the next launch, or you can discard its unrecovered au
 msgstr "Anarlog réessaiera au prochain lancement, ou vous pouvez supprimer l'audio non récupéré."
 
 #: src/meeting/schedule/auto_stop.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog arrêtera l'écoute dans {seconds} s."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog arrêtera l'enregistrement dans {seconds} s."
 
 #: src/meeting/automation/apps.rs
 msgid "Are you in a meeting?"

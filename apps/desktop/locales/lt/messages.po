@@ -1714,6 +1714,10 @@ msgstr "Nepavyko išsiųsti susitikimo užrašų el. paštu."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Nepavyko eksportuoti. Patikrinkite eksportavimo vietą nustatymuose ir bandykite dar kartą."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Nepavyko sukurti PDF. Pasirinkite Markdown ir bandykite dar kartą."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Nepavyko įkelti darbo srities narių."
@@ -5286,6 +5290,17 @@ msgstr "Stabdyti automatinį įtraukimą"
 msgid "Stop listening"
 msgstr "Nustoti klausytis"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Sustabdyti įrašymą"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Tęsti įrašymą"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Sustabdyti įrašymą susitikimui pasibaigus"
@@ -6429,7 +6444,7 @@ msgstr "Paleidžiama iš naujo po {0} sek."
 #: src/editor/transcript.rs
 #: src/meeting/floating.rs
 msgid "Recording without a transcript"
-msgstr "Įrašoma be transkripcijos"
+msgstr "Įrašas be transkripcijos"
 
 #: src/application/notifications.rs
 msgid "Recording saved without a transcript"
@@ -8916,8 +8931,8 @@ msgstr "Likus {0} min. iki pradžios"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "„Anarlog“ nustos klausytis po {seconds} sek."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "„Anarlog“ sustabdys įrašymą po {seconds} sek."
 
 #: src/workspace/automations/view.rs
 msgid "When to generate"
@@ -9182,8 +9197,8 @@ msgstr "Duoti žvaigždutę „GitHub“"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Užrašas, iš kurio išėjote, neišsaugotas; atidarykite jį iš naujo ir bandykite dar kartą."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Vienas dalyvis nesutiko su įrašymu. „Anarlog“ nustojo klausytis."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Vienas dalyvis nesutiko su įrašymu. „Anarlog“ sustabdė įrašymą."
 
 msgid "Account refresh: {error}"
 msgstr "Paskyros atnaujinimas: {error}"

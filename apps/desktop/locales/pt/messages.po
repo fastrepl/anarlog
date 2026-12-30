@@ -1697,6 +1697,10 @@ msgstr "Não foi possível enviar as notas da reunião por e-mail."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Não foi possível exportar. Confira o local de exportação em Configurações e tente de novo."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Não foi possível criar o PDF. Escolha Markdown e tente de novo."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Não foi possível carregar os membros do espaço de trabalho."
@@ -5301,6 +5305,12 @@ msgstr "Parar adição automática"
 msgid "Stop listening"
 msgstr "Parar de ouvir"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Parar de gravar"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Parar a gravação quando a reunião terminar"
@@ -7108,7 +7118,7 @@ msgid "Restarting in {0}s"
 msgstr "Reiniciando em {0} s"
 
 #: src/editor/transcript.rs
-msgid "Resume listening"
+msgid "Resume recording"
 msgstr "Retomar gravação"
 
 #: src/chat/tools_view.rs
@@ -7768,8 +7778,8 @@ msgstr "O Anarlog tenta de novo na próxima vez que for aberto, ou você pode de
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "O Anarlog vai parar de ouvir em {seconds} s."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "O Anarlog vai parar de gravar em {seconds} s."
 
 #: src/application.rs
 msgid "Close a note window or finish pending work before opening another."
@@ -7971,8 +7981,8 @@ msgid "show this note's folder"
 msgstr "mostrar a pasta desta nota"
 
 #: src/application/meeting_schedule.rs
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Um participante recusou a gravação. O Anarlog parou de ouvir."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Um participante recusou a gravação. O Anarlog parou de gravar."
 
 #: src/application/recording_reminder.rs
 msgid "Recording check timed out. Click Record to start manually."
@@ -13008,10 +13018,6 @@ msgstr "Anotações copiadas para a área de transferência"
 #: src/workspace/open_note.rs
 msgid "Select a note from your local library."
 msgstr "Selecione uma nota da sua biblioteca local."
-
-#: src/workspace/open_note.rs
-msgid "Start listening"
-msgstr "Começar a gravar"
 
 #: src/workspace/open_note.rs
 msgid "{title} copied to clipboard"

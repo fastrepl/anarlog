@@ -1714,6 +1714,10 @@ msgstr "Klarte ikkje å sende møtenotata på e-post."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Klarte ikkje å eksportere. Kontroller eksportplasseringa i Innstillingar, og prøv igjen."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Klarte ikkje å opprette PDF-fila. Vel Markdown, og prøv igjen."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Klarte ikkje å laste inn medlemmene i arbeidsområdet."
@@ -5286,6 +5290,17 @@ msgstr "Slutt å leggje til automatisk"
 msgid "Stop listening"
 msgstr "Slutt å lytte"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Stopp opptaket"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Hald fram med opptaket"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Stopp opptaket når møtet er slutt"
@@ -6410,8 +6425,8 @@ msgstr "Eit notat i denne delte mappa ligg for djupt i undermapper til å import
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Eit notat du gjekk ut av, blei ikkje lagra. Opne det igjen for å prøve på nytt."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Ein deltakar avslo opptaket. Anarlog har slutta å lytte."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Ein deltakar avslo opptaket. Anarlog har stoppa opptaket."
 
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
@@ -11681,8 +11696,8 @@ msgstr "{0} minutt før start"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog sluttar å lytte om {seconds} sekund."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog stoppar opptaket om {seconds} sekund."
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "{agent} was not found on this machine."

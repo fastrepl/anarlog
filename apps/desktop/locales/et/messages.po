@@ -1706,6 +1706,10 @@ msgstr "Koosoleku märkmeid ei saanud e-postiga saata."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Eksportida ei saanud. Kontrollige seadetes ekspordi asukohta ja proovige uuesti."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF-i ei saanud luua. Valige Markdown ja proovige uuesti."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Tööruumi liikmeid ei saanud laadida."
@@ -5278,6 +5282,17 @@ msgstr "Lõpeta automaatne lisamine"
 msgid "Stop listening"
 msgstr "Lõpeta kuulamine"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Lõpeta salvestamine"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Jätka salvestamist"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Lõpeta salvestamine, kui koosolek lõpeb"
@@ -6401,8 +6416,8 @@ msgid "A note you left was not saved; reopen it to retry."
 msgstr "Märget, mille juurest lahkusite, ei salvestatud. Uuesti proovimiseks avage see uuesti."
 
 #: src/meeting/schedule/capture.rs
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Üks osaleja keeldus salvestamisest. Anarlog lõpetas kuulamise."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Üks osaleja keeldus salvestamisest. Anarlog lõpetas salvestamise."
 
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
@@ -11563,8 +11578,8 @@ msgstr "{0} minutit enne algust"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog lõpetab kuulamise {seconds} sekundi pärast."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog lõpetab salvestamise {seconds} sekundi pärast."
 
 msgid "{agent} was not found on this machine."
 msgstr "Sellest arvutist ei leitud: {agent}."

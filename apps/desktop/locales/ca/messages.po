@@ -1714,6 +1714,10 @@ msgstr "No s'han pogut enviar les notes de la reunió per correu."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "No s'ha pogut exportar. Comprova la ubicació d'exportació a Configuració i torna-ho a provar."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "No s'ha pogut crear el PDF. Tria Markdown i torna-ho a provar."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "No s'han pogut carregar els membres de l'espai de treball."
@@ -5334,6 +5338,17 @@ msgstr "Deixa d'afegir automàticament"
 msgid "Stop listening"
 msgstr "Deixa d'escoltar"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Atura la gravació"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Reprèn la gravació"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Atura la gravació quan acabi la reunió"
@@ -7533,8 +7548,8 @@ msgstr "{0} minuts abans de l'inici"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "L'Anarlog deixarà d'escoltar d'aquí a {seconds} s."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "L'Anarlog aturarà la gravació d'aquí a {seconds} s."
 
 #: src/meeting/config.rs
 msgid "{0} The audio is saved, so you can transcribe it after the meeting."
@@ -7585,8 +7600,8 @@ msgstr "Una nota d'aquesta carpeta compartida és en un nivell massa profund per
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "No s'ha desat una nota de la qual has sortit; torna-la a obrir per reintentar-ho."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Un participant ha rebutjat la gravació. L'Anarlog ha deixat d'escoltar."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Un participant ha rebutjat la gravació. L'Anarlog ha deixat de gravar."
 
 #. Error or status message shown in Local settings.
 #: src/product/cloud/auth.rs
