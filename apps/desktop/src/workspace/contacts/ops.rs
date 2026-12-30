@@ -194,11 +194,7 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
             .await
             .map_err(failure)?;
             if let (Some(channel), Some(before)) = (channel, before) {
-                let mut after = before.clone();
-                after.labels.move_primary(&before.primary, &value);
-                if channel == Channel::Email {
-                    after.additional = db::normalize_additional_values(&value, after.additional);
-                }
+                let after = before.clone().replace_primary(channel, value);
                 save_entries(conn, channel, &id, &before, &after, now).await?;
             }
         }
@@ -343,16 +339,32 @@ pub struct Entries {
 }
 
 impl Entries {
-    pub fn new(primary: String, additional: Vec<String>, mut labels: Labels) -> Self {
-        labels.retain(&primary, &additional);
-        Self {
-            primary,
-            additional,
-            labels,
+    fn has_additional(&self, value: &str) -> bool {
+        self.additional
+            .iter()
+            .any(|stored| same_value(stored, value))
+    }
+
+    fn drop_unused_labels(&mut self) {
+        self.labels.retain(&self.primary, &self.additional);
+    }
+
+    fn replace_primary(mut self, channel: Channel, value: String) -> Self {
+        self.drop_unused_labels();
+        let from_is_additional = self.has_additional(&self.primary);
+        self.labels
+            .move_primary(&self.primary, &value, from_is_additional);
+        self.primary = value;
+        if channel == Channel::Email {
+            self.additional =
+                anlg_db_app::normalize_additional_values(&self.primary, self.additional);
         }
+        self.drop_unused_labels();
+        self
     }
 
     fn change(mut self, change: &EntryChange) -> Self {
+        self.drop_unused_labels();
         match change {
             EntryChange::Value {
                 replaced,
@@ -373,30 +385,21 @@ impl Entries {
                 }
                 self.additional =
                     anlg_db_app::normalize_additional_values(&self.primary, self.additional);
-                if label.is_some()
-                    && self
-                        .additional
-                        .iter()
-                        .any(|stored| same_value(stored, value))
-                {
+                if label.is_some() && self.has_additional(value) {
                     self.labels.set_additional(value, label.as_deref());
                 }
-                self.labels.retain(&self.primary, &self.additional);
+                self.drop_unused_labels();
             }
-            EntryChange::Label {
-                value: Some(value),
-                label,
-            } => self.labels.set_additional(value, label.as_deref()),
-            EntryChange::Label { value: None, label } => {
-                if !self
-                    .additional
-                    .iter()
-                    .any(|stored| same_value(stored, &self.primary))
-                {
-                    self.labels.set_additional(&self.primary, None);
+            EntryChange::Label { value, label } => {
+                self.labels.set_additional(value, label.as_deref())
+            }
+            EntryChange::PrimaryLabel { value, label } if *value == self.primary => {
+                if !self.has_additional(value) {
+                    self.labels.set_additional(value, None);
                 }
-                self.labels.set_primary(&self.primary, label.as_deref())
+                self.labels.set_primary(value, label.as_deref())
             }
+            EntryChange::PrimaryLabel { .. } => {}
         }
         self
     }
@@ -417,7 +420,11 @@ enum EntryChange {
         label: Option<String>,
     },
     Label {
-        value: Option<String>,
+        value: String,
+        label: Option<String>,
+    },
+    PrimaryLabel {
+        value: String,
         label: Option<String>,
     },
 }
@@ -507,16 +514,21 @@ impl EntryRows {
         label: Option<String>,
     ) -> Result<Entries> {
         self.clear_gone(&entries.additional);
-        let value = row
-            .map(|row| {
-                self.stored
+        let change = match row {
+            Some(row) => EntryChange::Label {
+                value: self
+                    .stored
                     .get(&row)
                     .filter(|stored| !stored.is_empty())
                     .cloned()
-                    .ok_or(ServiceError::Conflict)
-            })
-            .transpose()?;
-        let change = EntryChange::Label { value, label };
+                    .ok_or(ServiceError::Conflict)?,
+                label,
+            },
+            None => EntryChange::PrimaryLabel {
+                value: entries.primary.clone(),
+                label,
+            },
+        };
         let entries = entries.change(&change);
         self.saving = Some((self.stored.clone(), change));
         Ok(entries)
@@ -539,21 +551,21 @@ impl EntryRows {
 }
 
 fn same_value(left: &str, right: &str) -> bool {
-    left.to_lowercase() == right.to_lowercase()
+    left.trim().to_lowercase() == right.trim().to_lowercase()
 }
 
 fn entries_from_metadata(channel: Channel, primary: String, metadata_json: &str) -> Entries {
     let metadata = serde_json::from_str::<Value>(metadata_json).unwrap_or_default();
-    Entries::new(
+    Entries {
         primary,
-        metadata[channel.additional_key()]
+        additional: metadata[channel.additional_key()]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|value| value.as_str().map(str::to_owned))
             .collect(),
-        serde_json::from_value(metadata[channel.labels_key()].clone()).unwrap_or_default(),
-    )
+        labels: serde_json::from_value(metadata[channel.labels_key()].clone()).unwrap_or_default(),
+    }
 }
 
 async fn stored_entries(
@@ -617,8 +629,9 @@ async fn save_entries(
     Ok(())
 }
 
-fn merge_entries(primary: &Entries, other: &Entries) -> Entries {
-    let mut merged = primary.clone();
+fn merge_entries(mut merged: Entries, mut other: Entries) -> Entries {
+    merged.drop_unused_labels();
+    other.drop_unused_labels();
     if merged.primary.trim().is_empty() {
         merged.primary = other.primary.clone();
         if let Some(label) = other.labels.primary(&other.primary) {
@@ -632,11 +645,11 @@ fn merge_entries(primary: &Entries, other: &Entries) -> Entries {
             merged.labels.set_additional(&other.primary, Some(label));
         }
     }
-    merged.additional.extend(other.additional.iter().cloned());
+    merged.additional.extend(other.additional);
     merged.additional =
         anlg_db_app::normalize_additional_values(&merged.primary, merged.additional);
     merged.labels.merge(&other.labels);
-    merged.labels.retain(&merged.primary, &merged.additional);
+    merged.drop_unused_labels();
     merged
 }
 
@@ -694,7 +707,7 @@ async fn merge(
     .map(|(channel, primary_value, other_value)| {
         let before = entries_from_metadata(channel, primary_value.clone(), &primary.metadata_json);
         let other = entries_from_metadata(channel, other_value.clone(), &other.metadata_json);
-        let merged = merge_entries(&before, &other);
+        let merged = merge_entries(before.clone(), other);
         entries_metadata(channel, &before, &merged).map(|changes| {
             metadata.extend(changes);
             merged.primary
@@ -1136,6 +1149,136 @@ mod tests {
                 .await,
                 r#"{"additionalEmails":["b@x.com","gone@x.com"]}"#
             );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn an_address_added_again_after_an_older_version_removed_it_has_no_label() {
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            sql(
+                &runtime,
+                r#"INSERT INTO humans (id, email, metadata_json) VALUES ('h', 'a@x.com', '{"emailLabels":{"additional":{"b@x.com":"work","c@x.com":"work"}}}')"#,
+            )
+            .await;
+            apply(
+                &runtime,
+                Write::Entry {
+                    id: "h".into(),
+                    channel: Channel::Email,
+                    row: 1,
+                    value: "b@x.com".into(),
+                    label: None,
+                    wanted: Vec::new(),
+                    rows: Default::default(),
+                },
+            )
+            .await;
+            assert_eq!(
+                sql(&runtime, "SELECT metadata_json AS value FROM humans").await,
+                r#"{"additionalEmails":["b@x.com"]}"#
+            );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn a_label_from_the_extra_list_follows_edits_to_the_primary() {
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            for statement in [
+                r#"INSERT INTO humans (id, email, phone, metadata_json) VALUES ('a', 'a@x.com', '2065550142', '{"additionalEmails":["b@x.com"],"emailLabels":{"additional":{"b@x.com":"work"}},"additionalPhones":["1"],"phoneLabels":{"additional":{"1":"home"}}}')"#,
+                r#"INSERT INTO humans (id, phone, metadata_json) VALUES ('b', '2065550142', '{"phoneLabels":{"primary":{"value":"2065550142","label":"mobile"}}}')"#,
+            ] {
+                sql(&runtime, statement).await;
+            }
+            apply(
+                &runtime,
+                Write::Merge {
+                    selected: "a".into(),
+                    duplicate: "b".into(),
+                },
+            )
+            .await;
+            for (field, value) in [
+                (Field::Email, "b@x.com"),
+                (Field::Email, "c@x.com"),
+                (Field::Phone, "206-555-0142"),
+            ] {
+                apply(
+                    &runtime,
+                    Write::UpdateHuman {
+                        id: "a".into(),
+                        field,
+                        value: value.into(),
+                    },
+                )
+                .await;
+            }
+            assert_eq!(
+                sql(&runtime, "SELECT json_extract(metadata_json, '$.emailLabels') || json_extract(metadata_json, '$.phoneLabels') AS value FROM humans WHERE id = 'a'").await,
+                r#"{"primary":{"value":"c@x.com","label":"work"}}{"primary":{"value":"206-555-0142","label":"mobile"},"additional":{"1":"home"}}"#
+            );
+
+            sql(
+                &runtime,
+                r#"UPDATE humans SET phone = '1', metadata_json = '{"additionalPhones":["1"],"phoneLabels":{"additional":{"1":"home"}}}' WHERE id = 'a'"#,
+            )
+            .await;
+            apply(
+                &runtime,
+                Write::UpdateHuman {
+                    id: "a".into(),
+                    field: Field::Phone,
+                    value: "12".into(),
+                },
+            )
+            .await;
+            assert_eq!(
+                sql(&runtime, "SELECT json_extract(metadata_json, '$.phoneLabels') AS value FROM humans WHERE id = 'a'").await,
+                r#"{"additional":{"1":"home"}}"#
+            );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn a_saved_primary_label_is_not_shown_on_the_address_that_replaced_it() {
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            sql(
+                &runtime,
+                "INSERT INTO humans (id, email) VALUES ('h', 'a@x.com')",
+            )
+            .await;
+            let rows = Arc::new(Mutex::new(EntryRows::default()));
+            let shown = |email: &str| {
+                rows.lock()
+                    .unwrap()
+                    .show_saved(Entries {
+                        primary: email.into(),
+                        ..Entries::default()
+                    })
+                    .labels
+                    .primary(email)
+                    .map(str::to_owned)
+            };
+            for (email, expected) in [("a@x.com", Some("work")), ("b@x.com", None)] {
+                apply(
+                    &runtime,
+                    Write::EntryLabel {
+                        id: "h".into(),
+                        channel: Channel::Email,
+                        primary: "a@x.com".into(),
+                        row: None,
+                        label: Some("work".into()),
+                        rows: rows.clone(),
+                    },
+                )
+                .await;
+                assert_eq!(shown(email).as_deref(), expected);
+            }
             runtime.shutdown().await.unwrap();
         });
     }

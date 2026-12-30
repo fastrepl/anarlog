@@ -87,9 +87,15 @@ impl Labels {
             });
     }
 
-    pub fn move_primary(&mut self, from: &str, to: &str) {
-        if let Some(primary) = self.primary.as_mut().filter(|label| label.value == from) {
-            primary.value = to.to_owned();
+    pub fn move_primary(&mut self, from: &str, to: &str, from_is_additional: bool) {
+        match &mut self.primary {
+            Some(primary) if primary.value == from => primary.value = to.to_owned(),
+            _ if from_is_additional => {}
+            _ => {
+                if let Some(label) = self.additional(from).map(str::to_owned) {
+                    self.set_primary(to, Some(&label));
+                }
+            }
         }
     }
 

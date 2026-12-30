@@ -438,15 +438,15 @@ impl Contacts {
             .iter_mut()
             .find(|human| human.id == id)
         {
-            let entries = rows.show_saved(Entries::new(
-                human.primary(channel).to_string(),
-                human
+            let entries = rows.show_saved(Entries {
+                primary: human.primary(channel).to_string(),
+                additional: human
                     .additional(channel)
                     .iter()
                     .map(ToString::to_string)
                     .collect(),
-                human.labels(channel).clone(),
-            ));
+                labels: human.labels(channel).clone(),
+            });
             human.set_additional(
                 channel,
                 entries.additional.into_iter().map(Into::into).collect(),
