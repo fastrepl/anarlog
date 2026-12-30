@@ -2014,6 +2014,7 @@ impl EditorPane {
             vec![current.clone()]
         };
         let before = model.revision;
+        let document = model.document.clone();
         let mut mappings = Vec::new();
         let result = model.transaction(|model| {
             ranges.iter().rev().try_for_each(|range| {
@@ -2023,8 +2024,12 @@ impl EditorPane {
             })
         });
         if result.is_ok() && self.comment_root.is_some() {
-            self.comment_anchors =
-                remap_anchors_through_replacements(&self.comment_anchors, &mappings);
+            self.comment_anchors = remap_anchors_through_replacements(
+                &self.comment_anchors,
+                &document,
+                &mappings,
+                replacement,
+            );
             self.comment_root = Some(model.document.root.clone());
         }
         self.edited(before, result, cx);

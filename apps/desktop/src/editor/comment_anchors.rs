@@ -1,6 +1,7 @@
 use std::{cell::LazyCell, collections::HashMap, ops::Range, sync::Arc};
 
 use super::{
+    clipboard::text_for_range,
     document::{Document, NodeId, NodeRef},
     model::Mapping,
     sequence::{Measured, Sequence},
@@ -576,16 +577,47 @@ pub fn remap_anchors_through_mapping(
 
 pub fn remap_anchors_through_replacements(
     anchors: &[ResolvedCommentAnchor],
+    document: &Document,
     mappings: &[Mapping],
+    replacement: &str,
 ) -> Vec<ResolvedCommentAnchor> {
+    let map = |anchor: Range<usize>, mapping: &Mapping| {
+        let old = &mapping.old;
+        if anchor.start > old.end || anchor.end < old.start {
+            return mapping.map_anchor(anchor);
+        }
+        let was = text_for_range(document, old.clone()).unwrap_or_default();
+        let shared_start = |end: usize| {
+            shared_bytes(
+                was[..was.len() - end].chars(),
+                replacement[..replacement.len() - end].chars(),
+            )
+        };
+        let shared_end = |start: usize| {
+            shared_bytes(
+                was[start..].chars().rev(),
+                replacement[start..].chars().rev(),
+            )
+        };
+        let (prefix, suffix) = if anchor.end <= old.end {
+            let prefix = shared_start(0);
+            (prefix, shared_end(prefix))
+        } else {
+            let suffix = shared_end(0);
+            (shared_start(suffix), suffix)
+        };
+        let [prefix, suffix] =
+            [&was[..prefix], &was[was.len() - suffix..]].map(|kept| kept.encode_utf16().count());
+        Mapping {
+            old: old.start + prefix..old.end - suffix,
+            inserted: mapping.inserted.saturating_sub(prefix + suffix),
+        }
+        .map_anchor(anchor)
+    };
     anchors
         .iter()
         .filter_map(|anchor| {
-            let range = mappings
-                .iter()
-                .try_fold(anchor.from..anchor.to, |range, mapping| {
-                    mapping.map_anchor(range)
-                })?;
+            let range = mappings.iter().try_fold(anchor.from..anchor.to, map)?;
             Some(ResolvedCommentAnchor {
                 comment_id: anchor.comment_id.clone(),
                 from: range.start,
