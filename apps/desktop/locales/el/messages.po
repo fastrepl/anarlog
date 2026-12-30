@@ -11553,8 +11553,8 @@ msgid "The new transcript is ready, but it isn't clear where these people speak:
 msgstr "Η νέα μεταγραφή είναι έτοιμη, αλλά δεν είναι σαφές πού μιλούν αυτά τα άτομα:"
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "The new transcript is ready, but some names you added can't be matched to it."
-msgstr "Η νέα μεταγραφή είναι έτοιμη, αλλά ορισμένα ονόματα που προσθέσατε δεν μπορούν να αντιστοιχιστούν σε αυτήν."
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "Η νέα μεταγραφή είναι έτοιμη, αλλά το Anarlog δεν μπόρεσε να διαβάσει ένα μέρος της αρχικής."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "If you replace the original, you may need to add speaker names again."

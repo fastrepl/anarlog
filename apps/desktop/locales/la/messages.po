@@ -11378,8 +11378,8 @@ msgid "The new transcript is ready, but it isn't clear where these people speak:
 msgstr "Novum transcriptum paratum est, sed non liquet ubi hi homines loquantur:"
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "The new transcript is ready, but some names you added can't be matched to it."
-msgstr "Novum transcriptum paratum est, sed quaedam nomina a te addita cum eo coniungi non possunt."
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "Novum transcriptum paratum est, sed Anarlog partem primi transcripti legere non potuit."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "If you replace the original, you may need to add speaker names again."

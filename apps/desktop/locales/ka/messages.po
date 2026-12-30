@@ -11776,8 +11776,8 @@ msgid "The new transcript is ready, but it isn't clear where these people speak:
 msgstr "ახალი ტრანსკრიპტი მზადაა, მაგრამ გაურკვეველია, სად საუბრობენ ეს ადამიანები:"
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "The new transcript is ready, but some names you added can't be matched to it."
-msgstr "ახალი ტრანსკრიპტი მზადაა, მაგრამ თქვენი დამატებული ზოგიერთი სახელის მასთან დაკავშირება ვერ ხერხდება."
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "ახალი ტრანსკრიპტი მზადაა, მაგრამ Anarlog-მა თავდაპირველის ნაწილი ვერ წაიკითხა."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "If you replace the original, you may need to add speaker names again."

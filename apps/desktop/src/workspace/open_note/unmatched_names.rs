@@ -150,7 +150,7 @@ impl NoteView {
         let title = i18n::t_resolved("Replace the original transcript?", cx);
         let reason = i18n::t(
             if names.is_empty() {
-                "The new transcript is ready, but some names you added can't be matched to it."
+                "The new transcript is ready, but Anarlog couldn't read part of the original."
             } else {
                 "The new transcript is ready, but it isn't clear where these people speak:"
             },

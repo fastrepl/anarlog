@@ -11545,8 +11545,8 @@ msgid "The new transcript is ready, but it isn't clear where these people speak:
 msgstr "Стенограммаи нав омода аст, аммо маълум нест, ки ин одамон дар куҷо гап мезананд:"
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "The new transcript is ready, but some names you added can't be matched to it."
-msgstr "Стенограммаи нав омода аст, аммо баъзе номҳои иловакардаи шуморо бо он мувофиқ кардан имконнопазир аст."
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "Стенограммаи нав омода аст, аммо Anarlog як қисми нусхаи аслиро хонда натавонист."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "If you replace the original, you may need to add speaker names again."

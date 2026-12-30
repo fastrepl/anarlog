@@ -11784,8 +11784,8 @@ msgid "The new transcript is ready, but it isn't clear where these people speak:
 msgstr "Шинээр буулгасан бичвэр бэлэн болсон ч эдгээр хүн хаана ярьж байгаа нь тодорхойгүй байна:"
 
 #: src/workspace/open_note/unmatched_names.rs
-msgid "The new transcript is ready, but some names you added can't be matched to it."
-msgstr "Шинээр буулгасан бичвэр бэлэн болсон ч таны нэмсэн зарим нэрийг түүнтэй тааруулах боломжгүй байна."
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "Шинээр буулгасан бичвэр бэлэн болсон ч Anarlog эх хувийн зарим хэсгийг уншиж чадсангүй."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "If you replace the original, you may need to add speaker names again."
