@@ -59,6 +59,12 @@ struct Composition {
     before: Checkpoint,
     range: Range<usize>,
     bytes: usize,
+    replaced: bool,
+}
+
+struct ErasedComposition {
+    composition: Composition,
+    revision: u64,
 }
 
 #[derive(Clone)]
@@ -111,6 +117,7 @@ pub struct EditorModel {
     redo: Vec<HistoryEntry>,
     history_bytes: usize,
     composition: Option<Composition>,
+    erased_composition: Option<ErasedComposition>,
     batch_cost: Option<usize>,
     last_input_rule: Option<InputRuleUndo>,
     typing: Option<Typing>,
@@ -132,6 +139,7 @@ impl EditorModel {
             redo: Vec::new(),
             history_bytes: 0,
             composition: None,
+            erased_composition: None,
             batch_cost: None,
             last_input_rule: None,
             typing: None,
@@ -243,6 +251,7 @@ impl EditorModel {
         self.stored_marks = None;
         self.last_input_rule = None;
         self.typing = None;
+        self.erased_composition = None;
     }
 
     pub fn edit_at(
@@ -487,10 +496,12 @@ impl EditorModel {
 
     pub fn type_text(&mut self, range: Range<usize>, text: &str) -> EditResult<()> {
         self.ensure_editable()?;
+        self.resume_erased_composition(&range);
         if self.apply_input_rule(&range, text) {
             return Ok(());
         }
         self.replace(range, text)
+            .inspect_err(|_| self.end_erased_composition())
     }
 
     pub fn type_text_at(
@@ -500,6 +511,7 @@ impl EditorModel {
         now: Instant,
     ) -> EditResult<()> {
         self.ensure_editable()?;
+        self.resume_erased_composition(&range);
         let previous = self.typing.take();
         if self.apply_input_rule(&range, text) {
             return Ok(());
@@ -513,7 +525,9 @@ impl EditorModel {
                 typing.revision == self.revision && now.duration_since(typing.at) < TYPING_PAUSE
             });
         self.joining_bytes = joins.then_some(text.len());
-        let result = self.replace(range, text);
+        let result = self
+            .replace(range, text)
+            .inspect_err(|_| self.end_erased_composition());
         self.joining_bytes = None;
         if typed && result.is_ok() {
             self.typing = Some(Typing {
@@ -1445,16 +1459,22 @@ impl EditorModel {
         }
         utf8(text, selected.start)?;
         utf8(text, selected.end)?;
-        let new_composition = self.composition.is_none();
-        if new_composition && text.is_empty() && !replaces {
+        self.ensure_editable()?;
+        if self.composition.is_none() && text.is_empty() && !replaces {
             return Ok(());
         }
+        self.resume_erased_composition(&replacement);
+        let new_composition = self.composition.is_none();
         if new_composition {
             self.composition = Some(Composition {
                 before: self.checkpoint(),
                 range: replacement.clone(),
                 bytes: 0,
+                replaced: !replacement.is_empty(),
             });
+        } else if let Some(composition) = &mut self.composition {
+            composition.replaced |= replacement.start < composition.range.start
+                || replacement.end > composition.range.end;
         }
         let mut start = 0;
         if let Err(error) = self.transaction(|model| {
@@ -1463,6 +1483,8 @@ impl EditorModel {
         }) {
             if new_composition {
                 self.composition = None;
+            } else {
+                self.end_erased_composition();
             }
             return Err(error);
         }
@@ -1475,10 +1497,41 @@ impl EditorModel {
             anchor: start + selected.start,
             head: start + selected.end,
         };
+        self.end_erased_composition();
         Ok(())
     }
 
+    fn end_erased_composition(&mut self) {
+        if let Some(composition) = self
+            .composition
+            .take_if(|composition| composition.range.is_empty())
+        {
+            if composition.replaced {
+                self.push_history(composition.before.clone(), composition.bytes.max(2048));
+            }
+            self.erased_composition = Some(ErasedComposition {
+                composition,
+                revision: self.revision,
+            });
+        }
+    }
+
+    fn resume_erased_composition(&mut self, range: &Range<usize>) {
+        if let Some(erased) = self.erased_composition.take()
+            && erased.revision == self.revision
+            && erased.composition.range == *range
+        {
+            if erased.composition.replaced
+                && let Some(entry) = self.undo.pop_back()
+            {
+                self.history_bytes -= entry.bytes;
+            }
+            self.composition = Some(erased.composition);
+        }
+    }
+
     pub fn commit_composition(&mut self) {
+        self.erased_composition = None;
         if let Some(composition) = self.composition.take() {
             self.push_history(composition.before, composition.bytes.max(2048));
         }

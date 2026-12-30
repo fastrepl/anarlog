@@ -1479,12 +1479,15 @@ impl WorkspaceView {
         self.set_status((text, problem.locale), cx);
     }
 
-    fn reload_events(&mut self, cx: &mut Context<Self>) {
-        self.events_cancel.cancel();
-        self.events_cancel = CancellationToken::new();
-        self.events_loaded = Some(std::time::Instant::now());
+    fn reload_events(&mut self, cx: &mut Context<Self>) -> Task<bool> {
+        let cancel = CancellationToken::new();
         let today = self.library.read(cx).today();
-        let reply = super::timeline::load_events(&self.runtime, self.events_cancel.clone(), today);
+        let reply = super::timeline::load_events(&self.runtime, cancel.clone(), today);
+        if matches!(reply, Err(ServiceError::Busy)) {
+            return Task::ready(false);
+        }
+        std::mem::replace(&mut self.events_cancel, cancel).cancel();
+        self.events_loaded = Some(std::time::Instant::now());
         cx.spawn(async move |this, cx| {
             let result = match reply {
                 Ok(reply) => reply.receive().await,
@@ -1494,11 +1497,11 @@ impl WorkspaceView {
                 Ok(events) => this
                     .library
                     .update(cx, |library, cx| library.set_events(events, cx)),
-                Err(desktop_runtime::ServiceError::Cancelled) => {}
+                Err(ServiceError::Cancelled | ServiceError::Closed) => {}
                 Err(error) => this.report_load_failure("Calendar", &error, cx),
             });
+            true
         })
-        .detach();
     }
 
     fn watch_events(&mut self, cx: &mut Context<Self>) {
@@ -1508,7 +1511,8 @@ impl WorkspaceView {
         }
         let cancel = self.watch_cancel.child_token();
         self.events_watch = Some((cancel.clone(), today));
-        let reply = super::timeline::watch_events(&self.runtime, today);
+        let runtime = self.runtime.clone();
+        let reply = super::timeline::watch_events(&runtime);
         cx.spawn(async move |this, cx| {
             let watch = match reply {
                 Ok(reply) => reply.receive().await,
@@ -1525,10 +1529,21 @@ impl WorkspaceView {
             };
             loop {
                 watch.snapshots.borrow_and_update();
-                if cancel.is_cancelled()
-                    || this.update(cx, |this, cx| this.reload_events(cx)).is_err()
-                    || watch.terminal_error().is_some()
+                if cancel.is_cancelled() {
+                    break;
+                }
+                let Ok(reload) = this.update(cx, |this, cx| this.reload_events(cx)) else {
+                    break;
+                };
+                if !reload.await
+                    && matches!(
+                        cancel.run_until_cancelled(runtime.queue_space()).await,
+                        Some(Ok(()))
+                    )
                 {
+                    continue;
+                }
+                if watch.terminal_error().is_some() {
                     break;
                 }
                 match select(
@@ -1566,7 +1581,7 @@ impl WorkspaceView {
                     if this.events_loaded.is_some_and(|loaded| {
                         loaded.elapsed() > std::time::Duration::from_secs(1800)
                     }) {
-                        this.reload_events(cx);
+                        this.reload_events(cx).detach();
                     }
                     this.note.update(cx, |note, cx| note.follow_day(cx));
                     this.library.update(cx, |library, cx| library.tick(cx))

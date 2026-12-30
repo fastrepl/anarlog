@@ -7570,8 +7570,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "問題が発生しました。保存されていないテキストをコピーしてから、Anarlogを再起動してください。"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "このノートの更新が止まりました。保存されていないテキストをコピーしてから、Anarlogを再起動してください。"
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "このノートの更新が止まりました。ノートを離れる前に、本文をすべて他のアプリにコピーしてください。"
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11508,3 +11508,7 @@ msgstr "「音声」で「AI」のOpenRouterキーを共用できるのは、接
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT管理者によってGoogle Antigravityがオフにされています。"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "リンク"

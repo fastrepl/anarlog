@@ -9342,8 +9342,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Нешто тргна наопаку. Копирајте го незачуваниот текст, а потоа рестартирајте го Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Оваа белешка престана да се ажурира. Копирајте го незачуваниот текст, а потоа рестартирајте го Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Оваа белешка престана да се ажурира. Копирајте го целиот текст во друга апликација пред да излезете од белешката."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11539,3 +11539,11 @@ msgstr "„Глас“ го споделува клучот за OpenRouter од
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Вашиот ИТ-администратор го исклучи Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Врска"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Прикажи помалку"

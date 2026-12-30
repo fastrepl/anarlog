@@ -727,6 +727,265 @@ fn html_clipboard_entities_nested_lists_grid_and_unsafe_schemes() {
 }
 
 #[test]
+fn pasted_icons_and_mail_links_leave_the_text_around_them() {
+    let runs = |html: &str| {
+        super::html::parse(html).map(|(document, _)| marked_runs(&document.root.value()))
+    };
+    let mut editor = model("one two");
+    let original = editor.document.root.value();
+    editor.select(Selection { anchor: 5, head: 8 });
+    let (fragment, open) = super::html::parse(
+        "<p>안녕 <svg viewBox='0 0 9 9'><path d='M1 1h7' fill='url(#b)'/></svg><a href='https://example.com'>site \
+         <svg aria-hidden='true' role='img'><title>opens</title><use href='#icon'/></svg></a>, \
+         <a href='mailto:avery@example.com' style='text-decoration:underline'>Avery <b>🎉</b></a></p>",
+    )
+    .unwrap();
+    editor.insert_slice(fragment, open).unwrap();
+    let pasted = editor.document.root.value();
+    assert_eq!(
+        marked_runs(&pasted),
+        ["one ", "안녕 ", "site <link>", ", Avery ", "🎉<bold>"]
+    );
+    editor.undo().unwrap();
+    assert_eq!(editor.document.root.value(), original);
+    editor.redo().unwrap();
+    assert_eq!(editor.document.root.value(), pasted);
+    assert_eq!(
+        runs("<div><svg aria-hidden='true'><path/></svg></div><p>card</p>").unwrap(),
+        ["card"]
+    );
+
+    for refused in [
+        "<svg aria-hidden='true'><path/></svg>",
+        "<a href='mailto:avery@example.com'></a>",
+        "<p>a</p><svg><path/></svg><p>b</p>",
+        "<p>a<br><svg><path/></svg></p>",
+        "<table><tr><td>a</td><td><svg aria-hidden='true'><path/></svg></td></tr></table>",
+        "<p>a <svg aria-label='Verified'><path/></svg></p>",
+        "<p>a <svg><title>Verified</title><path/></svg></p>",
+        "<p>a <svg aria-hidden='true'><text>42</text></svg></p>",
+        "<p>a <svg aria-hidden='true'><script>1</script></svg></p>",
+        "<p>a <svg aria-hidden='true'><title><iframe></iframe></title></svg></p>",
+        "<p>a <svg aria-hidden='true' onload='1'><path/></svg></p>",
+        "<p>a <svg aria-hidden='true'><use xlink:href='https://example.com/i.svg#a'/></svg></p>",
+        "<p>a <svg aria-hidden='true'><image href='https://example.com/a.png'/></svg></p>",
+        "<p>a <svg><path fill='url(https://example.com/a.svg#b)'/></svg></p>",
+        "<p>a <svg><path style='fill:URL( \"/a.svg#b\")'/></svg></p>",
+        "<p>a <svg aria-hidden='true'><title onload='1'>b</title><path/></svg></p>",
+        "<p>a <svg><path>never closed",
+        "<p>a <video></video></p>",
+        "<p><a href='mailto:'>a</a></p>",
+        "<p><a href=''>a</a></p>",
+        "<p><a href='tel:+15550100'>a</a></p>",
+        "<p><a href='JavaScript:alert(1)'>a</a></p>",
+    ] {
+        assert!(runs(refused).is_err(), "{refused}");
+    }
+    let nested = format!("<p>a <svg>{}</svg></p>", "<g>".repeat(5_000));
+    assert!(runs(&nested).is_err());
+}
+
+#[test]
+fn a_drawing_alone_on_a_line_of_pasted_code_is_refused() {
+    let svg = "<svg><path/></svg>";
+    let hidden = "<svg aria-hidden='true'><path/></svg>";
+    for refused in [
+        format!("<pre>a\n{svg}\nb</pre>"),
+        format!("<pre>a\n \t{svg}  \nb</pre>"),
+        format!("<pre>{svg}\na</pre>"),
+        format!("<pre>a\n{svg}</pre>"),
+        format!("<pre>a<br>{svg}\nb</pre>"),
+        format!("<pre><code><i>a\n</i><b> {svg}</b><i>\n<b>b</b></i></code></pre>"),
+    ] {
+        assert!(super::html::parse(&refused).is_err(), "{refused}");
+    }
+    for (kept, text) in [
+        (format!("<pre>a {svg}\nb</pre>"), "a \nb"),
+        (
+            format!("<pre>a\n<span>{svg}</span> <b>b</b>\nc</pre>"),
+            "a\n b\nc",
+        ),
+        (format!("<pre>a\n{hidden}\nb</pre>"), "a\n\nb"),
+        (
+            format!("<p>\n  {svg}\n  <b>a</b>\n</p>"),
+            "\n  \n  a<bold>\n",
+        ),
+    ] {
+        let (document, _) = super::html::parse(&kept).unwrap();
+        assert_eq!(marked_runs(&document.root.value()).concat(), text, "{kept}");
+    }
+}
+
+#[test]
+fn a_drawing_alone_on_a_line_kept_by_white_space_is_refused() {
+    let svg = "<svg><path/></svg>";
+    let hidden = "<svg aria-hidden='true'><path/></svg>";
+    for style in [
+        "white-space:pre",
+        "white-space:PRE-WRAP !important;white-space:normal",
+        "white-space:pre-line",
+        "white-space:break-spaces",
+        "white-space:preserve nowrap",
+        "white-space-collapse:preserve-breaks",
+    ] {
+        for refused in [
+            format!("<div style='{style}'>a\n {svg} \nb</div>"),
+            format!("<p>a <span style='{style}'>b\n<i>{svg}</i>\n</span>c</p>"),
+            format!("<ul style='{style}'><li>a\n<b>{svg}</b></li></ul>"),
+        ] {
+            assert!(super::html::parse(&refused).is_err(), "{refused}");
+        }
+        for (kept, expected) in [
+            (format!("<div style='{style}'>a {svg}b\nc</div>"), "a b\nc"),
+            (
+                format!("<div style='{style}'>a\n{hidden}\nb</div>"),
+                "a\n\nb",
+            ),
+            (
+                format!(
+                    "<div style='{style}'>a <i style='white-space:normal'>\n{svg}\nb</i></div>"
+                ),
+                "a \n\nb<italic>",
+            ),
+            (
+                format!("<p style='{style}'>a</p><p>\n{svg}\nb</p>"),
+                "a\n\nb",
+            ),
+        ] {
+            let (document, _) = super::html::parse(&kept).unwrap();
+            assert_eq!(
+                marked_runs(&document.root.value()).concat(),
+                expected,
+                "{kept}"
+            );
+        }
+    }
+    let nowrap = format!("<p style='white-space:nowrap'>a\n{svg}\nb</p>");
+    assert!(super::html::parse(&nowrap).is_ok());
+}
+
+#[test]
+fn a_mail_link_showing_a_web_address_is_not_a_web_link() {
+    let address = "https://example.com/a";
+    for (html, mail) in [
+        (
+            "<a href='mailto:avery@example.com'>https://example.com/a</a>",
+            true,
+        ),
+        (
+            "<a href='https://example.com/a'><svg aria-hidden='true'><path/></svg>https://example.com/a</a>",
+            false,
+        ),
+    ] {
+        let (document, mail_links) = super::html::parse_with_mail_links(html).unwrap();
+        assert_eq!(marked_runs(&document.root.value()).len(), 1);
+        assert!(super::clipboard::shows_only_address(&document, address));
+        assert_eq!(mail_links, mail, "{html}");
+    }
+}
+
+#[test]
+fn pasted_styles_set_and_reset_marks() {
+    for (html, expected) in [
+        (
+            "<b style='font-weight:normal'><p><span style='font-weight:400'>a</span>\
+             <span style='font-weight:700'>b</span><b>c</b>d</p></b>",
+            vec!["a", "bc<bold>", "d"],
+        ),
+        (
+            "<strong>a<span style='FONT-WEIGHT: 400 !important'>b</span>\
+             <span style='font-weight:bold'>c</span></strong>",
+            vec!["a<bold>", "b", "c<bold>"],
+        ),
+        (
+            "<b style='mso-bidi-font-weight:normal;font-weight:huge'>a</b>",
+            vec!["a<bold>"],
+        ),
+        (
+            "<b style='font-weight:700!important;font-weight:400'>a</b>",
+            vec!["a<bold>"],
+        ),
+        (
+            "<span style='font-style:italic'>a<i style='font-style:normal'>b</i></span>",
+            vec!["a<italic>", "b"],
+        ),
+        (
+            "<b>a<span style='font-weight:initial'>b</span></b><i>c<span style='font-style:initial'>d</span></i>",
+            vec!["a<bold>", "b", "c<italic>", "d"],
+        ),
+        (
+            "<span style='font-weight:100'>a<i style='font-weight:bolder'>b</i></span>\
+             <span style='font-weight:bolder'>c</span>",
+            vec!["a", "b<italic>", "c<bold>"],
+        ),
+        (
+            "<b style='font-weight:900'>a<i style='font-weight:lighter'>b\
+             <u style='font-weight:lighter'>c</u></i></b>",
+            vec!["a<bold>", "b<bold,italic>", "c<italic,underline>"],
+        ),
+        (
+            "<b>a<span style='font-weight:lighter'>b<span style='font-weight:bolder'>c</span></span></b>",
+            vec!["a<bold>", "b", "c<bold>"],
+        ),
+        (
+            "<h2 style='font-weight:900'>a<i style='font-weight:lighter'>b</i>\
+             <span style='font-weight:bolder'>c</span></h2>",
+            vec!["a", "b<italic>", "c<bold>"],
+        ),
+        (
+            "<span style='text-decoration:underline line-through'>a\
+             <span style='text-decoration:none'>b</span></span><u style='text-decoration:none'>c</u>",
+            vec!["abc"],
+        ),
+        (
+            "<p style='font-weight:700'>a <i>b </i><span>c</span><span>d</span></p>",
+            vec!["a<bold>", " ", "b<bold,italic>", " ", "cd<bold>"],
+        ),
+        (
+            "<s>a<span style='text-decoration:none'>b</span></s><s style='text-decoration:none'>c</s>",
+            vec!["ab<strike>", "c"],
+        ),
+        (
+            "<u style='text-decoration:none;text-decoration:underline'>a</u>",
+            vec!["a<underline>"],
+        ),
+        (
+            "<u style='--underline-color:red;text-decoration:none solid var(--underline-color)'>a</u>",
+            vec!["a"],
+        ),
+        (
+            "<h2 style='font-weight:600'>a <i>b</i></h2>",
+            vec!["a ", "b<italic>"],
+        ),
+    ] {
+        let (document, _) = super::html::parse(html).unwrap();
+        assert_eq!(marked_runs(&document.root.value()), expected, "{html}");
+    }
+}
+
+fn marked_runs(node: &Value) -> Vec<String> {
+    if let Some(text) = node["text"].as_str() {
+        let marks: Vec<_> = node["marks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|mark| mark["type"].as_str())
+            .collect();
+        return vec![if marks.is_empty() {
+            text.to_owned()
+        } else {
+            format!("{text}<{}>", marks.join(","))
+        }];
+    }
+    node["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(marked_runs)
+        .collect()
+}
+
+#[test]
 fn grid_edit_preserves_structure_and_tab_adds_undoable_row() {
     let p = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
     let cell = |text| json!({"type":"tableCell","attrs":{"future":true},"content":[p(text)]});
@@ -2091,6 +2350,48 @@ fn a_refused_edit_keeps_the_typing_style_and_the_undoable_shortcut() {
             .unwrap()
             .contains(r#""text":"> ""#)
     );
+}
+
+#[test]
+fn text_refused_after_an_erased_composition_leaves_the_keys_working() {
+    let quoted = (0..61).fold(
+        json!({"type":"paragraph"}),
+        |block, _| json!({"type":"blockquote","content":[block]}),
+    );
+    let mut editor = fixture(json!({"type":"doc","content":[quoted]}));
+    editor.move_document_boundary(true, false);
+    editor.compose(None, "ㅎ", 1..1).unwrap();
+    editor.compose(None, "", 0..0).unwrap();
+    editor.toggle_mark("bold").unwrap();
+    editor.compose(None, "ㅎ", 1..1).unwrap_err();
+    assert!(!editor.composing());
+    editor.compose(None, "ㅎ", 1..1).unwrap_err();
+    editor
+        .type_text(editor.selection.range(), "한")
+        .unwrap_err();
+    assert!(!editor.composing());
+
+    let quoted = (0..61).fold(
+        json!({"type":"paragraph","content":[{"type":"text","text":"old"}]}),
+        |block, _| json!({"type":"blockquote","content":[block]}),
+    );
+    let mut editor = fixture(json!({"type":"doc","content":[quoted]}));
+    editor.move_document_boundary(false, false);
+    editor.move_document_boundary(true, true);
+    let selected = editor.selection;
+    let before = editor.document.serialize().unwrap();
+    editor.compose(None, "ㅎ", 1..1).unwrap();
+    editor.compose(None, "", 0..0).unwrap();
+    editor.toggle_mark("bold").unwrap();
+    editor.compose(None, "ㅎ", 1..1).unwrap_err();
+    editor.compose(None, "", 0..0).unwrap();
+    editor
+        .type_text(editor.selection.range(), "한")
+        .unwrap_err();
+    assert!(!editor.composing());
+    editor.undo().unwrap();
+    assert_eq!(editor.document.serialize().unwrap(), before);
+    assert_eq!(editor.selection, selected);
 }
 
 #[test]

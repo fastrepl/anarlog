@@ -7572,8 +7572,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Okkurt gekk galið. Avrita tekst, sum ikki er goymdur, og byrja síðani Anarlog av nýggjum."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Hetta notatið verður ikki dagført longur. Avrita tekst, sum ikki er goymdur, og byrja síðani Anarlog av nýggjum."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Hetta notatið verður ikki dagført longur. Avrita allan tekstin til eitt annað forrit, áðrenn tú fert úr notatinum."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11762,3 +11762,11 @@ msgstr "Rødd deilir bara OpenRouter-lykilin úr Vitlíki við openrouter.ai, eu
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "KT-umsitarin hjá tær hevur sligið Google Antigravity frá."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Leinkja"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Vís minni"
