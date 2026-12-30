@@ -40,6 +40,7 @@ pub fn carry_manual_names(
     let mut turns = Vec::new();
     let mut old = Vec::new();
     let mut placed_until = f64::NEG_INFINITY;
+    let lone = sources.len() == 1;
     for source in sources {
         let previous = read_speech(&source.words, &source.speaker_hints);
         let (assignments, unreadable) = read_assignments(&source.speaker_hints, &previous);
@@ -48,8 +49,8 @@ pub fn carry_manual_names(
         }
         let mut owners = manual_owners(&assignments, &previous);
         let anywhere = same_audio(previous.iter(), &next, &heard, |_, _| true)
-            && !(sources.len() == 1
-                && (fits_later(&previous, &next, &heard)
+            && !(lone
+                && (fits_later(&previous, &next, &heard, lone)
                     || rests_on_one_word(&previous, &next, &heard)));
         let whole = same_audio(previous.iter(), &next, &heard, compatible);
         let aligned = [MIC_CHANNEL, REMOTE_CHANNEL, MIXED_CHANNEL].map(|channel| {
@@ -69,7 +70,9 @@ pub fn carry_manual_names(
                 lose(&mut unmatched, &assignments[owner].human_id);
             }
         }
-        if aligned.contains(&true) && (after_the_others || !fits_later(&previous, &next, &heard)) {
+        if aligned.contains(&true)
+            && (after_the_others || !fits_later(&previous, &next, &heard, lone))
+        {
             turns.extend(old_turns(&previous, &named, &owners, names.len()));
             old.extend(old_words(previous, &owners, names.len()));
         }
@@ -567,7 +570,7 @@ fn same_audio<'a>(
     total > 0 && agreed as f64 >= total as f64 * MIN_TEXT_AGREEMENT_RATIO
 }
 
-fn fits_later(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timeline) -> bool {
+fn fits_later(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timeline, lone: bool) -> bool {
     let mut spoken = in_time_order(previous);
     spoken.sort_by(|left, right| left.text.cmp(&right.text));
     let end = spoken.iter().fold(0.0, |end: f64, word| end.max(word.end));
@@ -624,7 +627,7 @@ fn fits_later(previous: &[Speech<'_>], next: &[Speech<'_>], heard: &Timeline) ->
                     (*text, *until) = (group, [0; 3]);
                 }
                 let until = &mut until[other.channel as usize];
-                if *last != index && at >= *until {
+                if *last != index && (lone || at >= *until) {
                     (*last, *until) = (index, at + 1);
                     *agreed += length;
                 }
@@ -1877,13 +1880,40 @@ mod tests {
     }
 
     #[test]
+    fn a_lone_part_with_people_talking_over_each_other_is_looked_for_later() {
+        let mixed = |text, start| (text, start, start + 300, MIXED_CHANNEL, None);
+        let saved = [
+            ("we", 0, 400, MIC, None),
+            ("yes", 500, 900, MIC, None),
+            ("we", 0, 200, REMOTE, Some(0)),
+        ];
+        let names = [voice("me", MIC, None), voice("ana", REMOTE, Some(0))];
+        let old = named(transcript("o", &saved), &names);
+        let next = [
+            mixed("we", 50),
+            mixed("we", 400),
+            mixed("yes", 550),
+            mixed("we", 14_600),
+            mixed("yes", 15_100),
+        ];
+        let (shown, mut unmatched, _) = carry(&[old], &transcript("n", &next));
+        unmatched.sort();
+        assert_eq!(shown, "- - - - -");
+        assert_eq!(unmatched, ["ana", "me"]);
+    }
+
+    #[test]
     fn a_part_is_found_later_only_when_enough_different_words_are() {
         let said = |text, start, end| (text, start, end, REMOTE, Some(0));
         let ana = || voice("ana", REMOTE, Some(0));
         let yeah = [said("yeah", 0, 200), said("yeah", 300, 500)];
         let split = [said("cannot", 0, 500), said("uh", 500, 600)];
-        for (own, next) in [
-            (yeah, vec![yeah[0], yeah[1], said("yeah", 60_000, 60_200)]),
+        for (own, next, lone) in [
+            (
+                yeah,
+                vec![yeah[0], yeah[1], said("yeah", 60_000, 60_200)],
+                ("- - -", 1),
+            ),
             (
                 split,
                 vec![
@@ -1891,6 +1921,7 @@ mod tests {
                     said("not", 250, 500),
                     said("uh", 10_000, 10_100),
                 ],
+                ("ana ana -", 0),
             ),
         ] {
             let next = transcript("n", &next);
@@ -1900,7 +1931,7 @@ mod tests {
             assert_eq!(unmatched, ["ana"]);
 
             let (shown, unmatched, _) = carry(&[named(transcript("o", &own), &[ana()])], &next);
-            assert_eq!((shown.as_str(), unmatched.len()), ("ana ana -", 0));
+            assert_eq!((shown.as_str(), unmatched.len()), lone);
         }
     }
 
