@@ -333,6 +333,7 @@ impl PreferencesView {
                         cx.emit(super::OpenSettingsPage("changelog"))
                     }))),
                 )
+                .focus_ring()
                 .a11y_language(whats_new.locale)
                 .debug_selector(|| "settings-whats-new".into()),
                 &colors,
@@ -504,6 +505,7 @@ impl PreferencesView {
                     colors,
                     Some(Box::new(move |_, _, cx| cx.open_url(url))),
                 )
+                .focus_ring()
                 .a11y_language(open.locale),
                 colors,
             )
@@ -523,6 +525,7 @@ impl PreferencesView {
                     window.dispatch_action(Box::new(crate::native_events::Quit), cx)
                 })),
             )
+            .focus_ring()
             .a11y_language(quit.locale),
             colors,
         )
@@ -950,7 +953,8 @@ impl PreferencesView {
                         Some(Box::new(
                             cx.listener(|_, _, _, cx| cx.emit(super::RestartToUpdate)),
                         )),
-                    ),
+                    )
+                    .focus_ring(),
                 ),
                 colors,
             )
