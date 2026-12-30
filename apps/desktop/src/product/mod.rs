@@ -83,6 +83,7 @@ pub struct ProductPane {
     permissions: Option<(Entity<SurfaceView>, Subscription)>,
     local_models: Option<(Entity<local::view::LocalSettingsView>, [Subscription; 2])>,
     add_model: bool,
+    entered_by_tab: bool,
     active: navigation::Page,
     account_ui: account_view::AccountUi,
     profile: Option<(
@@ -234,6 +235,7 @@ impl ProductPane {
             permissions: None,
             local_models: None,
             add_model: false,
+            entered_by_tab: false,
             active: navigation::page("app"),
             account_ui: Default::default(),
             profile: None,
@@ -457,7 +459,10 @@ impl ProductPane {
             if self.preferences.is_none() {
                 let storage_locations = self.services.storage_locations();
                 let view = cx.new(|cx| {
-                    PreferencesView::new(self.context.runtime.clone(), storage_locations, cx)
+                    let mut view =
+                        PreferencesView::new(self.context.runtime.clone(), storage_locations, cx);
+                    view.page_scroll = self.content_scroll.clone();
+                    view
                 });
                 self.settings_subscription = Some(cx.subscribe(
                     &view,
@@ -539,7 +544,10 @@ impl ProductPane {
         }
         let providers = self.ai_providers().cloned();
         if providers.is_none() && self.onboarding.is_none() {
-            return;
+            if !self.tab_enters_general(cx) {
+                return;
+            }
+            self.entered_by_tab = true;
         }
         if let Some(providers) = &providers {
             providers.update(cx, |view, cx| view.leave_picker(window, cx));
@@ -560,6 +568,14 @@ impl ProductPane {
                 cx.notify();
             });
         }
+    }
+
+    fn tab_enters_general(&self, cx: &gpui::App) -> bool {
+        self.active.id == "app"
+            && self
+                .preferences
+                .as_ref()
+                .is_some_and(|view| view.read(cx).menu.is_none())
     }
 
     fn reveal_model(&self, view: &Entity<providers::ProviderView>, cx: &mut Context<Self>) {
@@ -900,6 +916,12 @@ impl ProductPane {
                     .rounded(radius::FULL)
                     .cursor_pointer()
                     .hover(|style| style.bg(colors.accent))
+                    .when(self.active.id == "app", |view| {
+                        view.tab_index(1)
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .focus_visible(|style| style.border_color(colors.ring))
+                    })
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.can_close(cx) {
                             cx.emit(ProductEvent::NavigateWorkspace);
@@ -1598,6 +1620,15 @@ impl Render for ProductPane {
             .bg(colors.background)
             .text_color(colors.foreground)
             .font_family(system_font(cx))
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    if this.entered_by_tab && event.is_held {
+                        cx.stop_propagation();
+                    } else {
+                        this.entered_by_tab = false;
+                    }
+                }
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     if this.add_model {

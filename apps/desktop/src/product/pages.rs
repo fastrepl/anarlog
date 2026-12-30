@@ -1,6 +1,8 @@
+use std::{cell::Cell, rc::Rc};
+
 use gpui::{
-    AnyElement, Context, Div, Focusable, Hsla, KeyDownEvent, SharedString, Window, deferred, div,
-    prelude::*, px,
+    AnyElement, Context, Div, Focusable, Hsla, KeyDownEvent, Pixels, SharedString, Window,
+    deferred, div, prelude::*, px,
 };
 use serde_json::json;
 
@@ -12,6 +14,7 @@ use crate::{
         components::floating,
         theme::{Theme, inset, radius, theme},
     },
+    workspace::resource_list,
 };
 
 use super::{
@@ -340,6 +343,22 @@ impl PreferencesView {
         if cfg!(target_os = "linux") {
             about.extend(self.menu_items(&colors, cx));
         }
+        let focused = window.focused(cx).map(|focus| focus.downgrade());
+        let reveal = window
+            .use_keyed_state("general-focus", cx, |_, _| (None, Rc::default()))
+            .update(cx, |(last, seen_at), _| {
+                let stepped = *last != focused;
+                *last = focused;
+                (stepped, Rc::clone(seen_at))
+            });
+        let system = self.revealed_rows("general-settings", system, &reveal, window, cx);
+        let region = self.revealed_rows("language-region-settings", region, &reveal, window, cx);
+        let appearance = self.revealed_rows("appearance-settings", appearance, &reveal, window, cx);
+        let about = self.revealed_rows("about-settings", about, &reveal, window, cx);
+        let advanced = [(self.advanced_toggle(&colors, cx), ())];
+        let (advanced, ()) = self
+            .revealed_rows("advanced-toggle", advanced, &reveal, window, cx)
+            .remove(0);
         page(32.)
             .children(self.lock_banner(&["automatic_updates"], &colors, cx))
             .child(controls::settings_group(
@@ -365,8 +384,26 @@ impl PreferencesView {
                         &colors,
                     ))
                     .child(controls::disclosure_section(
-                        self.advanced_toggle(&colors, cx),
+                        advanced,
                         self.advanced_open().then(|| {
+                            let notes_list = [
+                                self.grouped_switch_row(
+                                    "sidebar_show_folder",
+                                    i18n::t_resolved("Folder", cx),
+                                    None,
+                                    true,
+                                    &colors,
+                                    cx,
+                                ),
+                                self.grouped_switch_row(
+                                    "sidebar_show_tags",
+                                    i18n::t_resolved("Tags", cx),
+                                    None,
+                                    true,
+                                    &colors,
+                                    cx,
+                                ),
+                            ];
                             div()
                                 .flex()
                                 .flex_col()
@@ -374,24 +411,13 @@ impl PreferencesView {
                                 .child(section_title(i18n::t_resolved("Notes list", cx)))
                                 .child(controls::settings_group(
                                     "notes-list-settings",
-                                    [
-                                        self.grouped_switch_row(
-                                            "sidebar_show_folder",
-                                            i18n::t_resolved("Folder", cx),
-                                            None,
-                                            true,
-                                            &colors,
-                                            cx,
-                                        ),
-                                        self.grouped_switch_row(
-                                            "sidebar_show_tags",
-                                            i18n::t_resolved("Tags", cx),
-                                            None,
-                                            true,
-                                            &colors,
-                                            cx,
-                                        ),
-                                    ],
+                                    self.revealed_rows(
+                                        "notes-list-settings",
+                                        notes_list,
+                                        &reveal,
+                                        window,
+                                        cx,
+                                    ),
                                     &colors,
                                 ))
                                 .when(macos, |view| {
@@ -406,6 +432,52 @@ impl PreferencesView {
                     .child(controls::settings_group("about-settings", about, &colors)),
             )
             .into_any_element()
+    }
+
+    fn revealed_rows<T>(
+        &self,
+        id: &'static str,
+        rows: impl IntoIterator<Item = (AnyElement, T)>,
+        (stepped, seen_at): &(bool, Rc<Cell<Option<Pixels>>>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<(AnyElement, T)> {
+        let view = cx.entity_id();
+        rows.into_iter()
+            .enumerate()
+            .map(|(index, (row, toggle))| {
+                let focus = window
+                    .use_keyed_state((id, index), cx, |_, cx| cx.focus_handle())
+                    .read(cx)
+                    .clone();
+                let focused =
+                    window.last_input_was_keyboard() && focus.contains_focused(window, cx);
+                let row = div()
+                    .relative()
+                    .w_full()
+                    .min_w_0()
+                    .track_focus(&focus)
+                    .on_any_mouse_down(|_, window, _| window.prevent_default())
+                    .child(row)
+                    .when(focused, |row| {
+                        row.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .top(-super::CONTENT_TOP)
+                                .bottom(-super::CONTENT_TOP)
+                                .child(resource_list::keep_in_view(
+                                    self.page_scroll.clone(),
+                                    seen_at.clone(),
+                                    *stepped,
+                                    view,
+                                )),
+                        )
+                    });
+                (row.into_any_element(), toggle)
+            })
+            .collect()
     }
 
     fn menu_items(

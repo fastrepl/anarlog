@@ -848,7 +848,7 @@ fn shift_into_view(bounds: gpui::Bounds<Pixels>, scroll: &gpui::ScrollHandle) ->
     gpui::point(px(0.), shift)
 }
 
-pub(super) fn keep_in_view(
+pub fn keep_in_view(
     scroll: gpui::ScrollHandle,
     seen_at: Rc<Cell<Option<Pixels>>>,
     stepped: bool,
