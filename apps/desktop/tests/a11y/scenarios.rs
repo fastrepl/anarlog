@@ -13464,6 +13464,56 @@ fn a_late_add_section_press_does_not_change_the_template_opened_since() {
 }
 
 #[test]
+fn an_add_section_press_before_a_switch_is_drawn_does_not_change_the_new_template() {
+    use gpui::AppContext as _;
+
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    app.scroll(-4000.);
+    let clicks = ["Customer discovery", "Add Section"].map(|name| {
+        let position = center(app.tree().find(Role::Button, name).raw().bounds().unwrap());
+        [
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position,
+                click_count: 1,
+                ..Default::default()
+            }),
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position,
+                click_count: 1,
+                ..Default::default()
+            }),
+        ]
+    });
+    app.app
+        .update(|cx| {
+            cx.update_window(app.window.into(), |_, window, cx| {
+                for event in clicks.into_iter().flatten() {
+                    window.dispatch_event(event, cx);
+                }
+            })
+        })
+        .unwrap();
+    app.settle();
+    assert_eq!(
+        app.tree()
+            .find(Role::TextInput, "Enter template title")
+            .value(),
+        Some("Customer discovery")
+    );
+    let third = || {
+        app.scroll(-4000.);
+        app.tree()
+            .try_find(Role::MultilineTextInput, "Section 3 content")
+            .is_some()
+    };
+    assert!(!third());
+    app.press(app.tree().find(Role::Button, "Add Section").id);
+    assert!(third());
+}
+
+#[test]
 fn copying_a_failed_template_takes_unfinished_text_and_ignores_an_empty_one() {
     const TITLE: &str = "Enter template title";
 

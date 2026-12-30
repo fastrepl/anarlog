@@ -2339,6 +2339,16 @@ impl TemplatesView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let total = form.sections.len();
+        let shown = form.title.entity_id();
+        let add_section = move |this: &mut Self, cx: &mut Context<Self>| {
+            if this
+                .form
+                .as_ref()
+                .is_some_and(|form| form.title.entity_id() == shown)
+            {
+                this.insert_section(total, cx);
+            }
+        };
         let title_locale = crate::i18n::t_resolved("Section {0} title", cx).locale;
         let content_locale = crate::i18n::t_resolved("Section {0} content", cx).locale;
         div()
@@ -2484,7 +2494,7 @@ impl TemplatesView {
                         div()
                             .id(SharedString::from(format!("add-section-{}", form.id)))
                             .a11y_button("Add Section")
-                            .a11y_press(cx, move |this, _, cx| this.insert_section(total, cx))
+                            .a11y_press(cx, move |this, _, cx| add_section(this, cx))
                             .track_focus(&self.add_section)
                             .focus_visible(|style| style.border_color(colors.ring))
                             .relative()
@@ -2509,9 +2519,7 @@ impl TemplatesView {
                             .shadow_sm()
                             .cursor_pointer()
                             .hover(|style| style.bg(colors.background))
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.insert_section(total, cx)),
-                            )
+                            .on_click(cx.listener(move |this, _, _, cx| add_section(this, cx)))
                             .child(icon("PlusIcon", 16., colors.foreground))
                             .child("Add Section"),
                     ),
