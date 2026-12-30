@@ -244,6 +244,7 @@ pub struct NoteView {
     tab_slide: Option<TabSlide>,
     tab_room: Rc<Cell<(Pixels, Pixels)>>,
     summary_editors: HashMap<DocumentId, SummaryEditor>,
+    shown_summary_gone: bool,
     summary_locks: EditorReadOnlyLocks,
     transcript: Option<Entity<TranscriptView>>,
     details_task: Option<Task<()>>,
@@ -966,6 +967,7 @@ impl NoteView {
             tab_slide: None,
             tab_room: Rc::default(),
             summary_editors: HashMap::new(),
+            shown_summary_gone: false,
             summary_locks: EditorReadOnlyLocks::empty(),
             transcript: None,
             details_task: None,
@@ -1687,6 +1689,7 @@ impl NoteView {
         self.stopped = false;
         self.live_hover = LiveHover::default();
         self.summary_editors.clear();
+        self.shown_summary_gone = false;
         self.transcript = None;
         self.transcript_events.clear();
         self.transcript_state = (false, false);
@@ -2326,6 +2329,9 @@ impl NoteView {
         {
             self.picker = None;
         }
+        self.shown_summary_gone |= shown
+            .as_ref()
+            .is_some_and(|id| !tabs.contains(&NoteTab::Summary(id.clone())));
         if self.view.is_none() && self.shown_summary() != shown {
             self.view = shown
                 .map(NoteTab::Summary)
@@ -3514,6 +3520,7 @@ impl NoteView {
             });
         }
         self.view = Some(tab);
+        self.shown_summary_gone = false;
         self.removing_summary = None;
         cx.notify();
     }
@@ -3676,7 +3683,16 @@ impl NoteView {
             _ if typing_title => return Some((div().flex_1().into_any_element(), false)),
             _ => {
                 let title = self.title.read(cx).buffer.text.clone();
-                self.open_summary_editor(&session.summary.id, document, title, window, cx)
+                let focused = window.focused(cx);
+                let editor =
+                    self.open_summary_editor(&session.summary.id, document, title, window, cx);
+                if std::mem::take(&mut self.shown_summary_gone) {
+                    match focused {
+                        Some(focus) => focus.focus(window, cx),
+                        None => window.blur(cx),
+                    }
+                }
+                editor
             }
         };
         if crate::telemetry::first_summary_viewed_pending() && self.shows_summary_body(&editor, cx)
@@ -8204,9 +8220,21 @@ mod tests {
                     !note.tabs().contains(&NoteTab::Summary(gone.into()))
                 })
             });
+            settle(cx, |cx| {
+                note.read_with(cx, |note, cx| {
+                    let editors = note.summary_editors.values();
+                    note.summary_editors.len() == 1
+                        && editors
+                            .map(|summary| summary.editor.read(cx))
+                            .all(|editor| editor.is_loaded())
+                })
+            });
             cx.simulate_keystrokes("enter");
             cx.simulate_click(row, gpui::Modifiers::none());
-            note.read_with(cx, |note, _| assert!(note.picker.is_none()));
+            note.read_with(cx, |note, cx| {
+                assert!(note.picker.is_none());
+                assert!(!note.has_unsaved_summary(cx));
+            });
             cx.update(|_, cx| {
                 let jobs = summary::SummaryJobs::global(cx);
                 assert!(jobs.read(cx).job(&session).is_none());
