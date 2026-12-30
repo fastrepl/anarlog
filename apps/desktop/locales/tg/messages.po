@@ -5330,6 +5330,17 @@ msgstr "Қатъи иловаи худкор"
 msgid "Stop listening"
 msgstr "Қатъи сабт"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Қатъи сабт"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Идомаи сабт"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Қатъи сабт пас аз анҷоми вохӯрӣ"
@@ -10512,7 +10523,7 @@ msgstr "{0} дақиқа пеш аз оғоз"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog пас аз {seconds} сония сабтро қатъ мекунад."
 
 #: src/workspace/calendar.rs
@@ -10818,7 +10829,7 @@ msgstr "Ситора додан"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Ёддоште, ки шумо тарк кардед, нигоҳ дошта нашуд; барои такрори кӯшиш онро аз нав кушоед."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Иштирокчӣ сабтро рад кард. Anarlog сабтро қатъ кард."
 
 msgid "Account refresh: {error}"

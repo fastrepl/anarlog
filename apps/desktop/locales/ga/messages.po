@@ -5338,6 +5338,17 @@ msgstr "Stop den chur leis uathoibríoch"
 msgid "Stop listening"
 msgstr "Stop an taifeadadh"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Stop an taifeadadh"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Lean den taifeadadh"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Stop an taifeadadh nuair a chríochnaíonn an cruinniú"
@@ -7644,7 +7655,7 @@ msgid "Recording started, but Anarlog could not post the meeting chat disclosure
 msgstr "Thosaigh an taifeadadh, ach níorbh fhéidir le Anarlog an fógra taifeadta a phostáil i gcomhrá an chruinnithe."
 
 #: src/meeting/schedule/capture.rs
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Dhiúltaigh rannpháirtí don taifeadadh. Tá deireadh curtha ag Anarlog leis an taifeadadh."
 
 #: src/application/meeting_schedule.rs
@@ -9229,7 +9240,7 @@ msgstr "{0} nóiméad roimh an tús"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Stopfaidh Anarlog den taifeadadh i gceann {seconds} s."
 
 #: src/workspace/automations/view.rs

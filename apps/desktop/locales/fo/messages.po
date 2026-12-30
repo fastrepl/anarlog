@@ -5282,6 +5282,17 @@ msgstr "Steðga sjálvvirknari ílegging"
 msgid "Stop listening"
 msgstr "Gevst at lurta"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Steðga upptøkuni"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Halt fram at taka upp"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Steðga upptøkuni, tá fundurin endar"
@@ -6406,8 +6417,8 @@ msgstr "Eitt notat í hesi deildu mappuni liggur ov djúpt til at verða flutt i
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Eitt notat, sum tú fórt úr, varð ikki goymt; lat tað upp aftur fyri at royna umaftur."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Ein luttakari segði nei til upptøku. Anarlog helt uppat at lurta."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Ein luttakari segði nei til upptøku. Anarlog steðgaði upptøkuni."
 
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
@@ -7928,8 +7939,8 @@ msgstr "Er fundurin liðugur?"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Um {seconds} sek. heldur Anarlog uppat at lurta."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Um {seconds} sek. steðgar Anarlog upptøkuni."
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Disabled or removed calendar"

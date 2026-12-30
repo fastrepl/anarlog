@@ -1395,13 +1395,13 @@ impl Render for FloatingBar {
         } else {
             SOLO_STOP_WIDTH
         };
-        let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
+        let stop_recording = crate::i18n::t_resolved("Stop recording", cx);
         let stop_text = crate::i18n::t("Stop", cx);
         let stop = div()
             .id("floating-stop")
             .debug_selector(|| "floating-stop".into())
-            .a11y_button(stop_listening.text)
-            .a11y_language(stop_listening.locale)
+            .a11y_button(stop_recording.text)
+            .a11y_language(stop_recording.locale)
             .when(setup_required, |stop| {
                 stop.aria_description(crate::i18n::t("Recording without a transcript", cx))
             })
@@ -2275,9 +2275,9 @@ mod tests {
                 })
             );
 
-            let stop_listening = crate::i18n::t_resolved_for(expected_locale, "Stop listening");
-            let stop = tree.find(Role::Button, stop_listening.text);
-            assert_eq!(stop.effective_language(), Some(stop_listening.locale));
+            let stop_recording = crate::i18n::t_resolved_for(expected_locale, "Stop recording");
+            let stop = tree.find(Role::Button, stop_recording.text);
+            assert_eq!(stop.effective_language(), Some(stop_recording.locale));
 
             let expand = tree.find(Role::Button, "Expand");
             assert_eq!(

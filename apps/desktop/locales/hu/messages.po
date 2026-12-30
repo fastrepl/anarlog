@@ -5338,6 +5338,17 @@ msgstr "Automatikus hozzáadás leállítása"
 msgid "Stop listening"
 msgstr "Felvétel leállítása"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Felvétel leállítása"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Felvétel folytatása"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Felvétel leállítása a megbeszélés végén"
@@ -7296,7 +7307,7 @@ msgstr "{0} perccel előtte"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Az Anarlog {seconds} másodperc múlva leállítja a felvételt."
 
 #: src/workspace/automations/view.rs
@@ -9158,7 +9169,7 @@ msgstr "Új"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Az egyik elhagyott jegyzete nem lett mentve; az újrapróbáláshoz nyissa meg újra."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Egy résztvevő elutasította a felvételt. Az Anarlog leállította a felvételt."
 
 msgid "Account refresh: {error}"

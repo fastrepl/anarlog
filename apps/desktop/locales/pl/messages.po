@@ -69,7 +69,7 @@ msgstr "{0} min przed rozpoczęciem"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog przestanie nagrywać za {seconds} s."
 
 #. placeholder {0}: transferTarget?.email
@@ -341,7 +341,7 @@ msgstr "Notatka w tym udostępnionym folderze jest zagnieżdżona zbyt głęboko
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Poprzednia notatka nie została zapisana; otwórz ją ponownie, aby ponowić próbę."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Jedna z osób na spotkaniu nie zgodziła się na nagrywanie. Anarlog przestał nagrywać."
 
 #: src/application/lifecycle.rs
@@ -9392,6 +9392,17 @@ msgstr "Wyłącz automatyczne dodawanie"
 #: src/sidebar/timeline/item.tsx
 msgid "Stop listening"
 msgstr "Zatrzymaj nagrywanie"
+
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Zatrzymaj nagrywanie"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Wznów nagrywanie"
 
 msgid "Stop recording and finish saving before closing the window."
 msgstr "Zatrzymaj nagrywanie i dokończ zapis przed zamknięciem okna."

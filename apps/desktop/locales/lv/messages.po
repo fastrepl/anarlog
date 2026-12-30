@@ -5290,6 +5290,17 @@ msgstr "Pārtraukt automātisku pievienošanu"
 msgid "Stop listening"
 msgstr "Pārtraukt klausīšanos"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Apturēt ierakstīšanu"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Atsākt ierakstīšanu"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Apturēt ierakstīšanu, kad sapulce beidzas"
@@ -8920,8 +8931,8 @@ msgstr "{0} min pirms sākuma"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog pārtrauks klausīties pēc {seconds} s."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog apturēs ierakstīšanu pēc {seconds} s."
 
 #: src/workspace/automations/view.rs
 msgid "When to generate"
@@ -9186,8 +9197,8 @@ msgstr "Piešķirt zvaigznīti vietnē GitHub"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Piezīme, ko aizvērāt, netika saglabāta; atveriet to vēlreiz, lai mēģinātu no jauna."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Kāds dalībnieks atteicās no ierakstīšanas. Anarlog pārtrauca klausīšanos."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Kāds dalībnieks atteicās no ierakstīšanas. Anarlog apturēja ierakstīšanu."
 
 msgid "Account refresh: {error}"
 msgstr "Konta atsvaidzināšana: {error}"

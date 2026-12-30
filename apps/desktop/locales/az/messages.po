@@ -5330,6 +5330,17 @@ msgstr "Avtomatik əlavəni dayandırın"
 msgid "Stop listening"
 msgstr "Səs yazısını dayandırın"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Səs yazısını dayandırın"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Səs yazısını davam etdirin"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Görüş bitəndə səs yazısını dayandırın"
@@ -7290,7 +7301,7 @@ msgstr "Başlamağa {0} dəq"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog {seconds} saniyə sonra səs yazısını dayandıracaq."
 
 #: src/workspace/automations/view.rs
@@ -9683,7 +9694,7 @@ msgstr "Bu təklif köhnəlib. Görüş təklif yaradılandan sonra dəyişib."
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Bağladığınız qeyd yadda saxlanılmayıb; yenidən cəhd etmək üçün onu təkrar açın."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "İştirakçı səsinin yazılmasına razılıq vermədi. Anarlog səs yazısını dayandırdı."
 
 msgid "Account refresh: {error}"

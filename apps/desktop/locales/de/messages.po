@@ -5318,6 +5318,12 @@ msgstr "Auto-Ablage beenden"
 msgid "Stop listening"
 msgstr "Aufnahme beenden"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Aufnahme beenden"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Aufnahme stoppen, wenn das Meeting endet"
@@ -6528,7 +6534,7 @@ msgstr "Jetzt transkribieren"
 
 #: src/editor/transcript.rs
 #: src/workspace/open_note.rs
-msgid "Resume listening"
+msgid "Resume recording"
 msgstr "Aufnahme fortsetzen"
 
 #: src/editor/transcript.rs
@@ -9127,7 +9133,7 @@ msgid "A note you left was not saved; reopen it to retry."
 msgstr "Eine Notiz, die Sie verlassen haben, wurde nicht gespeichert; öffnen Sie sie erneut, um es noch einmal zu versuchen."
 
 #: src/meeting/schedule/capture.rs
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Eine teilnehmende Person hat die Aufnahme abgelehnt. Anarlog hat die Aufnahme gestoppt."
 
 #: src/application/account_refresh.rs
@@ -9383,7 +9389,7 @@ msgstr "Ist Ihr Meeting beendet?"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "In {seconds} Sek. beendet Anarlog die Aufnahme."
 
 #: src/editor/transcript.rs

@@ -5282,6 +5282,17 @@ msgstr "Ukončiť automatické pridávanie"
 msgid "Stop listening"
 msgstr "Zastaviť nahrávanie"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Zastaviť nahrávanie"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Pokračovať v nahrávaní"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Zastaviť nahrávanie po skončení stretnutia"
@@ -6402,8 +6413,8 @@ msgstr "Niektorá poznámka v tomto zdieľanom priečinku je vnorená príliš h
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Poznámka, z ktorej ste odišli, sa neuložila. Otvorte ju a skúste to znova."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Účastník odmietol nahrávanie. Anarlog prestal počúvať."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Účastník odmietol nahrávanie. Anarlog prestal nahrávať."
 
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
@@ -11454,8 +11465,8 @@ msgstr "{0} min pred začiatkom"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog prestane počúvať o {seconds} s."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog prestane nahrávať o {seconds} s."
 
 msgid "{agent} was not found on this machine."
 msgstr "{agent} sa v tomto počítači nenašiel."

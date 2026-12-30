@@ -5282,6 +5282,17 @@ msgstr "Lopeta automaattinen lisäys"
 msgid "Stop listening"
 msgstr "Lopeta kuuntelu"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Lopeta äänitys"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Jatka äänitystä"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Lopeta äänitys, kun kokous päättyy"
@@ -6405,8 +6416,8 @@ msgid "A note you left was not saved; reopen it to retry."
 msgstr "Muistiinpanoa, josta poistuit, ei tallennettu. Yritä uudelleen avaamalla se."
 
 #: src/meeting/schedule/capture.rs
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Osallistuja kieltäytyi äänityksestä. Anarlog lopetti kuuntelun."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Osallistuja kieltäytyi äänityksestä. Anarlog lopetti äänityksen."
 
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
@@ -11567,8 +11578,8 @@ msgstr "{0} minuuttia ennen alkua"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog lopettaa kuuntelun {seconds} sekunnin kuluttua."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog lopettaa äänityksen {seconds} sekunnin kuluttua."
 
 msgid "{agent} was not found on this machine."
 msgstr "Tältä koneelta ei löytynyt: {agent}."

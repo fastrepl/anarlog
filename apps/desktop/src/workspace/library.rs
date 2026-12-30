@@ -911,12 +911,12 @@ impl LibraryView {
                 ))
             })
             .when_some(session.clone().filter(|_| live), |view, session| {
-                let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
+                let stop_recording = crate::i18n::t_resolved("Stop recording", cx);
                 view.child(
                     div()
                         .id("upcoming-live-stop")
-                        .a11y_button(stop_listening.text)
-                        .a11y_language(stop_listening.locale)
+                        .a11y_button(stop_recording.text)
+                        .a11y_language(stop_recording.locale)
                         .relative()
                         .size_5()
                         .flex_shrink_0()
@@ -1326,7 +1326,7 @@ impl LibraryView {
             })
             .when_some(session.clone().filter(|_| live), |view, session| {
                 let white = gpui::white();
-                let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
+                let stop_recording = crate::i18n::t_resolved("Stop recording", cx);
                 view.child(
                     div()
                         .absolute()
@@ -1338,8 +1338,8 @@ impl LibraryView {
                         .child(
                             div()
                                 .id("sidebar-live-stop")
-                                .a11y_button(stop_listening.text)
-                                .a11y_language(stop_listening.locale)
+                                .a11y_button(stop_recording.text)
+                                .a11y_language(stop_recording.locale)
                                 .size_5()
                                 .rounded(radius::FULL)
                                 .flex()

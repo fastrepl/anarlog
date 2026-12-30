@@ -5011,6 +5011,17 @@ msgstr "Utzi automatikoki gehitzeari"
 msgid "Stop listening"
 msgstr "Utzi entzuteari"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Utzi grabatzeari"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Jarraitu grabatzen"
+
 #: src/chat/components/input/index.tsx
 msgid "Stop response"
 msgstr "Gelditu erantzuna"
@@ -6007,8 +6018,8 @@ msgstr "Txikiagotu"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Itxi duzun ohar bat ez da gorde; ireki berriro berriz saiatzeko."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Parte-hartzaile batek ez du grabazioa onartu. Anarlogek entzuteari utzi dio."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Parte-hartzaile batek ez du grabazioa onartu. Anarlogek grabatzeari utzi dio."
 
 msgid "Account refresh: {error}"
 msgstr "Kontua freskatzea: {error}"
@@ -9657,7 +9668,7 @@ msgstr "{0} minutu lehenago"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlogek {seconds} s barru utziko dio grabatzeari."
 
 #: src/workspace/automations/view.rs

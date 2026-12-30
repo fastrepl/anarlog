@@ -5330,6 +5330,17 @@ msgstr "Stopio ychwanegu'n awtomatig"
 msgid "Stop listening"
 msgstr "Stopio recordio"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Stopio recordio"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Ailddechrau recordio"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Stopio recordio pan ddaw'r cyfarfod i ben"
@@ -7636,7 +7647,7 @@ msgid "Recording started, but Anarlog could not post the meeting chat disclosure
 msgstr "Dechreuodd y recordio, ond doedd dim modd i Anarlog bostio'r hysbysiad recordio yn sgwrs y cyfarfod."
 
 #: src/meeting/schedule/capture.rs
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Gwrthododd cyfranogwr gael ei recordio. Rhoddodd Anarlog y gorau i recordio."
 
 #: src/application/meeting_schedule.rs
@@ -9221,7 +9232,7 @@ msgstr "{0} munud cyn y dechrau"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Bydd Anarlog yn stopio recordio mewn {seconds} eiliad."
 
 #: src/workspace/automations/view.rs

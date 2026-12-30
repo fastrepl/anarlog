@@ -5298,6 +5298,17 @@ msgstr "Awtomatik goşmagy bes ediň"
 msgid "Stop listening"
 msgstr "Ýazgyny duruzyň"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Ýazgyny duruzyň"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Ýazgyny dowam etdiriň"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Duşuşyk gutaranda ýazgyny duruzmak"
@@ -7490,7 +7501,7 @@ msgstr "Başlanmazdan {0} min öň"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog {seconds} sekuntdan ýazgyny duruzar."
 
 #: src/meeting/config.rs
@@ -7504,7 +7515,7 @@ msgstr "Duşuşyk çatyny ýazga almak üçin iş stolunyň aýratyn mümkinçil
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Siziň goýup giden bir belligiňiz ýatda saklanmady; gaýtadan synanyşmak üçin ony täzeden açyň."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Gatnaşyjylaryň biri ýazga razy bolmady. Anarlog ýazgyny duruzdy."
 
 msgid "Account refresh: {error}"

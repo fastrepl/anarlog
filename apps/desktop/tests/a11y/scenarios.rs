@@ -6769,9 +6769,37 @@ fn note_header_has_view_tabs_folder_and_a_more_menu() {
     app.keys(&["down"]);
     let tree = app.tree();
     assert_eq!(tree.focused().role(), Role::MenuItem, "{}", tree.outline());
-    assert_eq!(tree.focused().label(), "Resume listening");
+    assert_eq!(tree.focused().label(), "Resume recording");
     app.keys(&["down"]);
     assert_eq!(app.tree().focused().label(), "Move to");
+}
+
+#[test]
+fn recording_actions_in_the_note_and_transcript_menus_follow_the_app_language() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("ko", cx));
+    let expect = |label: &str| {
+        let tree = app.tree();
+        let item = tree.find(Role::MenuItem, label);
+        assert_eq!(item.effective_language(), Some("ko"), "{label}");
+        app.keys(&["escape"]);
+    };
+    for (session, label) in [("s-hiring", "녹음 시작"), ("s-critique", "녹음 재개")] {
+        app.open(Route::Session(SessionId(session.into())));
+        app.press(
+            app.tree()
+                .find(Role::Button, i18n::t_static("ko", "More"))
+                .id,
+        );
+        expect(label);
+    }
+    let transcript = i18n::t_static("ko", "Transcript");
+    app.press(app.tree().find(Role::Tab, transcript).id);
+    let tab = app.tree().find(Role::Tab, transcript).raw().bounds();
+    app.right_click(center(tab.unwrap()));
+    expect("녹음 재개");
 }
 
 #[test]

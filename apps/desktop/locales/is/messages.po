@@ -5290,6 +5290,17 @@ msgstr "Hætta að bæta sjálfkrafa við"
 msgid "Stop listening"
 msgstr "Hætta að hlusta"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Stöðva upptöku"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Halda upptöku áfram"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Stöðva upptöku þegar fundi lýkur"
@@ -6414,8 +6425,8 @@ msgstr "Glósa í þessari sameiginlegu möppu er of djúpt í undirmöppum til 
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Glósa sem þú fórst úr var ekki vistuð; opnaðu hana aftur til að reyna á ný."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Þátttakandi hafnaði upptöku. Anarlog hætti að hlusta."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Þátttakandi hafnaði upptöku. Anarlog stöðvaði upptökuna."
 
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
@@ -7936,8 +7947,8 @@ msgstr "Er fundinum lokið?"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Eftir {seconds} sek. hættir Anarlog að hlusta."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Eftir {seconds} sek. stöðvar Anarlog upptökuna."
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Disabled or removed calendar"
