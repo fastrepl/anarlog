@@ -6593,8 +6593,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlogni yangilash kerak"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Bu qayd endi yangilanmayapti. Saqlanmagan matndan nusxa oling, keyin Anarlogni qayta ishga tushiring."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Bu qayd endi yangilanmayapti. Qayddan chiqishdan oldin butun matnidan boshqa ilovaga nusxa oling."
 
 #: src/product/onboarding/view/sections.rs
 msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat."
@@ -11539,3 +11539,11 @@ msgstr "Ovoz Intellekt bo'limidagi OpenRouter kalitidan faqat openrouter.ai, eu.
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT administratoringiz Google Antigravity'ni o'chirib qo'ygan."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Havola"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Kamroq ko'rsatish"

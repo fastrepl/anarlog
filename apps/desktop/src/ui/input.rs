@@ -792,6 +792,7 @@ impl TextInput {
         if self.buffer.marked.is_some() || event.prefer_character_input {
             return;
         }
+        self.buffer.unmark();
         let modifiers = event.keystroke.modifiers;
         let plain = !modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform;
         if self.editor_keys && plain {
@@ -1193,8 +1194,10 @@ impl TextInput {
             return;
         };
         let len = self.buffer.text.len();
-        self.buffer.anchor = clamp_char_boundary(&self.buffer.text, anchor.min(len));
-        self.buffer.cursor = clamp_char_boundary(&self.buffer.text, focus.min(len));
+        let anchor = clamp_char_boundary(&self.buffer.text, anchor.min(len));
+        let cursor = clamp_char_boundary(&self.buffer.text, focus.min(len));
+        self.buffer.move_to(anchor, false);
+        self.buffer.move_to(cursor, true);
         self.wrap_end = focus_wrap_end && focus <= len;
         self.preferred_x = None;
         self.reveal = true;
@@ -1278,6 +1281,9 @@ impl EntityInputHandler for TextInput {
         cx: &mut Context<Self>,
     ) {
         if self.read_only {
+            return;
+        }
+        if range.is_none() && text.is_empty() && self.buffer.marked.is_none() {
             return;
         }
         if self.secret && !text.is_ascii() {
@@ -2902,6 +2908,67 @@ mod tests {
             });
             assert_eq!(reports(cx), 1, "move, multiline {multiline}");
         }
+    }
+
+    #[gpui::test]
+    fn erasing_a_composing_letter_gives_the_keys_back_and_keeps_undo_steps(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (input, cx) = cx.add_window_view(|_, cx| TextInput::new("", cx));
+        let mark = |cx: &mut gpui::VisualTestContext, text: &str| {
+            input.update_in(cx, |input, window, cx| {
+                input.replace_and_mark_text_in_range(None, text, None, window, cx);
+            });
+        };
+        let text = |cx: &mut gpui::VisualTestContext| {
+            input.read_with(cx, |input, _| input.buffer.text.clone())
+        };
+        input.update(cx, |input, cx| input.set_text("abc".into(), cx));
+        cx.update(|window, cx| {
+            input.focus_handle(cx).focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+
+        mark(cx, "ㅎ");
+        mark(cx, "");
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(text(cx), "ab");
+        cx.simulate_keystrokes("secondary-z");
+        assert_eq!(text(cx), "abc");
+
+        cx.simulate_keystrokes("shift-left shift-left");
+        for text in ["", "ㅎ", "한", "", ""] {
+            mark(cx, text);
+        }
+        input.update_in(cx, |input, window, cx| {
+            input.replace_text_in_range(None, "한", window, cx);
+        });
+        assert_eq!(text(cx), "a한");
+        cx.simulate_keystrokes("secondary-z");
+        mark(cx, "");
+        assert_eq!(text(cx), "abc");
+
+        mark(cx, "ㅎ");
+        mark(cx, "");
+        let bounds = input.read_with(cx, |input, _| input.layout.as_ref().unwrap().0);
+        for x in [bounds.left(), bounds.right()] {
+            cx.simulate_click(point(x, bounds.center().y), gpui::Modifiers::none());
+        }
+        mark(cx, "한");
+        input.update_in(cx, |input, window, cx| {
+            input.replace_text_in_range(None, "한", window, cx);
+        });
+        assert_eq!(text(cx), "a한");
+        cx.simulate_keystrokes("secondary-z");
+        assert_eq!(text(cx), "a");
+        cx.simulate_keystrokes("secondary-z");
+        assert_eq!(text(cx), "abc");
+
+        mark(cx, "ㅎ");
+        mark(cx, "");
+        cx.simulate_keystrokes("secondary-z");
+        assert_eq!(text(cx), "abc");
     }
 
     #[gpui::test]

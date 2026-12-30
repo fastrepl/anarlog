@@ -7600,8 +7600,8 @@ msgid "Anarlog needs an update"
 msgstr "Az Anarlog frissítésre szorul"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Ez a jegyzet már nem frissül. Másolja ki a nem mentett szöveget, majd indítsa újra az Anarlogot."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Ez a jegyzet már nem frissül. Mielőtt kilép belőle, másolja át a teljes szövegét egy másik alkalmazásba."
 
 #: src/application/startup.rs
 #: src/main.rs
@@ -11537,3 +11537,11 @@ msgstr "A Beszéd csak a következőkkel osztja meg az MI-modellek OpenRouter-ku
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Az informatikai rendszergazda kikapcsolta a Google Antigravity szolgáltatást."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Hivatkozás"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Kevesebb megjelenítése"

@@ -28,8 +28,8 @@ use crate::ui::a11y::Accessible;
 use crate::ui::components::{BUTTON_HEIGHT, Button, ButtonVariant};
 use crate::workspace::resource_list::scroll_into_view;
 
-pub(super) const KEY_REPEAT_DELAY: Duration = Duration::from_secs(2);
-pub(super) const KEY_REPEAT_GAP: Duration = Duration::from_millis(30);
+pub(crate) const KEY_REPEAT_DELAY: Duration = Duration::from_secs(2);
+pub(crate) const KEY_REPEAT_GAP: Duration = Duration::from_millis(30);
 const SEEN_KEY: &str = "gpui_trial_dialogs_seen";
 const PRO_TRIAL_DAYS: i64 = super::onboarding::PRO_TRIAL_DAYS as i64;
 

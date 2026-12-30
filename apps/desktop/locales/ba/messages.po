@@ -7642,8 +7642,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog-ты яңыртырға кәрәк"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Был яҙма башҡа яңыртылмай. Һаҡланмаған тексты копиялағыҙ, шунан Anarlog-ты яңынан башлағыҙ."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Был яҙма башҡа яңыртылмай. Яҙманан сығыр алдынан бөтә текстын икенсе ҡушымтаға копиялағыҙ."
 
 #: src/application/startup.rs
 #: src/main.rs
@@ -11531,3 +11531,11 @@ msgstr "«Телмәр» бүлеге «Интеллект»тағы OpenRouter 
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT администраторығыҙ Google Antigravity-ҙы һүндергән."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Һылтанма"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Әҙерәк күрһәтеү"

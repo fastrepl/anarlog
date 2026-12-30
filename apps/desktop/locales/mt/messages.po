@@ -7620,8 +7620,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Xi ħaġa marret ħażin. Ikkopja kull test li mhux issejvjat, imbagħad erġa' ibda Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Din in-nota ma għadhiex tiġi aġġornata. Ikkopja kull test li mhux issejvjat, imbagħad erġa' ibda Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Din in-nota ma għadhiex tiġi aġġornata. Ikkopja t-test kollu tagħha f'app oħra qabel ma toħroġ minnha."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11762,3 +11762,11 @@ msgstr "Il-Vuċi tuża ċ-ċavetta OpenRouter tal-Intelliġenza biss ma' openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "L-amministratur tal-IT tiegħek itfa Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Uri inqas"
