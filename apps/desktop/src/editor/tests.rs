@@ -786,6 +786,37 @@ fn pasted_icons_and_mail_links_leave_the_text_around_them() {
 }
 
 #[test]
+fn a_drawing_alone_on_a_line_of_pasted_code_is_refused() {
+    let svg = "<svg><path/></svg>";
+    let hidden = "<svg aria-hidden='true'><path/></svg>";
+    for refused in [
+        format!("<pre>a\n{svg}\nb</pre>"),
+        format!("<pre>a\n \t{svg}  \nb</pre>"),
+        format!("<pre>{svg}\na</pre>"),
+        format!("<pre>a\n{svg}</pre>"),
+        format!("<pre>a<br>{svg}\nb</pre>"),
+        format!("<pre><code><i>a\n</i><b> {svg}</b><i>\n<b>b</b></i></code></pre>"),
+    ] {
+        assert!(super::html::parse(&refused).is_err(), "{refused}");
+    }
+    for (kept, text) in [
+        (format!("<pre>a {svg}\nb</pre>"), "a \nb"),
+        (
+            format!("<pre>a\n<span>{svg}</span> <b>b</b>\nc</pre>"),
+            "a\n b\nc",
+        ),
+        (format!("<pre>a\n{hidden}\nb</pre>"), "a\n\nb"),
+        (
+            format!("<p>\n  {svg}\n  <b>a</b>\n</p>"),
+            "\n  \n  a<bold>\n",
+        ),
+    ] {
+        let (document, _) = super::html::parse(&kept).unwrap();
+        assert_eq!(marked_runs(&document.root.value()).concat(), text, "{kept}");
+    }
+}
+
+#[test]
 fn a_mail_link_showing_a_web_address_is_not_a_web_link() {
     let address = "https://example.com/a";
     for (html, mail) in [

@@ -58,10 +58,29 @@ fn has_content(nodes: &[Value]) -> bool {
     })
 }
 
-fn without_icons(mut nodes: Vec<Value>) -> EditResult<Vec<Value>> {
-    let alone =
-        |line: &[Value]| line.iter().any(|node| node["type"] == "svg") && !has_content(line);
-    if nodes.split(|node| node["type"] == "hardBreak").any(alone) {
+fn lone_drawing(nodes: &[Value], literal: bool) -> bool {
+    let (mut drawing, mut content) = (false, false);
+    for node in nodes {
+        let text = node["text"].as_str().filter(|_| literal);
+        let (before, after) = match text.and_then(|text| text.split_once('\n')) {
+            Some((before, rest)) => (before, rest.rsplit('\n').next().unwrap_or(rest)),
+            None if node["type"] == "hardBreak" => ("", ""),
+            None => {
+                drawing |= node["type"] == "svg";
+                content |= has_content(std::slice::from_ref(node));
+                continue;
+            }
+        };
+        if drawing && !content && before.trim().is_empty() {
+            return true;
+        }
+        (drawing, content) = (false, !after.trim().is_empty());
+    }
+    drawing && !content
+}
+
+fn without_icons(mut nodes: Vec<Value>, literal: bool) -> EditResult<Vec<Value>> {
+    if lone_drawing(&nodes, literal) {
         return Err(unsupported("svg"));
     }
     nodes.retain(|node| node["type"] != "svg");
@@ -232,14 +251,14 @@ fn blocks(content: Vec<Value>) -> EditResult<Vec<Value>> {
             inline.push(child);
         } else {
             if !inline.is_empty() {
-                let inline = without_icons(std::mem::take(&mut inline))?;
+                let inline = without_icons(std::mem::take(&mut inline), false)?;
                 result.push(json!({"type":"paragraph","content":inline}));
             }
             result.push(child);
         }
     }
     if !inline.is_empty() || result.is_empty() {
-        result.push(json!({"type":"paragraph","content":without_icons(inline)?}));
+        result.push(json!({"type":"paragraph","content":without_icons(inline, false)?}));
     }
     Ok(result)
 }
@@ -491,7 +510,7 @@ fn convert(
     {
         return Err("HTML has a table cell with no supported content; paste as plain text".into());
     }
-    children = without_icons(children)?;
+    children = without_icons(children, kind == "codeBlock")?;
     if matches!(
         kind,
         "table" | "tableRow" | "bulletList" | "orderedList" | "taskList"
