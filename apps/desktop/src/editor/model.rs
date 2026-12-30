@@ -3666,31 +3666,33 @@ fn word_before(
 fn mask_addresses(tail: &mut String, before: &str) -> bool {
     const DELIMITERS: [char; 5] = ['*', '_', '~', '=', '`'];
     let text = format!("{before}{tail}");
+    let mut rest = text.as_str();
     let mut masked = String::with_capacity(text.len());
     let mut after_address = false;
-    for word in text.split_inclusive(char::is_whitespace) {
-        let Some(address) = super::clipboard::address_run(word) else {
-            masked.push_str(word);
-            continue;
-        };
-        masked.push_str(&word[..address.start]);
-        after_address = address.end == word.len();
-        let mut kept = &word[address.clone()];
+    while let Some(address) = super::clipboard::address_run(rest) {
+        masked.push_str(&rest[..address.start]);
+        after_address = address.end == rest.len();
+        let mut kept = &rest[address.clone()];
         if after_address {
             kept = kept.trim_end_matches(DELIMITERS);
             let mut in_word = false;
             masked = masked
                 .chars()
                 .map(|c| {
-                    let delimiter = DELIMITERS.contains(&c);
-                    in_word = c.is_alphanumeric() || (in_word && delimiter);
-                    if in_word && delimiter { '\u{fffc}' } else { c }
+                    in_word = c.is_alphanumeric() || (in_word && c == '_');
+                    let in_address = DELIMITERS.contains(&c) && kept.contains(c);
+                    if in_address || (in_word && c == '_') {
+                        '\u{fffc}'
+                    } else {
+                        c
+                    }
                 })
                 .collect();
         }
         masked.push_str(&"\u{fffc}".repeat(kept.len()));
-        masked.push_str(&word[address.start + kept.len()..]);
+        rest = &rest[address.start + kept.len()..];
     }
+    masked.push_str(rest);
     *tail = masked.chars().skip(before.chars().count()).collect();
     after_address
 }

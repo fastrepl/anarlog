@@ -2736,6 +2736,21 @@ fn shortcuts_keep_the_characters_of_a_typed_address() {
             plain("a_b (https://a.invalid/c_d)"),
         ),
         (
+            "<https://a.invalid/x>|https://b.invalid/c_d_e",
+            plain("<https://a.invalid/x>|https://b.invalid/c_d_e"),
+        ),
+        (
+            "==see https://a.invalid/?k=v==",
+            plain("==see https://a.invalid/?k=v=="),
+        ),
+        (
+            "a**see https://a.invalid/x**",
+            json!([
+                {"type":"text","text":"a"},
+                {"type":"text","text":"see https://a.invalid/x","marks":bold}
+            ]),
+        ),
+        (
             "**see https://a.invalid/c_d** _e_ -> 1/2 \"ok\"",
             json!([
                 {"type":"text","text":"see https://a.invalid/c_d","marks":bold},
