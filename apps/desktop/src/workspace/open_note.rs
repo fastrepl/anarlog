@@ -2231,6 +2231,7 @@ impl NoteView {
 
     fn apply_details(&mut self, row: &Value, cx: &gpui::App) {
         let shown = self.shown_summary();
+        let listed = summary_tabs(&self.tabs());
         let summaries: Vec<Value> = row["summaries"]
             .as_str()
             .and_then(|json| serde_json::from_str(json).ok())
@@ -2318,6 +2319,13 @@ impl NoteView {
             summaries,
             unstored,
         };
+        let tabs = self.tabs();
+        if listed
+            .into_iter()
+            .any(|id| !tabs.contains(&NoteTab::Summary(id)))
+        {
+            self.picker = None;
+        }
         if self.view.is_none() && self.shown_summary() != shown {
             self.view = shown
                 .map(NoteTab::Summary)
@@ -8175,6 +8183,32 @@ mod tests {
         note.read_with(cx, |note, _| {
             assert_eq!(note.shown_summary().as_deref(), Some("second"))
         });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_dropdown_closes_when_a_listed_summary_is_removed_elsewhere(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second", "third"]);
+        let note = fixture.note.clone();
+        let session = fixture.open.summary.id.clone();
+        for gone in ["third", "first"] {
+            note.update_in(cx, |note, window, cx| note.open_picker(window, cx));
+            settle(cx, |cx| cx.debug_bounds("summary-template-0").is_some());
+            let row = cx.debug_bounds("summary-template-0").unwrap().center();
+            execute(&fixture.runtime, REMOVE_ELSEWHERE, vec![json!(gone)]);
+            settle(cx, |cx| {
+                note.read_with(cx, |note, _| {
+                    !note.tabs().contains(&NoteTab::Summary(gone.into()))
+                })
+            });
+            cx.simulate_keystrokes("enter");
+            cx.simulate_click(row, gpui::Modifiers::none());
+            note.read_with(cx, |note, _| assert!(note.picker.is_none()));
+            cx.update(|_, cx| {
+                let jobs = summary::SummaryJobs::global(cx);
+                assert!(jobs.read(cx).job(&session).is_none());
+            });
+        }
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 

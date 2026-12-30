@@ -1686,8 +1686,8 @@ impl NoteView {
     }
 
     fn choose_template(&mut self, template: Option<Arc<str>>, cx: &mut Context<Self>) {
-        self.picker = None;
-        if self.can_apply_template(cx)
+        if self.picker.take().is_some()
+            && self.can_apply_template(cx)
             && let Some(NoteTabTarget(document)) = self.active_summary_document(cx)
         {
             self.generate_summary(document, Some(template.map(|id| id.to_string())), cx);
@@ -2260,7 +2260,8 @@ impl NoteView {
                                         .hover(move |style| style.text_color(colors.foreground))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             cx.stop_propagation();
-                                            if this.can_apply_template(cx) {
+                                            if this.picker.is_some() && this.can_apply_template(cx)
+                                            {
                                                 this.regenerate(cx)
                                             }
                                         }))
