@@ -433,7 +433,9 @@ fn typed_text(
         } else {
             push(&marks, space);
         }
-        let mut literal = if !links.is_empty() || format == Format::Pdf {
+        let mut literal = if !links.is_empty() {
+            escape_label(line.as_str())
+        } else if format == Format::Pdf {
             escape_markdown(line.as_str())
         } else {
             escape_around_addresses(line.as_str(), plain && next.is_none() && !encodes_first)
@@ -563,13 +565,21 @@ fn literal_target(url: &str) -> String {
     }
 }
 
+fn escape_label(text: &str) -> String {
+    let escaped = escape_markdown(text);
+    if escaped == text {
+        return escaped;
+    }
+    WEB_ADDRESS
+        .replace_all(&escaped, |address: &regex::Captures| {
+            address[0].replace(':', "\\:").replace('.', "\\.")
+        })
+        .into_owned()
+}
+
 fn literal_address(text: &str, target: &str) -> String {
     if text.contains(';') || !text.starts_with(['h', 'H']) {
-        let mut label = escape_markdown(text);
-        if text.contains(STAR_KEYCAP) {
-            label = label.replace(':', "\\:").replace('.', "\\.");
-        }
-        format!("[{label}]({})", literal_target(target))
+        format!("[{}]({})", escape_label(text), literal_target(target))
     } else {
         format!("<{target}>")
     }

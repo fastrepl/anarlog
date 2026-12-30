@@ -3455,6 +3455,68 @@ fn markdown_exports_link_typed_addresses_up_to_their_last_emoji_or_bracket() {
 }
 
 #[test]
+fn exported_link_text_with_an_address_is_the_same_after_import() {
+    let link = |href: &str| json!([{"type":"link","attrs":{"href":href}}]);
+    for (text, marks, url) in [
+        (
+            "www.example.invalid/a*b",
+            json!([]),
+            "http://www.example.invalid/a*b",
+        ),
+        (
+            "www.example.invalid/a[b]",
+            json!([]),
+            "http://www.example.invalid/a[b]",
+        ),
+        (
+            "www.example.invalid/?a=1&b=2",
+            json!([]),
+            "http://www.example.invalid/?a=1&b=2",
+        ),
+        (
+            "www.example.invalid/a*b",
+            link("http://www.example.invalid/a*b"),
+            "http://www.example.invalid/a*b",
+        ),
+        (
+            "1. page https://example.invalid/a[b]",
+            link("https://example.invalid/c"),
+            "https://example.invalid/c",
+        ),
+    ] {
+        let mut meeting = data::parse("md", "Links", "").unwrap().remove(0);
+        meeting.documents[0]["body_format"] = json!("prosemirror_json");
+        meeting.documents[0]["body"] = json!(
+            json!({"type":"doc","content":[{"type":"paragraph","content":[
+                {"type":"text","text":"See "},
+                {"type":"text","text":text,"marks":marks},
+                {"type":"text","text":" (R&D)"}
+            ]}]})
+            .to_string()
+        );
+        let options = ExportOptions {
+            format: Format::Markdown,
+            memo: true,
+            summary: false,
+            ..Default::default()
+        };
+        let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
+        let output = input.memo_md.unwrap();
+        let imported = data::parse("md", "Links", &output).unwrap().remove(0);
+        let body: Value =
+            serde_json::from_str(imported.documents[0]["body"].as_str().unwrap()).unwrap();
+        let nodes = body["content"][0]["content"].as_array().unwrap();
+        let shown: String = nodes
+            .iter()
+            .map(|node| node["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(shown, format!("See {text} (R&D)"), "{output}");
+        assert_eq!(nodes[1]["text"], text, "{output}");
+        assert_eq!(nodes[1]["marks"][0]["attrs"]["href"], url, "{output}");
+    }
+}
+
+#[test]
 fn storage_move_checks_containment_tampering_and_rolls_back_pointer() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");
