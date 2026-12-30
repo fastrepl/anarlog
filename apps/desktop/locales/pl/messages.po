@@ -11531,3 +11531,11 @@ msgstr "Sekcja Głos udostępnia klucz OpenRouter z sekcji Modele AI tylko adres
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Administrator IT wyłączył Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Pokaż mniej"

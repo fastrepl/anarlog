@@ -11364,3 +11364,11 @@ msgstr "Ahotsak helbide hauekin soilik partekatzen du Adimenako OpenRouter gakoa
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Zure IT administratzaileak Google Antigravity desgaitu du."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Esteka"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Erakutsi gutxiago"

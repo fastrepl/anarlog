@@ -11531,3 +11531,11 @@ msgstr "Глас дели OpenRouter кључ из AI модела само са
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Ваш IT администратор је искључио Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Веза"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Прикажи мање"

@@ -11539,3 +11539,11 @@ msgstr "Η ενότητα «Φωνή» μοιράζεται το κλειδί Op
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Ο διαχειριστής IT απενεργοποίησε το Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Σύνδεσμος"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Εμφάνιση λιγότερων"

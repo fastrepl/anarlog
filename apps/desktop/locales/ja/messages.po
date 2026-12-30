@@ -11508,3 +11508,7 @@ msgstr "「音声」で「AI」のOpenRouterキーを共用できるのは、接
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT管理者によってGoogle Antigravityがオフにされています。"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "リンク"

@@ -11643,3 +11643,11 @@ msgstr "Dim ond gydag openrouter.ai, eu.openrouter.ai neu us.openrouter.ai y mae
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Diffoddodd eich gweinyddwr TG Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Dolen"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Dangos llai"

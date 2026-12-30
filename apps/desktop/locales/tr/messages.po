@@ -11548,3 +11548,11 @@ msgstr "Konuşma tanıma, “Yapay zekâ” bölümündeki OpenRouter anahtarın
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "BT yöneticiniz Google Antigravity'yi kapattı."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Bağlantı"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Daha az göster"

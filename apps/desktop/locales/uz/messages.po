@@ -11539,3 +11539,11 @@ msgstr "Ovoz Intellekt bo'limidagi OpenRouter kalitidan faqat openrouter.ai, eu.
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT administratoringiz Google Antigravity'ni o'chirib qo'ygan."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Havola"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Kamroq ko'rsatish"

@@ -11537,3 +11537,11 @@ msgstr "Balss izmanto sadaļas „Intelekts” OpenRouter atslēgu tikai ar open
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Jūsu IT administrators ir izslēdzis Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Saite"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Rādīt mazāk"

@@ -640,6 +640,42 @@ impl Harness {
     }
 }
 
+impl Drop for Harness {
+    fn drop(&mut self) {
+        use desktop_gpui::meeting::{
+            MeetingServices, capture::CaptureEvent, host, live::LiveState,
+        };
+        use futures::StreamExt as _;
+
+        if std::thread::panicking() {
+            return;
+        }
+        let recorder = self.app.update(|cx| {
+            let services = cx.try_global::<MeetingServices>()?.clone();
+            let (changed, changes) = futures::channel::mpsc::unbounded();
+            let watch = cx.subscribe(&LiveState::global(cx)?, move |_, _: &CaptureEvent, _| {
+                changed.unbounded_send(()).ok();
+            });
+            Some((services, changes, watch, cx.foreground_executor().clone()))
+        });
+        let Some((services, mut changes, _watch, executor)) = recorder else {
+            return;
+        };
+        let unfinished = services.capture.active_probe();
+        let finished = async {
+            host::acknowledged(host::stop(&services)).await.ok();
+            while unfinished() {
+                changes.next().await.expect("recording events ended early");
+            }
+        };
+        let tokio = tokio::runtime::Runtime::new().unwrap();
+        let _entered = tokio.enter();
+        executor
+            .block_test(tokio::time::timeout(Duration::from_secs(30), finished))
+            .expect("the recording never finished");
+    }
+}
+
 fn prepare(runtime: &RuntimeHandle, fixtures: bool) {
     let mut state = runtime.state();
     while !matches!(

@@ -11885,3 +11885,11 @@ msgstr "वॉइस, इंटेलिजेंस की OpenRouter कुं
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "आपके IT एडमिन ने Google Antigravity बंद कर दिया है।"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "लिंक"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "कम दिखाएँ"

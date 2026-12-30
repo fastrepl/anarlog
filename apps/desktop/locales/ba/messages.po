@@ -11531,3 +11531,11 @@ msgstr "«Телмәр» бүлеге «Интеллект»тағы OpenRouter 
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT администраторығыҙ Google Antigravity-ҙы һүндергән."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Һылтанма"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Әҙерәк күрһәтеү"

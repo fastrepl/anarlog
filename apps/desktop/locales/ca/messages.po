@@ -12014,3 +12014,11 @@ msgstr "Veu comparteix la clau d'OpenRouter d'Intel·ligència només amb openro
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "L'administrador de TI ha desactivat Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Enllaç"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Mostra'n menys"

@@ -11830,3 +11830,11 @@ msgstr "Voz solo comparte la clave de OpenRouter de Inteligencia con openrouter.
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Tu administrador de TI desactivó Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Enlace"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Mostrar menos"

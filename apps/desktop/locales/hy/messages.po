@@ -11762,3 +11762,11 @@ msgstr "«Ձայն» բաժինն օգտագործում է «Բանականու
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Ձեր ՏՏ ադմինիստրատորն անջատել է Google Antigravity-ն։"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Հղում"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Ցույց տալ ավելի քիչ"
