@@ -715,10 +715,11 @@ pub fn restore_comment_anchors<'a>(
     let start = projection.byte_index_at(inserted.start);
     let end = projection.byte_index_at(inserted.end);
     let units = LazyCell::new(|| text.encode_utf16().collect::<Vec<_>>());
-    let mut restored: HashMap<_, _> = anchors
+    let held: HashMap<_, _> = anchors
         .iter()
-        .map(|anchor| (anchor.comment_id.clone(), anchor.clone()))
+        .map(|anchor| (&anchor.comment_id, anchor))
         .collect();
+    let mut restored = Vec::new();
     for (comment_id, anchor, snapshot_revision) in items {
         let quote = anchor.quote_exact.as_str();
         let nearby = text.floor_char_boundary(start.saturating_sub(quote.len()))
@@ -729,29 +730,28 @@ pub fn restore_comment_anchors<'a>(
                 || held.from > inserted.end
                 || units[words].iter().copied().eq(quote.encode_utf16())
         };
-        if !text[nearby].contains(quote) || restored.get(&comment_id).is_some_and(intact) {
-            continue;
-        }
-        if let Some(range) = resolve_comment_anchor_in_projection(
-            document,
-            &projection,
-            anchor,
-            current_revision,
-            snapshot_revision,
-        ) && range.from < inserted.end
-            && range.to > inserted.start
-        {
-            restored.insert(
-                comment_id.clone(),
-                ResolvedCommentAnchor {
-                    comment_id,
-                    from: range.from,
-                    to: range.to,
-                },
-            );
+        let held = held.get(&comment_id).copied();
+        let found = if !text[nearby].contains(quote) || held.is_some_and(intact) {
+            None
+        } else {
+            resolve_comment_anchor_in_projection(
+                document,
+                &projection,
+                anchor,
+                current_revision,
+                snapshot_revision,
+            )
+            .filter(|range| range.from < inserted.end && range.to > inserted.start)
+        };
+        let range = found.map(|range| (range.from, range.to));
+        if let Some((from, to)) = range.or(held.map(|held| (held.from, held.to))) {
+            restored.push(ResolvedCommentAnchor {
+                comment_id,
+                from,
+                to,
+            });
         }
     }
-    let mut restored: Vec<_> = restored.into_values().collect();
     restored.sort_by_key(|anchor| (anchor.from, anchor.to));
     restored
 }
@@ -985,6 +985,25 @@ mod tests {
         for (old, new) in [(&before, after), (after, &before)] {
             let (remapped, _) = remap_anchors_through_change(&anchors, &old.root, &new.root, 7);
             assert_eq!(remapped, anchors);
+        }
+    }
+
+    #[test]
+    fn restored_anchors_on_the_same_words_keep_comment_order() {
+        let ids = ["h", "c", "f", "a", "g", "b", "e", "d"];
+        let before = doc(json!([p("old beta")]));
+        let beta = capture_comment_anchor(&before, 5, 9).unwrap();
+        let comments = || ids.map(|id| (Arc::from(id), &beta, Some(1)));
+        let held = resolve_comment_anchors(&before, Some(1), comments());
+        let after = doc(json!([p("new old beta")]));
+
+        for held in [held, Vec::new()] {
+            let (held, _) = remap_anchors_through_change(&held, &before.root, &after.root, 5);
+            let restored =
+                restore_comment_anchors(&after, Some(2), comments(), &held, 1..after.units());
+            let order: Vec<_> = restored.iter().map(|a| a.comment_id.as_ref()).collect();
+            assert_eq!(order, ids);
+            assert!(restored.iter().all(|a| (a.from, a.to) == (9, 13)));
         }
     }
 }
