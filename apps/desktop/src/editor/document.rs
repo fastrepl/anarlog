@@ -423,6 +423,7 @@ pub struct Document {
     pub original: Arc<str>,
     original_root: NodeRef,
     pub(super) added_title: Option<NodeRef>,
+    pub(super) first_line_unsaved: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -492,16 +493,19 @@ impl Document {
             root,
             original: body,
             added_title: None,
+            first_line_unsaved: false,
         })
     }
 
     pub fn parse_titled(body: Arc<str>, title: Option<&str>) -> EditResult<Self> {
         let titled = title.and_then(|title| super::title::with_first_line_title(&body, title));
-        let Some((body, added)) = titled else {
+        let Some((titled, added)) = titled else {
             return Self::parse(body);
         };
-        let mut document = Self::parse(body.into())?;
+        let mut document = Self::parse(titled.into())?;
         document.added_title = document.root.children.get(0).filter(|_| added).cloned();
+        document.first_line_unsaved =
+            added || super::title::first_line_title(&body).is_none_or(|line| line.is_empty());
         Ok(document)
     }
 

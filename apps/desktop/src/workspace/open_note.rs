@@ -307,6 +307,7 @@ struct LiveHover {
 struct SummaryEditor {
     editor: Entity<EditorPane>,
     heading: Option<String>,
+    retitled: bool,
     applied_save_seq: u64,
     conflict: bool,
     _subscriptions: [Subscription; 3],
@@ -1796,10 +1797,12 @@ impl NoteView {
                         .update(cx, |editor, _| editor.keep_first_line(first, &title))
                 })
             {
+                summary.retitled = false;
                 return true;
             }
             let editor = summary.editor.read(cx);
             let dirty = editor.is_dirty();
+            let loading = editor.is_loading();
             let current = summary.heading.as_deref() == Some(title.as_str())
                 || !dirty
                     && editor.awaits_attachment()
@@ -1809,7 +1812,8 @@ impl NoteView {
                     .editor
                     .update(cx, |editor, _| editor.set_title(&title));
             }
-            current || dirty
+            summary.retitled = keeps_first_line && loading && !current;
+            current || dirty || summary.retitled
         });
     }
 
@@ -3716,7 +3720,9 @@ impl NoteView {
         let editor = match self.summary_editors.get(&document.id) {
             Some(summary)
                 if summary.editor.read(cx).is_dirty()
-                    || summary.editor.read(cx).init.document.updated_at >= document.updated_at =>
+                    || !summary.retitled
+                        && summary.editor.read(cx).init.document.updated_at
+                            >= document.updated_at =>
             {
                 summary.editor.clone()
             }
@@ -3768,12 +3774,12 @@ impl NoteView {
             document: document.clone(),
             return_focus: self.title.focus_handle(cx),
         };
-        let kept = self.summary_editors.get(&document.id).and_then(|summary| {
-            summary
-                .editor
-                .read(cx)
-                .first_line_above_title(&document.body, &document.body_format)
-        });
+        let keeps_first_line = self
+            .summary_editors
+            .get(&document.id)
+            .is_some_and(|summary| {
+                summary.retitled || summary.editor.read(cx).has_title_below_first_line()
+            });
         let runtime = self.runtime.clone();
         let attachments = self
             .memo()
@@ -3781,7 +3787,7 @@ impl NoteView {
         let summary_locks = self.summary_locks;
         let header = self.note_header(true, cx);
         let editor = cx.new(|cx| {
-            let open = if kept.is_some() {
+            let open = if keeps_first_line {
                 EditorPane::titled_below_first_line
             } else {
                 EditorPane::titled
@@ -3838,15 +3844,16 @@ impl NoteView {
                 }
             }),
         ];
-        let heading = kept.or_else(|| match title.trim() {
+        let heading = match title.trim() {
             "" => first_line_title(&document.body),
             title => Some(title.to_owned()),
-        });
+        };
         self.summary_editors.insert(
             id,
             SummaryEditor {
                 editor: editor.clone(),
                 heading,
+                retitled: false,
                 applied_save_seq: 0,
                 conflict: false,
                 _subscriptions: subscriptions,
@@ -9793,12 +9800,94 @@ mod tests {
             assert_eq!(shown(cx), ["Old", "New", "Elsewhere"]);
             summary_editor(&note, "summary", cx)
                 .update(cx, |editor, cx| editor.append_for_test(" too", cx));
-            settle(cx, |_| {
+            settle(cx, |cx| {
                 stored_body(&runtime, "summary").contains("Elsewhere too")
+                    && note.read_with(cx, |note, cx| {
+                        !note.is_busy() && !note.has_unsaved_summary(cx)
+                    })
             });
             assert_eq!(
                 lines(&stored_body(&runtime, "summary")),
                 ["Old", "New", "Elsewhere too"]
+            );
+            assert_eq!(
+                execute(&runtime, "SELECT title FROM sessions", vec![])[0]["title"],
+                "New"
+            );
+            futures::executor::block_on(runtime.shutdown()).unwrap();
+        }
+    }
+
+    #[gpui::test]
+    fn a_title_that_arrives_before_the_summary_loads_does_not_add_a_third_line(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for format in ["markdown", "prosemirror_json"] {
+            let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+            let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+            let texts = |body: &str| {
+                serde_json::from_str::<Value>(body).unwrap_or_default()["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|block| block["content"][0]["text"].as_str())
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            };
+            let shown = |cx: &mut gpui::VisualTestContext| {
+                summary_editor(&note, "summary", cx)
+                    .read_with(cx, |editor, _| editor.document_body())
+                    .map(|body| texts(&body))
+                    .unwrap_or_default()
+            };
+            let heading = |text: &str| json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": text}]});
+            let body = json!({"type": "paragraph", "content": [{"type": "text", "text": "Body"}]});
+            let stored = match format {
+                "markdown" => "# Old\n\n# New\n\nBody".to_owned(),
+                _ => json!({"type": "doc", "content": [heading("Old"), heading("New"), body]})
+                    .to_string(),
+            };
+            execute(
+                &runtime,
+                "UPDATE session_documents
+                 SET body = ?, body_format = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = 'summary'",
+                vec![json!(stored), json!(format)],
+            );
+            settle(cx, |cx| shown(cx) == ["Old", "New", "Body"]);
+            note.update(cx, |note, _| note.summary_editors.clear());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let loading = note.read_with(cx, |note, _| note.summary_editor_for("summary").unwrap());
+            assert!(loading.read_with(cx, |editor, _| editor.is_loading()));
+            note.update(cx, |note, cx| {
+                note.title
+                    .update(cx, |title, cx| title.set_text("New".into(), cx));
+                note.reopen_retitled_summaries(true, cx);
+            });
+            execute(&runtime, "UPDATE sessions SET title = 'New'", vec![]);
+            settle(cx, |cx| {
+                shown(cx).last().is_some_and(|line| line == "Body")
+                    && summary_editor(&note, "summary", cx) != loading
+            });
+            assert_eq!(shown(cx), ["Old", "New", "Body"]);
+            settle(cx, |cx| {
+                note.read_with(cx, |note, _| {
+                    note.current
+                        .as_ref()
+                        .is_some_and(|session| session.summary.title.as_ref() == "New")
+                })
+            });
+            summary_editor(&note, "summary", cx)
+                .update(cx, |editor, cx| editor.append_for_test(" more", cx));
+            settle(cx, |cx| {
+                stored_body(&runtime, "summary").contains("Body more")
+                    && note.read_with(cx, |note, cx| {
+                        !note.is_busy() && !note.has_unsaved_summary(cx)
+                    })
+            });
+            assert_eq!(
+                texts(&stored_body(&runtime, "summary")),
+                ["Old", "New", "Body more"]
             );
             assert_eq!(
                 execute(&runtime, "SELECT title FROM sessions", vec![])[0]["title"],

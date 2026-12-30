@@ -2262,6 +2262,7 @@ impl EditorModel {
             return None;
         }
         let added = self.document.added_title.take()?;
+        self.document.first_line_unsaved = false;
         self.erased_composition = None;
         let units = added.units();
         let shift = |position: usize, first: usize| {
@@ -2321,6 +2322,25 @@ impl EditorModel {
             inserted: 0,
         });
         Some(units)
+    }
+
+    pub fn has_saved_title_below(&self, first: &str, title: &str) -> bool {
+        let root = self
+            .composition
+            .as_ref()
+            .map_or(&self.document.root, |composition| &composition.before.root);
+        !self.document.first_line_unsaved
+            && !first.is_empty()
+            && first != title
+            && root.children.get(1).is_some_and(|second| {
+                second.kind() == "heading"
+                    && second.attr("level").and_then(Value::as_u64) == Some(1)
+                    && super::title::line_text(second) == title
+            })
+            && root
+                .children
+                .get(0)
+                .is_some_and(|line| super::title::line_text(line) == first)
     }
 
     pub fn replaced_title(&self) -> Option<&NodeRef> {

@@ -1098,6 +1098,30 @@ fn a_replaced_title_is_known_only_while_history_brings_it_back() {
 }
 
 #[test]
+fn a_title_below_the_first_line_counts_only_when_the_first_line_is_saved() {
+    let heading = |text: &str| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
+    let body = json!({"type":"paragraph","content":[{"type":"text","text":"Body"}]});
+    let blank = json!({"type":"heading","attrs":{"level":1}});
+    for (saved, below) in [
+        (vec![heading("Old"), heading("New"), body.clone()], true),
+        (vec![heading("New"), body.clone()], false),
+        (vec![blank, heading("New"), body.clone()], false),
+        (vec![heading("Old"), body.clone(), heading("New")], false),
+    ] {
+        let saved = json!({"type":"doc","content":saved}).to_string();
+        let document = Document::parse_titled(saved.into(), Some("Old")).unwrap();
+        let mut editor = EditorModel::new(document);
+        assert_eq!(
+            super::title::line_text(editor.document.root.children.get(0).unwrap()),
+            "Old"
+        );
+        assert_eq!(editor.has_saved_title_below("Old", "New"), below);
+        editor.compose(Some(1..1), "x", 1..1).unwrap();
+        assert_eq!(editor.has_saved_title_below("Old", "New"), below);
+    }
+}
+
+#[test]
 fn cancelled_input_does_not_bring_a_forgotten_title_back() {
     let heading = |text: &str| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
     for erased in [false, true] {

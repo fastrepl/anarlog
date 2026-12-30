@@ -7036,6 +7036,23 @@ fn a_view_still_reaches_its_target_after_an_added_title_goes(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn a_title_change_does_not_read_the_stored_summary_again(cx: &mut TestAppContext) {
+    let heading = |text: &str| json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": text}]});
+    let (fixture, cx) = fixture(cx, vec![heading("Old"), heading("New"), paragraph("Body")]);
+    let editor = &fixture.editor;
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.is_loaded() && !editor.is_dirty())
+    });
+    editor.update(cx, |editor, _| {
+        editor.set_title("Old");
+        editor.init.document.body = "unreadable".into();
+        editor.init.document.body_format = "markdown".into();
+        assert!(!editor.keep_first_line("Old", "Other"));
+        assert!(editor.keep_first_line("Old", "New"));
+    });
+}
+
+#[gpui::test]
 fn the_view_and_an_open_link_stay_after_an_added_title_goes(cx: &mut TestAppContext) {
     let heading = json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": "New"}]});
     for (edits, finds) in [(false, false), (true, false), (true, true)] {

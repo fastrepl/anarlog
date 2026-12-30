@@ -826,7 +826,7 @@ impl EditorPane {
         .detach();
         let runtime = context.runtime.clone();
         let snapshot = init.document.clone();
-        let display_title = title.clone().filter(|_| !title_below_first_line);
+        let display_title = title.clone();
         let load = cx.background_executor().spawn(async move {
             let (snapshot, latest_on_load) =
                 if snapshot.observed_seq.is_none() && !snapshot.is_unsaved() {
@@ -863,12 +863,14 @@ impl EditorPane {
                     ));
                 }
             };
+            let display_title = Self::title_above(display_title, title_below_first_line, &body);
+            let below = title_below_first_line && display_title.is_none();
             let mut document = Document::parse_titled(body, display_title.as_deref())?;
             document.ensure_image_trailing_paragraphs();
             let (journal, events) = SaveJournal::start(runtime, snapshot.clone())
                 .await
                 .map_err(|error| error.to_string())?;
-            Ok((document, snapshot, latest_on_load, journal, events))
+            Ok((document, below, snapshot, latest_on_load, journal, events))
         });
         cx.spawn_in(window, async move |entity, cx| {
             let loaded = load.await;
@@ -882,7 +884,8 @@ impl EditorPane {
                     _ => (None, None),
                 };
                 match loaded {
-                    Ok((document, loaded_snapshot, latest_on_load, journal, receiver)) => {
+                    Ok((document, below, loaded_snapshot, latest_on_load, journal, receiver)) => {
+                        this.title_below_first_line = below;
                         if this.init.document.same_revision_content(&loaded_snapshot)
                             && this.init.document.observed_seq.is_none()
                         {
@@ -2447,6 +2450,11 @@ impl EditorPane {
                     self.adopt_document_snapshot(effective_snapshot.clone());
                 }
                 let current_base = self.init.document.clone();
+                if let Some(model) = &mut self.model
+                    && current_base.same_revision_content(&effective_snapshot)
+                {
+                    model.document.first_line_unsaved = false;
+                }
                 if self
                     .in_flight_external_reload
                     .as_ref()
@@ -2616,16 +2624,6 @@ impl EditorPane {
         self.title_below_first_line
     }
 
-    pub fn first_line_above_title(&self, body: &Arc<str>, format: &str) -> Option<String> {
-        let title = self
-            .title
-            .as_deref()
-            .filter(|_| self.title_below_first_line)?;
-        let body = conflict::stored_prosemirror(body.clone(), format).ok()?;
-        super::title::is_below_first_line(&body, title)
-            .then(|| super::title::first_line_title(&body))?
-    }
-
     pub fn saved_first_line(&self) -> Option<String> {
         self.model
             .as_ref()
@@ -2634,27 +2632,20 @@ impl EditorPane {
             .map(super::title::line_text)
     }
 
-    fn title_above(&self, body: &Arc<str>, format: &str) -> Option<SharedString> {
-        self.title
-            .clone()
-            .filter(|_| self.first_line_above_title(body, format).is_none())
+    fn title_above(title: Option<SharedString>, below: bool, body: &str) -> Option<SharedString> {
+        title.filter(|title| !below || !super::title::is_below_first_line(body, title))
     }
 
     pub fn keep_first_line(&mut self, first: &str, title: &str) -> bool {
-        let stored = &self.init.document;
-        if self.is_dirty()
-            || !conflict::stored_prosemirror(stored.body.clone(), &stored.body_format).is_ok_and(
-                |body| {
-                    super::title::first_line_title(&body).as_deref() == Some(first)
-                        && super::title::is_below_first_line(&body, title)
-                },
-            )
-        {
+        let dirty = self.is_dirty();
+        let Some(model) = self
+            .model
+            .as_mut()
+            .filter(|model| !dirty && model.has_saved_title_below(first, title.trim()))
+        else {
             return false;
-        }
-        if let Some(model) = &mut self.model {
-            model.document.added_title = None;
-        }
+        };
+        model.document.added_title = None;
         self.set_title(title);
         self.title_below_first_line = true;
         true
@@ -2686,11 +2677,11 @@ impl EditorPane {
                 .is_none_or(|added| added.trim() == title)
             || self.read_only
             || self.save_conflict()
-            || super::title::first_line_title(&self.init.document.body).as_deref() != Some(title)
             || self
                 .model
                 .as_ref()
                 .is_none_or(|model| !model.document.has_added_title_above(title))
+            || super::title::first_line_title(&self.init.document.body).as_deref() != Some(title)
             || self
                 .journal
                 .as_ref()
@@ -3085,7 +3076,7 @@ impl EditorPane {
 
     fn shown_version(&self, body: &str, format: &str) -> Option<super::document::Document> {
         let body = conflict::stored_prosemirror(body.into(), format).ok()?;
-        let title = self.title_above(&body, "prosemirror_json");
+        let title = Self::title_above(self.title.clone(), self.title_below_first_line, &body);
         let mut document = super::document::Document::parse_titled(body, title.as_deref()).ok()?;
         document.ensure_image_trailing_paragraphs();
         Some(document)
@@ -3357,6 +3348,10 @@ impl EditorPane {
             EditorBackend::LocalJournal => self.model.is_some() && self.journal.is_some(),
             EditorBackend::External => self.model.is_some(),
         }
+    }
+
+    pub(crate) fn is_loading(&self) -> bool {
+        matches!(self.lifecycle, DocumentLifecycle::Loading { .. })
     }
 
     pub(crate) fn load_failed(&self) -> bool {
@@ -6281,8 +6276,9 @@ impl EditorPane {
             *ext = in_flight;
         }
         let body = normalize_stored_prosemirror(snapshot.body.clone());
-        let title = self.title_above(&body, &snapshot.body_format);
+        let (title, below) = (self.title.clone(), self.title_below_first_line);
         let job = cx.background_executor().spawn(async move {
+            let title = Self::title_above(title, below, &body);
             let mut document = Document::parse_titled(body, title.as_deref())?;
             document.ensure_image_trailing_paragraphs();
             Ok(document)
