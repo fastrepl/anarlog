@@ -7780,3 +7780,47 @@ fn selecting_part_of_a_composed_query_keeps_its_matches(cx: &mut TestAppContext)
     assert_eq!(texts(&editor, cx), ["Plan  tail"]);
     assert_eq!(body(&editor, cx)["content"][0]["type"], "heading");
 }
+
+#[gpui::test]
+fn enter_runs_no_command_after_its_menu_scrolled_away(cx: &mut TestAppContext) {
+    let mut content = vec![paragraph("/head")];
+    content.extend((0..60).map(|_| paragraph("After")));
+    let (fixture, cx) = fixture(cx, content);
+    let editor = fixture.editor.clone();
+    caret_to_start(&editor, cx);
+    cx.simulate_keystrokes("end left right");
+    assert!(editor.read_with(cx, |editor, _| editor.slash.as_ref().unwrap().drawn()));
+    let position = editor.read_with(cx, |editor, _| editor.viewport.unwrap().center());
+    cx.update(|window, cx| {
+        let wheel = gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-900.))),
+            ..Default::default()
+        };
+        window.dispatch_event(gpui::PlatformInput::Scroll(wheel), cx);
+        editor.update(cx, |editor, cx| {
+            editor.reveal_caret();
+            cx.notify();
+        });
+    });
+    cx.simulate_keystrokes("enter");
+    assert_eq!(texts(&editor, cx)[..2], ["/head", ""]);
+}
+
+#[gpui::test]
+fn redoing_a_composed_query_leaves_none_of_it_selected(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+
+    let (fixture, cx) = fixture(cx, vec![paragraph("Plan ")]);
+    let editor = fixture.editor.clone();
+    caret_to_start(&editor, cx);
+    cx.simulate_keystrokes("end");
+    cx.simulate_input("/");
+    editor.update_in(cx, |editor, window, cx| {
+        editor.replace_and_mark_text_in_range(None, "bul", Some(0..2), window, cx);
+        editor.slash_commit(cx);
+    });
+    cx.simulate_keystrokes("secondary-z secondary-z secondary-shift-z");
+    cx.simulate_input("x");
+    assert_eq!(texts(&editor, cx), ["Plan /bulx"]);
+}

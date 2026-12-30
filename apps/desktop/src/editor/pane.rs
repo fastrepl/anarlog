@@ -3473,13 +3473,15 @@ impl EditorPane {
         else {
             return;
         };
+        if let Some(model) = &mut self.model
+            && model.selection != Selection::caret(end)
+        {
+            model.select(Selection::caret(end));
+        }
         self.finish_composition(cx);
         let Some(model) = &mut self.model else {
             return;
         };
-        if model.selection != Selection::caret(end) {
-            model.select(Selection::caret(end));
-        }
         let before = model.revision;
         let result = model.transaction(|model| {
             model.replace(menu.start..end, "")?;
@@ -3493,16 +3495,6 @@ impl EditorPane {
         if self.slash.is_none() {
             self.slash_dismissed = None;
         } else if self.slash.as_ref().map(|menu| menu.start) == self.slash_dismissed {
-            self.slash = None;
-        }
-    }
-
-    fn keep_slash_target(&mut self) {
-        let Some(start) = self.slash.as_ref().map(|menu| menu.start) else {
-            return;
-        };
-        self.update_slash();
-        if self.slash.as_ref().is_some_and(|menu| menu.start != start) {
             self.slash = None;
         }
     }
@@ -5595,6 +5587,7 @@ impl EditorPane {
                                 }
                                 this.list_count = model.document.root.children.render_blocks();
                                 this.model = Some(model);
+                                this.slash = None;
                                 this.brief_preview_base_model = None;
                                 this.reset_list(cx);
                                 this.adopt_document_snapshot(remote);
@@ -6730,7 +6723,6 @@ impl EditorPane {
             model.select(Selection { anchor, head });
             self.wrap_end = focus_wrap_end && head == raw_head;
             self.preferred_x = None;
-            self.keep_slash_target();
             self.reveal_caret();
             Caret::reset_entity(&self.caret, cx);
             cx.notify();
@@ -7132,8 +7124,9 @@ impl Render for EditorPane {
             self.pending_attachment_backup_focus = None;
         }
         self.refresh_find();
-        if self.slash.is_some() {
+        if let Some(start) = self.slash.as_ref().map(|menu| menu.start) {
             self.update_slash();
+            self.slash.take_if(|menu| menu.start != start);
         }
         if self.backend == EditorBackend::External
             && !self.read_only
@@ -7353,14 +7346,13 @@ impl Render for EditorPane {
                                         )
                                     })
                                 });
-                                if !revealing {
-                                    cx.defer(move |cx| {
-                                        entity.update(cx, |pane, cx| {
-                                            pane.slash = None;
-                                            cx.notify();
-                                        });
-                                    });
-                                }
+                                entity.update(cx, |pane, _| {
+                                    if !revealing {
+                                        pane.slash = None;
+                                    } else if let Some(menu) = &mut pane.slash {
+                                        menu.scroll = Default::default();
+                                    }
+                                });
                                 return None;
                             };
                             let above = trigger.top() - viewport.top();
@@ -7781,7 +7773,6 @@ impl Render for EditorPane {
                                 }
                             }
                         }
-                        this.keep_slash_target();
                     }
                     cx.notify();
                 }),

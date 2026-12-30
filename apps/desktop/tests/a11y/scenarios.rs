@@ -15166,3 +15166,88 @@ fn a_refused_edit_does_not_make_a_note_forget_that_it_stopped_updating() {
     app.keys(&["right"]);
     stopped();
 }
+
+#[test]
+fn slash_commands_leave_another_slash_alone_after_a_merge_or_a_removed_attachment() {
+    const MERGE: &str = "Merge nonoverlapping remote changes";
+    for (target, texts) in [
+        (MERGE, ["See             /", "", "Mine /"]),
+        ("Remove attachment", ["Mine /", "See /code", ""]),
+    ] {
+        let app = Harness::start();
+        if target == MERGE {
+            run_sql(
+                &app,
+                r#"INSERT INTO session_documents (id, session_id, kind, body_format, body, updated_at)
+                   VALUES ('hiring-summary', 's-hiring', 'summary', 'prosemirror_json',
+                     '{"type":"doc","content":[
+                       {"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":"Hiring debrief"}]},
+                       {"type":"paragraph","content":[{"type":"text","text":"See 12345"}]},
+                       {"type":"paragraph"}]}',
+                     '2026-01-01T00:00:01.000Z');
+                   CREATE TRIGGER fail_text BEFORE UPDATE ON session_documents WHEN NEW.body LIKE '%Mine%'
+                   BEGIN SELECT RAISE(ABORT, 'no such column'); END;"#,
+            );
+        } else {
+            run_sql(
+                &app,
+                r#"INSERT INTO session_documents (id, session_id, kind, body_format, body, updated_at)
+                   VALUES ('hiring-summary', 's-hiring', 'summary', 'prosemirror_json',
+                     '{"type":"doc","content":[
+                       {"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":"Hiring debrief"}]},
+                       {"type":"paragraph"},
+                       {"type":"paragraph","content":[{"type":"text","text":"See /code"}]},
+                       {"type":"fileAttachment","attrs":{"attachmentId":"missing","name":"plan.txt"}}]}',
+                     '2026-01-01T00:00:01.000Z');"#,
+            );
+        }
+        app.open(Route::Session(SessionId("s-hiring".into())));
+        app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+        app.keys(&["secondary-home", "down"]);
+        if target == MERGE {
+            app.keys(&["down"]);
+        }
+        app.keys(&["M", "i", "n", "e", "space", "/"]);
+        if target == MERGE {
+            app.until("the draft held back", |tree| {
+                tree.try_find(Role::Button, "Unsaved · Retry save")
+                    .map(|_| ())
+            });
+            run_sql(
+                &app,
+                "UPDATE session_documents
+                 SET body = json_set(body, '$.content[1].content[0].text', 'See             /'),
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = 'hiring-summary';",
+            );
+            app.until("the other version", |tree| {
+                tree.try_find(Role::Button, MERGE).map(|_| ())
+            });
+            run_sql(&app, "DROP TRIGGER fail_text;");
+        }
+        let tree = app.tree();
+        tree.find(Role::ListBox, "Commands");
+        let button = tree.find(Role::Button, target).raw().bounds();
+        app.click(center(button.unwrap()));
+        app.until("the changed note", |tree| {
+            tree.try_find(Role::Button, target).is_none().then_some(())
+        });
+        assert!(app.tree().try_find(Role::ListBox, "Commands").is_none());
+        app.keys(&["enter"]);
+        app.until("the untouched text", |_| {
+            let stored = folder_rows(
+                &app,
+                "SELECT body FROM session_documents WHERE id = 'hiring-summary'",
+            );
+            let body: serde_json::Value =
+                serde_json::from_str(stored[0]["body"].as_str().unwrap()).unwrap();
+            let blocks = &body["content"].as_array().unwrap()[1..];
+            (blocks.len() == texts.len()
+                && blocks.iter().zip(texts).all(|(block, text)| {
+                    block["type"] == "paragraph"
+                        && block["content"][0]["text"].as_str().unwrap_or("") == text
+                }))
+            .then_some(())
+        });
+    }
+}
