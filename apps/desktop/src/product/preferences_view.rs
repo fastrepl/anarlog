@@ -1308,7 +1308,10 @@ impl PreferencesView {
             .aria_expanded(open)
             .when(connection.is_some(), |view| view.opacity(0.))
             .when(enabled, |view| {
-                let view = view.track_focus(&focus);
+                let ringed = matches!(id, "ai_language" | "timezone" | "week_start" | "theme");
+                let view = view.track_focus(&focus).when(ringed, |view| {
+                    view.focus_visible(|style| style.bg(colors.accent).border_color(colors.ring))
+                });
                 let open_menu = move |this: &mut Self, cx: &mut Context<Self>| {
                     this.menu = Some(id);
                     this.menu_opener = Some(focus.clone());
