@@ -2723,8 +2723,12 @@ impl CalendarView {
         day: NaiveDate,
         items: &[CalendarItem],
         colors: Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let room = window.viewport_size().height
+            - window.client_inset().unwrap_or_default() * 2.
+            - px(40.);
         let rows = items
             .iter()
             .map(|item| self.chip(day, item, colors, cx))
@@ -2739,7 +2743,8 @@ impl CalendarView {
                     floating::panel(colors).overflow_hidden().child(
                         div()
                             .id("calendar-more-list")
-                            .max_h(px(296.))
+                            .debug_selector(|| "calendar-more-list".into())
+                            .max_h(px(296.).min(room))
                             .overflow_y_scroll()
                             .p_2()
                             .child(
@@ -2763,6 +2768,7 @@ impl CalendarView {
         in_month: bool,
         cell_height: Option<f32>,
         colors: Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let items = self.days.get(&day).map(Vec::as_slice).unwrap_or_default();
@@ -2862,9 +2868,10 @@ impl CalendarView {
                                     )
                                 })
                                 .when(popover_here == Some(&Popover::More(day)), |more| {
-                                    more.child(
-                                        self.anchor(16., self.more_popover(day, items, colors, cx)),
-                                    )
+                                    more.child(self.anchor(
+                                        16.,
+                                        self.more_popover(day, items, colors, window, cx),
+                                    ))
                                 }),
                         )
                     }),
@@ -3088,7 +3095,7 @@ impl CalendarView {
             .child(WEEKDAYS[weekday_index])
     }
 
-    fn month_view(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn month_view(&self, colors: Theme, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let days = month_days(self.month, self.week_start);
         let rows = days.len() / 7;
         let row_height = self.body_height.map(|height| height / rows.max(1) as f32);
@@ -3128,14 +3135,19 @@ impl CalendarView {
                             .flex()
                             .children(week.iter().map(|day| {
                                 let in_month = day.month() == self.month.month();
-                                self.day_cell(*day, in_month, row_height, colors, cx)
+                                self.day_cell(*day, in_month, row_height, colors, window, cx)
                             }))
                     }))
                     .child(self.measure_body(cx)),
             )
     }
 
-    fn compact_view(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn compact_view(
+        &self,
+        colors: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let cell_height = self.body_height.map(|height| height - WEEKDAY_HEIGHT);
         let days = compact_days(self.compact_start);
         div()
@@ -3169,7 +3181,7 @@ impl CalendarView {
                                 .border_b_1()
                                 .border_color(colors.border),
                             )
-                            .child(self.day_cell(day, true, cell_height, colors, cx))
+                            .child(self.day_cell(day, true, cell_height, colors, window, cx))
                     })),
             )
             .child(self.measure_body(cx))
@@ -3236,9 +3248,9 @@ impl Render for CalendarView {
             .child(self.header(title, colors, cx))
             .map(|view| {
                 if self.columns == 7 {
-                    view.child(self.month_view(colors, cx))
+                    view.child(self.month_view(colors, window, cx))
                 } else {
-                    view.child(self.compact_view(colors, cx))
+                    view.child(self.compact_view(colors, window, cx))
                 }
             })
             .when_some(self.menu.clone(), |view, (position, menu)| {
@@ -3515,6 +3527,70 @@ pub(in crate::workspace) mod tests {
                 );
             }
         }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_last_event_of_a_busy_day_opens_in_a_short_window(cx: &mut gpui::TestAppContext) {
+        use crate::test_support::wait_until;
+
+        let (_directory, runtime) = library(cx);
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (view, window) = cx.add_window_view(|_, cx| {
+            let sync = cx.new(|_| CalendarSync::new());
+            let mut view = CalendarView::new(runtime.clone(), sync, cx);
+            view.set_clock(
+                Clock {
+                    use_24_hour_time: false,
+                    timezone: Some(chrono_tz::UTC),
+                },
+                cx,
+            );
+            view
+        });
+        let day = view.read_with(window, |view, _| view.compact_start);
+        futures::executor::block_on(
+            runtime
+                .read_rows(
+                    format!(
+                        "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<15)
+                         INSERT INTO events(id,title,started_at,ended_at)
+                         SELECT printf('busy-%02d',i),printf('Busy %02d',i),
+                             printf('{day}T%02d:00:00Z',i),printf('{day}T%02d:30:00Z',i) FROM n"
+                    ),
+                    vec![],
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        view.update(window, |view, cx| view.load(cx));
+        let viewport = gpui::size(px(427.), px(266.));
+        window.simulate_resize(viewport);
+        wait_until(window.executor(), "the busy day", || {
+            view.read_with(window, |view, _| {
+                view.columns == 4 && view.days.get(&day).is_some_and(|items| items.len() == 16)
+            })
+        });
+        view.update_in(window, |view, window, cx| {
+            view.toggle_popover(Popover::More(day), window, cx)
+        });
+        window.run_until_parked();
+        let list = window.debug_bounds("calendar-more-list").unwrap();
+        window.simulate_event(ScrollEvent {
+            position: list.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-1000.))),
+            ..Default::default()
+        });
+        assert!(list.bottom() <= viewport.height, "{list:?}");
+        window.simulate_click(
+            point(list.center().x, list.bottom() - px(8. + CHIP_HEIGHT / 2.)),
+            gpui::Modifiers::none(),
+        );
+        assert_eq!(
+            view.read_with(window, |view, _| view.popover.clone()),
+            Some(Popover::Item(day, "busy-15".into()))
+        );
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
