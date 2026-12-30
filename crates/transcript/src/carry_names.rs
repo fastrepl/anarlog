@@ -141,13 +141,37 @@ pub fn carry_manual_names(
         }
     }
 
-    for (old, again) in known.words.iter().zip(known.heard_again(&next, &heard)) {
-        if let (Some(owner), Some(again)) = (old.owner, again)
-            && carried[again]
+    let mut moved = Vec::new();
+    let again = known.heard_again(&next, &heard);
+    for ((old, again), follows) in known.words.iter().zip(again).zip(&known.follows) {
+        let Some(owner) = old.owner else {
+            continue;
+        };
+        if let Some(again) = again {
+            if carried[again]
                 .as_ref()
                 .is_none_or(|name| name.human_id != names[owner].human_id)
+            {
+                lose(&mut unmatched, &names[owner].human_id);
+            }
+        } else if old.channel == MIC_CHANNEL
+            && !follows
+            && heard
+                .over(old.start - TEXT_WINDOW_MS, old.end + TEXT_WINDOW_MS)
+                .any(|(index, _)| {
+                    let word = &next[index];
+                    word.text == old.text && !compatible(word.channel, old.channel)
+                })
         {
-            lose(&mut unmatched, &names[owner].human_id);
+            moved.push((old.start, old.end, owner));
+        }
+    }
+    moved.sort_by(|left, right| left.0.total_cmp(&right.0));
+    for pair in moved.windows(2) {
+        if pair[1].0 - pair[0].1 <= MAX_PAUSE_MS {
+            for (_, _, owner) in pair {
+                lose(&mut unmatched, &names[*owner].human_id);
+            }
         }
     }
 
@@ -205,6 +229,7 @@ struct Known {
     extra: Vec<bool>,
     gone: Vec<bool>,
     disputed: Vec<bool>,
+    follows: Vec<bool>,
 }
 
 impl Known {
@@ -307,21 +332,30 @@ impl Known {
                 .iter()
                 .any(|word| word.timed && compatible(word.channel, channel))
         });
-        let on_both: Vec<_> = words
+        let (on_both, follows): (Vec<_>, Vec<_>) = words
             .iter()
             .map(|old| {
-                times.over(old.start, old.end).any(|(at, _)| {
-                    words[at].text == old.text && !compatible(words[at].channel, old.channel)
-                })
+                let first = times
+                    .over(old.start, old.end)
+                    .map(|(at, _)| &words[at])
+                    .filter(|other| {
+                        other.text == old.text && !compatible(other.channel, old.channel)
+                    })
+                    .map(|other| other.start)
+                    .min_by(f64::total_cmp);
+                (
+                    first.is_some(),
+                    first.is_some_and(|first| first < old.start),
+                )
             })
-            .collect();
+            .unzip();
         let echoes = [MIC_CHANNEL, REMOTE_CHANNEL, MIXED_CHANNEL].map(|channel| {
             let (mut total, mut repeated) = (0, 0);
-            for (old, on_both) in words.iter().zip(&on_both) {
+            for (old, follows) in words.iter().zip(&follows) {
                 if old.channel == channel {
                     let length = old.text.chars().count();
                     total += length;
-                    repeated += if *on_both { length } else { 0 };
+                    repeated += if *follows { length } else { 0 };
                 }
             }
             repeated as f64 >= total as f64 * MIN_TEXT_AGREEMENT_RATIO
@@ -365,6 +399,7 @@ impl Known {
             extra,
             gone,
             disputed,
+            follows,
         }
     }
 
@@ -2102,6 +2137,56 @@ mod tests {
         let old = named(transcript("o", &old), &[voice("me", MIC, None)]);
         let (shown, unmatched, _) = carry(&[old], &transcript("n", &next));
         assert_eq!(shown, "me - me");
+        assert_eq!(unmatched, ["me"]);
+    }
+
+    #[test]
+    fn a_microphone_phrase_left_only_on_the_remote_channel_is_reported() {
+        let mine = [("we", 0), ("launch", 500), ("monday", 1_000)];
+        let mic = |text, start| (text, start, start + 400, MIC, None);
+        let remote = |text, start| (text, start, start + 400, REMOTE, Some(0));
+        let kept = [mic("thanks", 6_000), mic("everyone", 6_500)];
+        for (saved_late, heard_late, unmatched) in [
+            (None, 300, vec!["me"]),
+            (Some(300), 300, vec!["me"]),
+            (Some(-50), -50, vec![]),
+        ] {
+            let mut old = mine.map(|(text, start)| mic(text, start + 100)).to_vec();
+            old.extend(kept);
+            let echo = |late| mine.map(|(text, start)| remote(text, start + 100 + late));
+            old.extend(saved_late.into_iter().flat_map(echo));
+            old.push(remote("bye", 3_000));
+            let old = named(transcript("o", &old), &[voice("me", MIC, None)]);
+            let mut next = kept.to_vec();
+            next.extend(echo(heard_late));
+            next.push(remote("bye", 3_000));
+            let (shown, lost, _) = carry(&[old], &transcript("n", &next));
+            assert_eq!(shown, "me me - - - -");
+            assert_eq!(lost, unmatched);
+        }
+    }
+
+    #[test]
+    fn an_echo_on_the_microphone_takes_no_name_when_the_remote_channel_disappeared() {
+        let mic = |text, start| (text, start, start + 400, MIC, None);
+        let remote = |text, start| (text, start, start + 400, REMOTE, Some(0));
+        let old = [
+            mic("hello", 50),
+            mic("review", 550),
+            mic("thanks", 5_000),
+            remote("hello", 0),
+            remote("review", 500),
+            remote("draft", 1_000),
+        ];
+        let old = named(transcript("o", &old), &[voice("me", MIC, None)]);
+        let next = [
+            mic("hello", 50),
+            mic("review", 550),
+            mic("draft", 1_000),
+            mic("thanks", 5_000),
+        ];
+        let (shown, unmatched, _) = carry(&[old], &transcript("n", &next));
+        assert_eq!(shown, "- - - me");
         assert_eq!(unmatched, ["me"]);
     }
 
