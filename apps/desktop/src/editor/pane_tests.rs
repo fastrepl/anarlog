@@ -7019,6 +7019,95 @@ fn a_move_that_lands_while_a_link_is_entered_keeps_the_address(cx: &mut TestAppC
     assert!(body(&editor, cx).to_string().contains("example.com"));
 }
 
+#[gpui::test]
+fn a_right_click_menu_still_cuts_when_text_is_moved_in_while_it_is_open(cx: &mut TestAppContext) {
+    use crate::platform::context_menu::NativeMenu;
+    for native in [false, true] {
+        let (fixture, cx) = fixture(&mut *cx, vec![paragraph("alpha beta")]);
+        let editor = fixture.editor.clone();
+        block_on(editor.update(cx, |editor, _| editor.flush()))
+            .unwrap()
+            .unwrap();
+        let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+        select_text(&editor, "alpha", cx);
+        right_click(&editor, "alpha", cx);
+        let target = editor.read_with(cx, |editor, _| {
+            editor.text_menu.as_ref().unwrap().target.clone()
+        });
+        let open = native.then(|| {
+            editor.update(cx, |editor, _| editor.close_text_menu());
+            cx.update(|_, cx| NativeMenu::begin(cx))
+        });
+        move_text_into(&fixture, &note, cx);
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| editor.has_external())
+                || texts(&editor, cx) == ["alpha beta", "Budget"]
+        });
+        drop(open);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.choose_from_text_menu(&target, 0, window, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(texts(&editor, cx)[0], " beta", "native {native}");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("alpha".into())
+        );
+    }
+}
+
+#[gpui::test]
+fn a_cut_or_paste_over_the_whole_note_finishes_when_text_is_moved_in(cx: &mut TestAppContext) {
+    for cut in [true, false] {
+        let (fixture, cx) = fixture(&mut *cx, vec![paragraph("First")]);
+        let editor = fixture.editor.clone();
+        block_on(editor.update(cx, |editor, _| editor.flush()))
+            .unwrap()
+            .unwrap();
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| !editor.is_dirty())
+        });
+        let runtime = &fixture._runtime;
+        let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+        let open = runtime.open_session(note.clone(), Default::default());
+        let before = block_on(open.unwrap().receive()).unwrap().note.unwrap();
+        let mut moved = before.clone();
+        moved.observed_seq = None;
+        moved.updated_at = "2099-01-01T00:00:00.000Z".into();
+        moved.body = json!({"type": "doc", "content": [paragraph("First"), paragraph("Budget")]})
+            .to_string()
+            .into();
+        let after = moved.clone();
+        let expected = runtime.submit(move |services| async move {
+            services.expect_move(
+                &note.0,
+                (&before.updated_at, &before.body),
+                Some((&after.updated_at, &after.body)),
+            );
+            Ok(())
+        });
+        block_on(expected.unwrap().receive()).unwrap();
+        select_text(&editor, "First", cx);
+        frame(cx);
+        editor.update(cx, |editor, cx| {
+            let model = editor.model.as_mut().unwrap();
+            model.select(super::model::Selection {
+                anchor: 0,
+                head: model.document.units(),
+            });
+            if cut {
+                editor.copy(true, cx);
+            } else {
+                editor.paste("pasted".into(), None, false, cx);
+            }
+            editor.remote_revision(moved, cx);
+            assert!(editor.has_external(), "cut {cut}");
+        });
+        cx.run_until_parked();
+        assert_eq!(texts(&editor, cx), [if cut { "" } else { "pasted" }]);
+    }
+}
+
 type WatchResults =
     futures::channel::mpsc::Receiver<Result<desktop_runtime::DocumentWatchEvent, String>>;
 
