@@ -7620,8 +7620,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Սխալ առաջացավ։ Պատճենեք չպահված տեքստը, ապա վերագործարկեք Anarlog-ը։"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Այս նշումն այլևս չի թարմացվում։ Պատճենեք չպահված տեքստը, ապա վերագործարկեք Anarlog-ը։"
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Այս նշումն այլևս չի թարմացվում։ Նախքան դրանից դուրս գալը պատճենեք ամբողջ տեքստը մեկ այլ հավելվածում։"
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."

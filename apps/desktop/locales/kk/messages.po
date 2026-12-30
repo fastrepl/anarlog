@@ -6553,8 +6553,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog қолданбасын жаңарту керек"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Бұл жазбаның жаңартылуы тоқтады. Сақталмаған мәтінді көшіріп алып, Anarlog қолданбасын қайта іске қосыңыз."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Бұл жазбаның жаңартылуы тоқтады. Жазбадан шықпас бұрын бүкіл мәтінін басқа қолданбаға көшіріп алыңыз."
 
 #: src/application/startup.rs
 #: src/main.rs

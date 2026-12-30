@@ -306,6 +306,16 @@ impl Harness {
     pub fn window_tree(&self, window: AnyWindowHandle) -> Tree {
         self.draw_window(window);
         self.draw_window(window);
+        self.drawn_tree(window)
+    }
+
+    pub fn next_frame(&self, change: impl FnOnce(&mut gpui::App)) -> Tree {
+        self.app.update(change);
+        self.draw();
+        self.drawn_tree(self.window.into())
+    }
+
+    fn drawn_tree(&self, window: AnyWindowHandle) -> Tree {
         let state = self.platform.window(window);
         let state = state.borrow();
         Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
