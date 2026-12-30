@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   integrationReturnUrl,
   callbackPortSchema,
+  mustStartInDesktop,
   returnToDesktop,
 } from "./integration-desktop-return.ts";
 
@@ -17,6 +18,26 @@ test("development callbacks preserve the picker result over loopback", () => {
   assert.equal(integrationReturnUrl(callback), callback);
   const stable = callback.replace("anarlog-dev:", "anarlog:");
   assert.equal(integrationReturnUrl(stable, 14888), stable);
+});
+test("a first Google Contacts connection opened outside the desktop flow is sent there", () => {
+  const started = {
+    integration_id: "google-contacts",
+    action: "connect",
+    flow: "desktop",
+    state: "s".repeat(32),
+  };
+  assert.equal(mustStartInDesktop(started), false);
+  assert.equal(mustStartInDesktop({ ...started, flow: "web" }), true);
+  assert.equal(mustStartInDesktop({ ...started, state: undefined }), true);
+  for (const other of [
+    { action: "reconnect" },
+    { action: "disconnect" },
+    { integration_id: "google-calendar" },
+  ])
+    assert.equal(
+      mustStartInDesktop({ ...started, flow: "web", ...other }),
+      false,
+    );
 });
 test("callback destinations reject arbitrary ports and routes", () => {
   for (const port of [0, 80, 65536, 1234.5, NaN])

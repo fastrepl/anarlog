@@ -313,12 +313,17 @@ export function ConnectFlow({
             contacts.
           </li>
           <li>
-            Names, email addresses, companies, job titles, and photos are used
-            only to fill your contacts in Anarlog.
+            Names, email addresses, companies, job titles, and photo links are
+            used only to fill your contacts in Anarlog.
           </li>
           <li>
-            Data passes through Nango’s encrypted proxy and is stored only on
-            your device. It is never used for AI training or shared.
+            This data passes through our API and Nango, which processes it on
+            our behalf. Anarlog saves it only on your device. Photos load
+            directly from Google when they’re shown and aren’t saved.
+          </li>
+          <li>
+            We don’t use this data to train AI, sell it, or share it with anyone
+            for their own use.
           </li>
         </ul>
       )}

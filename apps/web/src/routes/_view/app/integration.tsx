@@ -13,6 +13,7 @@ import { getIntegrationBillingGate } from "@/lib/integration-billing-gate";
 import {
   callbackPortSchema,
   integrationStateSchema,
+  mustStartInDesktop,
 } from "@/lib/integration-desktop-return";
 import { resetPrivateRouteAnalyticsIdentity } from "@/lib/private-route-analytics";
 
@@ -182,7 +183,25 @@ function Component() {
     return <DesktopAccountMismatch email={user.email} />;
   }
 
+  if (mustStartInDesktop(search)) {
+    return <StartInDesktop />;
+  }
+
   return <BrowserAuthorizedIntegration account={user} />;
+}
+
+function StartInDesktop() {
+  return (
+    <IntegrationPageLayout>
+      <h1 className="font-sans text-3xl tracking-tight text-stone-700">
+        Start in the desktop app
+      </h1>
+      <p className="text-neutral-600">
+        To connect Google Contacts for the first time, open Contacts in Anarlog
+        and choose Import from Google Contacts.
+      </p>
+    </IntegrationPageLayout>
+  );
 }
 
 function DesktopAccountMismatch({ email }: { email: string }) {
