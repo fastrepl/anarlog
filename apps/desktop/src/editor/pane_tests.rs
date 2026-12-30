@@ -7531,3 +7531,15 @@ fn a_refusal_outlives_an_earlier_save_and_a_language_change(cx: &mut TestAppCont
         assert_eq!(editor.message, refusal);
     });
 }
+
+#[gpui::test]
+fn a_divider_at_the_start_of_a_numbered_item_opens(cx: &mut TestAppContext) {
+    let list = json!({"type": "orderedList", "attrs": {"start": 10}, "content": [
+        {"type": "listItem", "content": [{"type": "horizontalRule"}, paragraph("Below")]}
+    ]});
+    let (fixture, cx) = fixture(cx, vec![list]);
+    let editor = fixture.editor.clone();
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.layouts.len() == 2)
+    });
+}
