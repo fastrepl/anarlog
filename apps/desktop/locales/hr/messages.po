@@ -1179,6 +1179,15 @@ msgstr "Promijeni fotografiju"
 msgid "Change speaker"
 msgstr "Promijeni govornika"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Govornik: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Govornik {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Promjene ostaju na ovom uređaju dok ne nastavite sinkronizaciju."
@@ -1696,6 +1705,10 @@ msgstr "Bilješke sa sastanka nisu se mogle poslati e-poštom."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Izvoz nije uspio. Provjerite mjesto izvoza u Postavkama i pokušajte ponovno."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF se nije mogao stvoriti. Odaberite Markdown i pokušajte ponovno."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -9325,8 +9338,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Nešto nije u redu. Kopirajte nespremljeni tekst, a zatim ponovno pokrenite Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Ova se bilješka više ne ažurira. Kopirajte nespremljeni tekst, a zatim ponovno pokrenite Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Ova se bilješka više ne ažurira. Kopirajte sav njezin tekst u drugu aplikaciju prije nego što je napustite."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -9355,6 +9368,10 @@ msgstr "Ova bilješka nema mapu na ovom uređaju."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ono što ste upisali još nije spremljeno. Kopirajte to prije nego što zatvorite Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ništa nije promijenjeno jer bi ugniježđenost bila preduboka. Koristite manje razina, pa pokušajte ponovno."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11518,3 +11535,11 @@ msgstr "Glas dijeli OpenRouter ključ iz AI modela samo s adresama openrouter.ai
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Vaš je IT administrator isključio Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Poveznica"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Prikaži manje"

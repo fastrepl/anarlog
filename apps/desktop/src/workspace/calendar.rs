@@ -39,6 +39,7 @@ const COMPACT_PAST_DAYS: u64 = 42;
 const COMPACT_FUTURE_DAYS: u64 = 42;
 const MAX_ITEMS: usize = 1000;
 const HEADER_HEIGHT: f32 = 48.;
+const HEADER_TITLE_MIN_WIDTH: f32 = 152.;
 const WEEKDAY_HEIGHT: f32 = 33.;
 const CELL_CHROME: f32 = 45.;
 const CHIP_HEIGHT: f32 = 15.;
@@ -384,7 +385,7 @@ const ITEM_QUERY: &str = concat!(
     ORDER BY start, id LIMIT 1001"
 );
 
-const ITEM_CHANGES: &str = "SELECT EXISTS(SELECT 1 FROM events) AS events,
+pub(crate) const ITEM_CHANGES: &str = "SELECT EXISTS(SELECT 1 FROM events) AS events,
     EXISTS(SELECT 1 FROM calendars) AS calendars, EXISTS(SELECT 1 FROM sessions) AS sessions,
     EXISTS(SELECT 1 FROM app_settings) AS app_settings";
 
@@ -1136,7 +1137,7 @@ pub fn open_event(
     event_id: Arc<str>,
     viewer: Option<Arc<str>>,
 ) -> Result<Reply<SessionId>> {
-    open_event_in(runtime, event_id, viewer, None)
+    open_event_in(runtime, event_id, viewer, None, false)
 }
 
 pub fn open_event_in(
@@ -1144,6 +1145,7 @@ pub fn open_event_in(
     event_id: Arc<str>,
     viewer: Option<Arc<str>>,
     folder: Option<Arc<str>>,
+    create: bool,
 ) -> Result<Reply<SessionId>> {
     runtime.submit(move |services| async move {
         let executor = &services.executor;
@@ -1172,6 +1174,12 @@ pub fn open_event_in(
             Some(folder) => Some(folder),
             None => series_folder(executor, event).await?,
         };
+        if let Some(folder) = folder.as_deref().filter(|_| create) {
+            super::folders::ensure(executor, &folder.into()).await?;
+            super::folders::filesystem(&services.vault)
+                .create_folder(folder)
+                .map_err(failure)?;
+        }
         transaction(
             executor,
             vec![
@@ -1226,15 +1234,20 @@ async fn file_event_note(
     create: bool,
 ) -> Result<SessionId> {
     let filed = session.is_some();
+    let folder = if create && !filed {
+        let path = anlg_fs_sync_core::normalize_folder_path(&folder).map_err(failure)?;
+        let trimmed = anlg_fs_sync_core::normalize_folder_path(folder.trim()).map_err(failure)?;
+        if trimmed.is_empty() {
+            return Err(failure("A folder name is required"));
+        }
+        path.into()
+    } else {
+        folder
+    };
     let id = match session {
         Some(id) => id,
         None => {
-            if create {
-                super::folders::create(runtime, folder.clone())?
-                    .receive()
-                    .await?;
-            }
-            open_event_in(runtime, event, viewer, Some(folder.clone()))?
+            open_event_in(runtime, event, viewer, Some(folder.clone()), create)?
                 .receive()
                 .await?
         }
@@ -2871,16 +2884,22 @@ impl CalendarView {
         };
         let divider = || div().w(px(1.)).h_full().bg(colors.accent);
         div()
-            .h(px(HEADER_HEIGHT))
+            .min_h(px(HEADER_HEIGHT))
             .flex_shrink_0()
             .flex()
+            .flex_wrap()
             .items_center()
-            .justify_between()
+            .justify_end()
+            .gap_2()
             .px_3()
+            .py_2()
             .border_b_1()
             .border_color(colors.border)
             .child(
                 div()
+                    .flex_1()
+                    .min_w(px(HEADER_TITLE_MIN_WIDTH))
+                    .self_stretch()
                     .flex()
                     .items_center()
                     .gap_2()
@@ -2888,6 +2907,7 @@ impl CalendarView {
                         div()
                             .id("calendar-title")
                             .a11y_heading(title.clone(), 1)
+                            .min_w_0()
                             .text_sm()
                             .line_height(px(20.))
                             .font(crate::ui::theme::heading_font())
@@ -2899,6 +2919,7 @@ impl CalendarView {
                             div()
                                 .id("calendar-syncing")
                                 .a11y_status("Syncing calendars", false)
+                                .flex_shrink_0()
                                 .size(px(24.))
                                 .flex()
                                 .items_center()
@@ -2915,6 +2936,7 @@ impl CalendarView {
                                 .id("calendar-refresh")
                                 .a11y_button(refresh.text)
                                 .a11y_language(refresh.locale)
+                                .flex_shrink_0()
                                 .size(px(24.))
                                 .rounded(radius::FULL)
                                 .flex()
@@ -2926,12 +2948,16 @@ impl CalendarView {
                                 .on_click(cx.listener(|this, _, _, cx| this.manual_refresh(cx)))
                                 .into_any_element()
                         },
+                    )
+                    .children(
+                        crate::platform::windows::title_bar_space()
+                            .map(|space| space.h_auto().self_stretch().my(px(-8.)).mr(px(-8.))),
                     ),
             )
-            .children(crate::platform::windows::title_bar_space())
             .child(
                 div()
                     .h(px(28.))
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
                     .rounded(radius::FULL)
@@ -4151,11 +4177,17 @@ pub(in crate::workspace) mod tests {
             &*note(created("Clients/Acme").await).await,
             "personal:Clients/Acme:"
         );
-        let filed = open_event_in(&runtime, "planning".into(), None, Some("Clients".into()))
-            .unwrap()
-            .receive()
-            .await
-            .unwrap();
+        let filed = open_event_in(
+            &runtime,
+            "planning".into(),
+            None,
+            Some("Clients".into()),
+            false,
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
         assert_eq!(&*note(filed.0.to_string()).await, "personal:Clients:");
         let fresh = file_event_note(
             &runtime,
@@ -4204,6 +4236,109 @@ pub(in crate::workspace) mod tests {
         assert_eq!(&*note(loose).await, "device:Clients:1");
         assert!(sql("SELECT 1 FROM note_home_moves").await.is_empty());
         runtime.shutdown().await.unwrap();
+    }
+
+    #[gpui::test]
+    fn filing_an_unreadable_event_into_a_new_folder_leaves_no_folder(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        let (directory, runtime) = library(cx);
+        let on_disk = directory.path().join("vault/sessions/Clients");
+        let sql =
+            |sql: &str| block_on(runtime.read_rows(sql.into(), vec![]).unwrap().receive()).unwrap();
+        sql("INSERT INTO events(id,title,started_at,ended_at) VALUES
+             ('event',CAST(CAST('Planning ' AS BLOB) || x'ff' AS TEXT),'2026-01-02T10:00:00Z','2026-01-02T11:00:00Z')");
+        let file = || {
+            block_on(file_event_note(
+                &runtime,
+                None,
+                "event".into(),
+                None,
+                "Clients/New".into(),
+                true,
+            ))
+        };
+        assert!(file().is_err());
+        assert!(sql("SELECT path FROM folders UNION ALL SELECT id FROM sessions").is_empty());
+        assert!(!on_disk.exists());
+        assert_eq!(
+            sql("SELECT hex(title) AS title FROM events")[0]["title"],
+            "506C616E6E696E6720FF"
+        );
+
+        sql("UPDATE events SET title='Planning'");
+        sql(
+            "CREATE TRIGGER refuse BEFORE INSERT ON folders BEGIN SELECT RAISE(ABORT,'refused'); END",
+        );
+        assert!(file().is_err());
+        assert!(!on_disk.exists());
+
+        sql("DROP TRIGGER refuse");
+        file().unwrap();
+        assert_eq!(
+            sql("SELECT folder_path FROM sessions")[0]["folder_path"],
+            "Clients/New"
+        );
+        assert_eq!(sql("SELECT path FROM folders").len(), 2);
+        assert!(on_disk.join("New").is_dir());
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn filing_an_event_refuses_a_blank_new_folder_and_keeps_other_names_exact(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        let (directory, runtime) = library(cx);
+        let sql =
+            |sql: &str| block_on(runtime.read_rows(sql.into(), vec![]).unwrap().receive()).unwrap();
+        sql("INSERT INTO events(id,title,started_at,ended_at) VALUES
+             ('legacy','Planning','2026-01-02T10:00:00Z','2026-01-02T11:00:00Z'),
+             ('child','Review','2026-01-03T10:00:00Z','2026-01-03T11:00:00Z')");
+        let file = |event: &'static str, folder: &'static str| {
+            block_on(file_event_note(
+                &runtime,
+                None,
+                event.into(),
+                None,
+                folder.into(),
+                true,
+            ))
+        };
+        for blank in [
+            "",
+            "  ",
+            "\u{3000}",
+            "  /",
+            " / ",
+            " \\ ",
+            " /Clients",
+            " \\Clients",
+            "\u{3000}/Clients",
+            " ../Clients",
+            "Clients/.. ",
+        ] {
+            assert!(file("legacy", blank).is_err(), "{blank:?}");
+            assert!(sql("SELECT path FROM folders UNION ALL SELECT id FROM sessions").is_empty());
+            assert!(!directory.path().join("vault/sessions").exists());
+        }
+
+        file("legacy", "Legacy ").unwrap();
+        file("child", "Clients/ ").unwrap();
+        assert_eq!(
+            sql(
+                "SELECT group_concat(folder_path, '|' ORDER BY folder_path) AS paths FROM sessions"
+            )[0]["paths"],
+            "Clients/ |Legacy "
+        );
+        assert_eq!(
+            sql("SELECT group_concat(path, '|' ORDER BY path) AS paths FROM folders")[0]["paths"],
+            "Clients|Clients/ |Legacy "
+        );
+        block_on(runtime.shutdown()).unwrap();
     }
 
     #[tokio::test]
@@ -4544,6 +4679,50 @@ pub(in crate::workspace) mod tests {
                 .all(|label| WEEKDAYS.contains(&label.as_str()))
         );
 
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn narrow_calendars_keep_the_month_and_its_navigation_in_view() {
+        use gpui::Role;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let view_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(218.), px(600.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("fr")),
+            move |_, cx| {
+                let sync = cx.new(|_| super::super::calendar_accounts::CalendarSync::new());
+                CalendarView::new(view_runtime, sync, cx)
+            },
+        );
+        let mut next = Vec::new();
+        for (month, title) in [(5, "May 2026"), (9, "September 2026")] {
+            window.update_view(|view, _, cx| {
+                view.compact_start = NaiveDate::from_ymd_opt(2026, month, 10).unwrap();
+                view.compact_recentre = true;
+                cx.notify();
+            });
+            let tree = window.draw_tree();
+            let bounds = [
+                (Role::Heading, title),
+                (Role::Button, "Actualiser les calendriers"),
+                (Role::Button, "Previous"),
+                (Role::Button, "Aujourd'hui"),
+                (Role::Button, "Next"),
+            ]
+            .map(|(role, name)| tree.find(role, name).raw().bounds().unwrap());
+            for bounds in bounds {
+                assert!(bounds.x0 >= 12. && bounds.x1 <= 206., "{title}: {bounds:?}");
+            }
+            next.push(bounds[4]);
+        }
+        assert_eq!(next[0], next[1]);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

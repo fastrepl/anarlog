@@ -1019,6 +1019,15 @@ msgstr "更改照片"
 msgid "Change speaker"
 msgstr "更改说话人"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "说话人：{name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "说话人 {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "更改会保留在此设备上，直到你恢复同步。"
@@ -1532,6 +1541,10 @@ msgstr "无法通过电子邮件发送会议记录。"
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "无法导出。检查“设置”中的导出位置，然后重试。"
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "无法创建 PDF。请选择 Markdown，然后重试。"
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -8857,8 +8870,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "出了点问题。请复制未保存的文本，然后重启 Anarlog。"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "此笔记已停止更新。请复制未保存的文本，然后重启 Anarlog。"
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "此笔记已停止更新。离开笔记前，请将全部文本复制到其他应用。"
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -8887,6 +8900,10 @@ msgstr "这条笔记在此设备上没有文件夹。"
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "你输入的内容尚未保存。请在关闭 Anarlog 前将其复制。"
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "嵌套层级会过多，因此未做任何更改。请减少层级，然后重试。"
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -12614,3 +12631,7 @@ msgstr "“语音”仅在使用 openrouter.ai、eu.openrouter.ai 或 us.openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "你的 IT 管理员已停用 Google Antigravity。"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "链接"

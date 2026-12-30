@@ -1179,6 +1179,15 @@ msgstr "ფოტოს შეცვლა"
 msgid "Change speaker"
 msgstr "მოსაუბრის შეცვლა"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "მოსაუბრე: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "მოსაუბრე {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "ცვლილებები ამ მოწყობილობაზე რჩება, სანამ სინქრონიზაციას განაახლებთ."
@@ -1696,6 +1705,10 @@ msgstr "შეხვედრის ჩანიშვნები ელფო�
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "ექსპორტი ვერ მოხერხდა. შეამოწმეთ ექსპორტის ადგილი პარამეტრებში და სცადეთ ხელახლა."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF ვერ შეიქმნა. აირჩიეთ Markdown და სცადეთ ხელახლა."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -7611,8 +7624,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "რაღაც შეცდომა მოხდა. დააკოპირეთ შეუნახავი ტექსტი, შემდეგ გადატვირთეთ Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "ეს ჩანიშვნა აღარ ახლდება. დააკოპირეთ შეუნახავი ტექსტი, შემდეგ გადატვირთეთ Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "ეს ჩანიშვნა აღარ ახლდება. დააკოპირეთ მთელი ტექსტი სხვა აპში, სანამ ჩანიშვნიდან გახვალთ."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7641,6 +7654,10 @@ msgstr "ამ ჩანიშვნას ამ მოწყობილობ
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "თქვენი აკრეფილი ტექსტი ჯერ არ შენახულა. დააკოპირეთ, სანამ Anarlog-ს დახურავთ."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "არაფერი შეცვლილა, რადგან ჩადგმის დონეები ძალიან ბევრი იქნებოდა. გამოიყენეთ ნაკლები დონე და სცადეთ ხელახლა."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11749,3 +11766,11 @@ msgstr "„ხმა“ „ინტელექტის“ OpenRouter გა�
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "თქვენმა IT ადმინისტრატორმა Google Antigravity გამორთო."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "ბმული"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "ნაკლების ჩვენება"

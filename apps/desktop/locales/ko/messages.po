@@ -1193,6 +1193,15 @@ msgstr "사진 변경"
 msgid "Change speaker"
 msgstr "화자 변경"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "화자: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "화자 {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "동기화를 재개할 때까지 변경 사항은 이 기기에만 남아 있어요."
@@ -1710,6 +1719,10 @@ msgstr "회의 노트를 이메일로 보내지 못했어요."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "내보내지 못했어요. 설정에서 내보내기 위치를 확인하고 다시 시도해 주세요."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF를 만들지 못했어요. Markdown을 선택하고 다시 시도해 주세요."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -7577,8 +7590,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "문제가 발생했어요. 저장되지 않은 텍스트를 복사한 다음 Anarlog를 다시 시작하세요."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "이 노트의 업데이트가 중단됐어요. 저장되지 않은 텍스트를 복사한 다음 Anarlog를 다시 시작하세요."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "이 노트가 더 이상 업데이트되지 않아요. 나가기 전에 본문 전체를 다른 앱에 복사해 두세요."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7607,6 +7620,10 @@ msgstr "이 기기에는 이 노트의 폴더가 없어요."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "입력한 내용이 아직 저장되지 않았어요. Anarlog를 닫기 전에 복사해 두세요."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "단계가 너무 깊어져서 변경하지 않았어요. 단계를 줄인 뒤 다시 시도하세요."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11584,3 +11601,7 @@ msgstr "음성은 AI 설정의 OpenRouter 키를 openrouter.ai, eu.openrouter.ai
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT 관리자가 Google Antigravity를 사용 중지했어요."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "링크"

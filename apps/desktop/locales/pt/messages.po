@@ -1697,6 +1697,10 @@ msgstr "Não foi possível enviar as notas da reunião por e-mail."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Não foi possível exportar. Confira o local de exportação em Configurações e tente de novo."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Não foi possível criar o PDF. Escolha Markdown e tente de novo."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Não foi possível carregar os membros do espaço de trabalho."
@@ -13254,8 +13258,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Algo deu errado. Copie o texto não salvo e depois reinicie o Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Esta nota parou de ser atualizada. Copie o texto não salvo e depois reinicie o Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Esta nota parou de ser atualizada. Copie todo o texto para outro app antes de sair da nota."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -13284,6 +13288,10 @@ msgstr "Esta nota não tem pasta neste dispositivo."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "O que você digitou ainda não foi salvo. Copie antes de fechar o Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Nada foi alterado porque haveria níveis aninhados demais. Use menos níveis e tente de novo."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -13388,3 +13396,7 @@ msgstr "Não foi possível salvar as últimas edições desta nota, então ela n
 #: src/workspace/undo_delete.rs
 msgid "Note deleted, but its shared link could not be removed."
 msgstr "A nota foi excluída, mas não foi possível remover o link compartilhado dela."
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Mostrar menos"

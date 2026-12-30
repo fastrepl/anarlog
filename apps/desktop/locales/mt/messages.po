@@ -1179,6 +1179,15 @@ msgstr "Ibdel ir-ritratt"
 msgid "Change speaker"
 msgstr "Ibdel il-kelliem"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Kelliem: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Kelliem {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "It-tibdiliet jibqgħu fuq dan l-apparat sakemm tkompli s-sinkronizzazzjoni."
@@ -1696,6 +1705,10 @@ msgstr "In-noti tal-laqgħa ma setgħux jintbagħtu bl-email."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "L-esportazzjoni falliet. Iċċekkja l-post tal-esportazzjoni fl-Issettjar u erġa' pprova."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Il-PDF ma setax jinħoloq. Agħżel Markdown u erġa' pprova."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -7611,8 +7624,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Xi ħaġa marret ħażin. Ikkopja kull test li mhux issejvjat, imbagħad erġa' ibda Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Din in-nota ma għadhiex tiġi aġġornata. Ikkopja kull test li mhux issejvjat, imbagħad erġa' ibda Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Din in-nota ma għadhiex tiġi aġġornata. Ikkopja t-test kollu tagħha f'app oħra qabel ma toħroġ minnha."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7641,6 +7654,10 @@ msgstr "Din in-nota m'għandhiex folder fuq dan l-apparat."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Dak li ktibt għadu ma ġiex issejvjat. Ikkopjah qabel tagħlaq Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ma nbidel xejn għax ikun hemm wisq livelli ġo xulxin. Uża inqas livelli, imbagħad erġa' pprova."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11749,3 +11766,11 @@ msgstr "Il-Vuċi tuża ċ-ċavetta OpenRouter tal-Intelliġenza biss ma' openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "L-amministratur tal-IT tiegħek itfa Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Uri inqas"

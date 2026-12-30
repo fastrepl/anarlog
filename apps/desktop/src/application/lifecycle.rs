@@ -734,7 +734,7 @@ impl ApplicationView {
         })
         .detach();
         let runtime = self.runtime.clone();
-        let events = runtime.watch_query(timeline::MENU_BAR_QUERY.into(), vec![]);
+        let events = runtime.watch_changes(crate::workspace::calendar::ITEM_CHANGES.into(), vec![]);
         let preferences = settings::watch(&runtime);
         self.lifecycle.schedule_task = Some(cx.spawn(async move |this, cx| {
             let watches = async {
@@ -772,15 +772,21 @@ impl ApplicationView {
                         ..
                     } = settings::Timeline::new(&snapshot);
                     let read = runtime.read(CancellationToken::new(), move |services| async move {
-                        services
+                        let mut rows = services
                             .executor
                             .execute_for_display(timeline::MENU_BAR_QUERY.into(), vec![], "title")
                             .await
-                            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                        timeline::read_links_and_people(
+                            services.db.pool(),
+                            &mut rows,
+                            upcoming_meetings_only,
+                        )
+                        .await?;
+                        Ok(rows)
                     });
                     match async { read?.receive().await }.await {
-                        Ok(mut rows) => {
-                            rows.retain(|row| timeline::in_upcoming(row, upcoming_meetings_only));
+                        Ok(rows) => {
                             let schedule =
                                 build_schedule(&rows, Utc::now(), timezone, use_24_hour_time);
                             if this
@@ -3369,7 +3375,7 @@ mod tests {
         let _ = futures::executor::block_on(runtime.shutdown());
     }
 
-    fn open_update_app(
+    fn open_app_with_settings(
         settings: &'static [(&'static str, &'static str)],
         cx: &mut gpui::TestAppContext,
     ) -> (
@@ -3431,11 +3437,61 @@ mod tests {
         let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
         gpui::VisualTestContext::from_window(window.into(), cx)
             .update(|window, _| window.activate_window());
+        (profile, runtime, window, app)
+    }
+
+    fn open_update_app(
+        settings: &'static [(&'static str, &'static str)],
+        cx: &mut gpui::TestAppContext,
+    ) -> (
+        tempfile::TempDir,
+        desktop_runtime::RuntimeHandle,
+        gpui::WindowHandle<ApplicationView>,
+        gpui::Entity<ApplicationView>,
+    ) {
+        let opened = open_app_with_settings(settings, cx);
         wait_until(cx, |cx| {
             cx.executor().advance_clock(Duration::from_millis(5));
             cx.read(|cx| crate::application::toasts::is_showing("missing-stt", cx))
         });
-        (profile, runtime, window, app)
+        opened
+    }
+
+    #[gpui::test]
+    fn a_setup_prompt_does_not_cover_the_pinned_tabs_warning(cx: &mut gpui::TestAppContext) {
+        use crate::application::{
+            PINS_FAILED_TOAST,
+            toasts::{dismiss, is_showing},
+        };
+
+        let _quit_guard = QUIT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let (_profile, runtime, window, app) =
+            open_app_with_settings(&[("gpui_pinned_tabs", "{synthetic")], cx);
+        let main_window: gpui::AnyWindowHandle = window.into();
+        wait_until(cx, |cx| cx.read(|cx| is_showing(PINS_FAILED_TOAST, cx)));
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| app.read(cx).notifications.automatic_updates().is_some())
+        });
+        cx.update_window(main_window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert!(
+            cx.read(|cx| !(is_showing(PINS_FAILED_TOAST, cx) && is_showing("missing-stt", cx))),
+            "one at a time"
+        );
+
+        cx.update(|cx| dismiss(PINS_FAILED_TOAST, cx));
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.read(|cx| is_showing("missing-stt", cx))
+        });
+
+        let _ =
+            cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+        let _ = futures::executor::block_on(runtime.shutdown());
     }
 
     #[gpui::test]
@@ -11505,6 +11561,131 @@ mod tests {
         }
 
         close(fixture, cx);
+    }
+
+    #[gpui::test]
+    fn unreadable_event_people_or_link_do_not_freeze_the_menu_bar(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        let execute = |sql: &str| {
+            let reply = fixture.runtime.read_rows(sql.into(), vec![]).unwrap();
+            futures::executor::block_on(reply.receive()).unwrap()
+        };
+        let shows = |expected: &[&str], cx: &mut gpui::TestAppContext| {
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_secs(1));
+                let model = cx.read(|cx| fixture.app_entity.read(cx).tray_model(cx));
+                let countdown = model
+                    .title
+                    .as_deref()
+                    .and_then(|title| title.split(" • ").next());
+                let agenda = model.items.iter().filter_map(|item| match item {
+                    crate::platform::tray::TrayItem::Item { id, label, .. } => id
+                        .starts_with("anlg_tray_agenda_")
+                        .then(|| label.split(" · ").next().unwrap()),
+                    _ => None,
+                });
+                agenda.eq(expected.iter().copied()) && countdown == expected.first().copied()
+            });
+        };
+        execute(
+            r#"INSERT INTO events(id,title,meeting_link,participants_json,started_at,ended_at)
+               SELECT value,value,iif(key=0,'','https://meet.example/'||value),
+                   '[{"email":"sam@example.test"}]',
+                   strftime('%Y-%m-%dT%H:%M:%SZ','now','+'||(key+1)||' hours'),
+                   strftime('%Y-%m-%dT%H:%M:%SZ','now','+'||(key+2)||' hours')
+               FROM json_each('["Planning","Review","Standup"]')"#,
+        );
+        shows(&["Planning", "Review", "Standup"], cx);
+        execute("UPDATE events SET participants_json=CAST(x'5bff5d' AS TEXT) WHERE id='Planning'");
+        execute(
+            "UPDATE events SET meeting_link=CAST(CAST(meeting_link AS BLOB) || x'ff' AS TEXT) WHERE id='Review'",
+        );
+        for rename in 0..10 {
+            let title = format!("Daily {rename}");
+            execute(&format!(
+                "UPDATE events SET title='{title}' WHERE id='Standup'"
+            ));
+            shows(&["Planning", "Review", &title], cx);
+        }
+        cx.update_window(fixture.main_window, |_, window, cx| {
+            fixture.app_entity.update(cx, |app, cx| {
+                app.lifecycle_action(TrayAction::Agenda("Review".into()), window, cx)
+            })
+        })
+        .unwrap();
+        assert_eq!(cx.opened_url(), None);
+
+        close(fixture, cx);
+    }
+
+    #[gpui::test]
+    fn a_solo_event_joins_the_menu_bar_only_while_its_people_are_unreadable(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fixture = open_app_with_detached_note(cx);
+        let execute = |sql: &str| run_sql(&fixture.runtime, sql.into());
+        let shows = |expected: &[&str], cx: &mut gpui::TestAppContext| {
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_secs(1));
+                cx.read(|cx| {
+                    let schedule = &fixture.app_entity.read(cx).lifecycle.schedule;
+                    schedule
+                        .iter()
+                        .map(|event| &*event.title)
+                        .eq(expected.iter().copied())
+                })
+            });
+        };
+        execute(
+            r#"INSERT INTO events(id,title,participants_json,started_at,ended_at)
+               SELECT key,key,value,strftime('%Y-%m-%dT%H:%M:%SZ','now','+1 hour'),
+                   strftime('%Y-%m-%dT%H:%M:%SZ','now','+2 hours')
+               FROM json_each('{"Focus":[{"email":"me@example.test","is_current_user":true}],
+                   "Team":[{"email":"sam@example.test"}]}')"#,
+        );
+        shows(&["Team"], cx);
+        execute(
+            "UPDATE events SET participants_json=CAST(CAST(participants_json AS BLOB) || x'ff' AS TEXT) WHERE id='Focus'",
+        );
+        shows(&["Focus", "Team"], cx);
+        execute("UPDATE events SET participants_json='[]' WHERE id='Focus'");
+        shows(&["Team"], cx);
+
+        close(fixture, cx);
+    }
+
+    #[gpui::test]
+    fn a_link_with_a_capital_scheme_opens_from_either_window(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        for (editor, link, opened) in [
+            (
+                &fixture.main_memo,
+                "HTTPS://Example.test/Memo?Page=Two#Top",
+                "https://Example.test/Memo?Page=Two#Top",
+            ),
+            (
+                &fixture.main_summary,
+                "Http://Example.test/Summary?Page=Two#Top",
+                "http://Example.test/Summary?Page=Two#Top",
+            ),
+            (
+                &fixture.detached_memo,
+                "HTTPS://Example.test/Window?Page=Two#Top",
+                "https://Example.test/Window?Page=Two#Top",
+            ),
+        ] {
+            editor.update(cx, |_, cx| {
+                cx.emit(crate::contracts::EditorEvent::OpenLink(link.into()))
+            });
+            cx.run_until_parked();
+            assert_eq!(cx.opened_url().as_deref(), Some(opened));
+        }
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
     #[gpui::test]

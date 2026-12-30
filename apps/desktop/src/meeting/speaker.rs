@@ -105,6 +105,13 @@ pub fn self_display_label_for(locale: &str, name: Option<&str>) -> String {
     }
 }
 
+pub fn unnamed_display_label(label: &str, cx: &gpui::App) -> String {
+    match label.strip_prefix("Speaker ") {
+        Some(number) => crate::i18n::tf("Speaker {number}", &[("number", number)], cx),
+        None => self_display_label(None, cx),
+    }
+}
+
 pub fn owns_microphone(segment: &RenderedTranscriptSegment) -> bool {
     segment.provisional_speaker.as_ref().is_some_and(|speaker| {
         matches!(

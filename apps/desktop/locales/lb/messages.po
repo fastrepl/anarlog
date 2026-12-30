@@ -1007,6 +1007,15 @@ msgstr "Foto änneren"
 msgid "Change speaker"
 msgstr "Spriecher änneren"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Spriecher: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Spriecher {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "D'Ännerunge bleiwen op dësem Apparat, bis Dir d'Synchroniséierung weiderféiert."
@@ -1520,6 +1529,10 @@ msgstr "D'Reuniounsnotize konnten net per E-Mail geschéckt ginn."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Den Export huet net geklappt. Kontrolléiert d'Exportplaz an den Astellungen a probéiert nach eng Kéier."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "De PDF konnt net erstallt ginn. Wielt Markdown a probéiert nach eng Kéier."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -6112,8 +6125,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Eppes ass schifgaangen. Kopéiert Text, deen net gespäichert ass, a start Anarlog duerno nei."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Dës Notiz gëtt net méi aktualiséiert. Kopéiert Text, deen net gespäichert ass, a start Anarlog duerno nei."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Dës Notiz gëtt net méi aktualiséiert. Kopéiert de ganzen Text an eng aner App, ier Dir d'Notiz verloosst."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -6142,6 +6155,10 @@ msgstr "Dës Notiz huet op dësem Apparat keen Dossier."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Dat, wat Dir getippt hutt, ass nach net gespäichert. Kopéiert et, ier Dir Anarlog zoumaacht."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Et gouf näischt geännert, well et ze vill Niveaue wieren. Benotzt manner Niveauen a probéiert dann nach eng Kéier."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11359,3 +11376,11 @@ msgstr "D'Stëmm benotzt den OpenRouter-Schlëssel vun der Intelligenz nëmme ma
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Ären IT-Administrateur huet Google Antigravity ausgeschalt."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Manner weisen"

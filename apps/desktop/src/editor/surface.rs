@@ -20,8 +20,15 @@ use crate::ui::{
         hit_test_wrapped_line, position_in_wrapped_line, range_rects_in_wrapped_line,
         visual_row_for_index, visual_row_x, wrapped_visual_rows,
     },
-    theme::{radius, text_selection, theme},
+    theme::{MEDIUM, is_dark, radius, text_selection, theme},
 };
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Rail {
+    Line,
+    Branch,
+    End,
+}
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BlockStyle {
@@ -30,9 +37,10 @@ pub struct BlockStyle {
     bullets: usize,
     ordered: usize,
     marker: String,
-    guides: Vec<usize>,
+    guides: Vec<(usize, Rail)>,
     quotes: Vec<(usize, usize)>,
     parent_is_item: bool,
+    list_follows: bool,
     done: bool,
     strike: bool,
     pub(super) space: usize,
@@ -45,9 +53,17 @@ impl BlockStyle {
 
     fn child(&self, node: &NodeRef, index: usize) -> Self {
         let mut child = self.clone();
-        if matches!(node.kind(), "bulletList" | "orderedList" | "taskList") {
+        if index > 0 {
+            child.guides.retain(|(_, rail)| *rail != Rail::End);
+            for (_, rail) in &mut child.guides {
+                *rail = Rail::Line;
+            }
+        }
+        if is_list(node) {
             if self.parent_is_item {
-                child.guides.push(self.indent());
+                let last = index + 1 == node.children.len() && !self.list_follows;
+                let rail = if last { Rail::End } else { Rail::Branch };
+                child.guides.push((self.indent(), rail));
             }
             child.lists += 1;
             child.depth += 1;
@@ -72,6 +88,8 @@ impl BlockStyle {
             _ => String::new(),
         };
         child.parent_is_item = matches!(node.kind(), "listItem" | "taskItem");
+        child.list_follows =
+            child.parent_is_item && node.children.get(index + 1).is_some_and(is_list);
         if node.kind() == "taskItem" {
             child.done = self.done || node.task_done();
             child.strike = node.task_done();
@@ -88,6 +106,10 @@ impl BlockStyle {
     }
 }
 
+fn is_list(node: &NodeRef) -> bool {
+    matches!(node.kind(), "bulletList" | "orderedList" | "taskList")
+}
+
 fn space_above(parent: &NodeRef, index: usize) -> usize {
     let (Some(above), Some(node)) = (parent.children.get(index - 1), parent.children.get(index))
     else {
@@ -96,7 +118,6 @@ fn space_above(parent: &NodeRef, index: usize) -> usize {
     if above.kind() == "paragraph" && above.children.len() == 0 {
         return 0;
     }
-    let is_list = |node: &NodeRef| matches!(node.kind(), "bulletList" | "orderedList" | "taskList");
     let is_prose =
         |node: &NodeRef| is_list(node) || matches!(node.kind(), "paragraph" | "blockquote");
     if node.kind() == "heading" {
@@ -847,6 +868,23 @@ pub fn render_row(
         _ => (16., 24.),
     };
     let (row, chips) = super::app_link::reserve(row, &base, px(font_size), colors, window, cx);
+    let is_right_to_left = |c| {
+        matches!(
+            c,
+            '\u{590}'..='\u{8ff}'
+                | '\u{200f}'
+                | '\u{fb1d}'..='\u{fdff}'
+                | '\u{fe70}'..='\u{fefc}'
+                | '\u{10800}'..='\u{10fff}'
+                | '\u{1e800}'..='\u{1efff}'
+        )
+    };
+    let right_to_left = row.text.contains(is_right_to_left);
+    let starts_right_to_left = row
+        .text
+        .chars()
+        .find(|c| c.is_alphabetic() || *c == '\u{200f}')
+        .is_some_and(is_right_to_left);
     let mut runs = Vec::new();
     let mut fills: Vec<(Range<usize>, gpui::Hsla, Pixels)> = Vec::new();
     for span in &row.spans {
@@ -865,6 +903,22 @@ pub fn render_row(
             len: span.bytes.len(),
             ..base.clone()
         };
+        let has_mark = |kind: &str| span.marks.iter().any(|mark| mark["type"] == kind);
+        let link = has_mark("link");
+        let blue_link = link && (right_to_left || has_mark("underline"));
+        if link {
+            run.color = match (blue_link, is_dark(window)) {
+                (false, _) => colors.foreground,
+                (true, false) => gpui::rgb(0x2563eb).into(),
+                (true, true) => gpui::rgb(0x60a5fa).into(),
+            };
+            run.font.weight = MEDIUM;
+            run.underline = (!starts_right_to_left).then(|| UnderlineStyle {
+                thickness: px(1.),
+                color: Some(gpui::rgb(0x3b82f6).into()),
+                wavy: false,
+            });
+        }
         let mut fill_mark = |color, radius| match fills.last_mut() {
             Some((range, last, _)) if *last == color && range.end == span.bytes.start => {
                 range.end = span.bytes.end
@@ -879,15 +933,12 @@ pub fn render_row(
                     run.font.family = crate::ui::theme::monospace_font(cx);
                     fill_mark(colors.muted, radius::SM);
                 }
-                "link" | "underline" => {
-                    run.underline = Some(UnderlineStyle {
+                "underline" => {
+                    run.underline.get_or_insert(UnderlineStyle {
                         thickness: px(1.),
                         color: None,
                         wavy: false,
                     });
-                    if mark["type"] == "link" {
-                        run.color = gpui::rgb(0x2563eb).into();
-                    }
                 }
                 "strike" => {
                     run.strikethrough = Some(StrikethroughStyle {
@@ -901,7 +952,7 @@ pub fn render_row(
                         window.appearance(),
                         gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
                     ) {
-                        run.color = gpui::rgb(0x1c1917).into();
+                        run.color = gpui::rgb(if blue_link { 0x2563eb } else { 0x1c1917 }).into();
                     }
                 }
                 _ => {}
@@ -1134,14 +1185,36 @@ pub fn render_row(
                     .bg(colors.border),
             )
         })
-        .children(row.style.guides.iter().map(|offset| {
+        .children(row.style.guides.iter().map(|(offset, rail)| {
+            let color = colors.foreground.opacity(0.3);
+            let tick = marker_center - 0.5;
             div()
                 .absolute()
                 .left(px(inset + *offset as f32 - 16.5))
                 .top_0()
                 .bottom_0()
                 .w(px(1.))
-                .bg(colors.foreground.opacity(0.3))
+                .map(|view| match rail {
+                    Rail::Line => view.bg(color),
+                    Rail::Branch => view.bg(color).child(
+                        div()
+                            .absolute()
+                            .left(px(1.))
+                            .top(px(tick))
+                            .w(px(8.))
+                            .h(px(1.))
+                            .bg(color),
+                    ),
+                    Rail::End => view.child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, (), window, _| {
+                                paint_rail_end(bounds, px(tick), color, window)
+                            },
+                        )
+                        .size_full(),
+                    ),
+                })
         }))
         .children(row.style.quotes.iter().map(|(offset, top)| {
             div()
@@ -1308,6 +1381,28 @@ pub(crate) fn apply_marked_underline(
         }
     }
     out
+}
+
+fn paint_rail_end(line: Bounds<Pixels>, tick: Pixels, color: gpui::Hsla, window: &mut Window) {
+    let line = window.pixel_snap_bounds(line);
+    let width = line.size.width;
+    let x = line.left() + width / 2.;
+    let y = window.pixel_snap(line.top() + tick) + width / 2.;
+    let radius = px(2.5);
+    let mut path = gpui::PathBuilder::stroke(width);
+    path.move_to(point(x, line.top()));
+    path.line_to(point(x, y + radius));
+    path.arc_to(
+        point(radius, radius),
+        px(0.),
+        true,
+        true,
+        point(x - radius, y),
+    );
+    path.line_to(point(line.right() + px(8.), y));
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
 }
 
 fn paint_mark_fills(
@@ -1497,8 +1592,8 @@ mod tests {
         for (index, (indent, guides, marker, bullets)) in [
             (24, vec![], "•", 1),
             (24, vec![], "•", 1),
-            (48, vec![24], "•", 2),
-            (48, vec![24], "", 2),
+            (48, vec![(24, Rail::End)], "•", 2),
+            (48, vec![], "", 2),
         ]
         .into_iter()
         .enumerate()
@@ -1524,6 +1619,46 @@ mod tests {
     }
 
     #[test]
+    fn rail_ends_at_the_last_child_and_skips_its_subtree() {
+        let item = |text: &str, nested: Vec<Value>| {
+            let mut content =
+                vec![json!({"type":"paragraph","content":[{"type":"text","text":text}]})];
+            content.extend(nested);
+            json!({"type":"listItem","content":content})
+        };
+        let bullets = |items: Vec<Value>| json!({"type":"bulletList","content":items});
+        let leaf = |text| item(text, vec![]);
+        let document = Document::parse(
+            json!({"type":"doc","content":[bullets(vec![
+                item("Parent", vec![
+                    bullets(vec![item("Middle", vec![bullets(vec![leaf("Below middle")])])]),
+                    json!({"type":"orderedList","content":[
+                        item("Last", vec![bullets(vec![leaf("Below last")])])
+                    ]}),
+                ]),
+                leaf("Next parent"),
+            ])]})
+            .to_string()
+            .into(),
+        )
+        .unwrap();
+        let guides: Vec<_> = (0..6)
+            .map(|index| block_layout(&document, index).unwrap().2.guides)
+            .collect();
+        assert_eq!(
+            guides,
+            [
+                vec![],
+                vec![(24, Rail::Branch)],
+                vec![(24, Rail::Line), (48, Rail::End)],
+                vec![(24, Rail::End)],
+                vec![(48, Rail::End)],
+                vec![],
+            ]
+        );
+    }
+
+    #[test]
     fn indentation_changes_cache_context_without_replacing_text_nodes() {
         let document = Document::parse(json!({"type":"doc","content":[
             {"type":"bulletList","content":[
@@ -1541,7 +1676,7 @@ mod tests {
         assert_ne!(cached.style, style);
         assert_eq!(style.indent(), 48);
         assert_eq!(style.bullets, 2);
-        assert_eq!(style.guides, vec![24]);
+        assert_eq!(style.guides, vec![(24, Rail::End)]);
         model.indent_list(true).unwrap();
         let (restored, _, style) = block_layout(&model.document, 1).unwrap();
         assert!(Arc::ptr_eq(&node, &restored));
@@ -1603,6 +1738,6 @@ mod tests {
         assert_eq!(nested.depth, 4);
         assert_eq!(nested.bullets, 2);
         assert_eq!(nested.indent(), 92);
-        assert_eq!(nested.guides, vec![44, 68]);
+        assert_eq!(nested.guides, vec![(68, Rail::End)]);
     }
 }

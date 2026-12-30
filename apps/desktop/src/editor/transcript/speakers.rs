@@ -1481,7 +1481,7 @@ mod tests {
                 transcript: None,
                 key: row1.key.clone(),
                 label: row1.label.clone(),
-                is_self: false,
+                voice: row1.voice,
                 start_ms: 0,
                 words: [row1.words[0].clone(), row2.words[0].clone()].into(),
                 text: "Before Resumed".into(),

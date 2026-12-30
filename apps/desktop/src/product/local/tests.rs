@@ -18,7 +18,7 @@ use super::{
         ServerConnections,
     },
     data,
-    export::{self, ExportOptions, Format},
+    export::{self, ExportError, ExportOptions, Format},
     storage::PreparedMove,
 };
 
@@ -2721,6 +2721,51 @@ fn text_export_keeps_typed_characters_exactly() {
 }
 
 #[test]
+fn text_export_keeps_image_details_exactly() {
+    let root = tempfile::tempdir().unwrap();
+    let alt = "R&D a_b_c &amp; [x](y) C:\\_t\\&";
+    let src = "https://example.invalid/a_b_(c) d.png?x=1&y=2&amp;z=[_3_]";
+    let title = "Q&A \"a_b_c\"";
+    let image = |attrs: Value| json!({"type":"image","attrs":attrs});
+    let text = |text: &str| json!({"type":"text","text":text});
+    let paragraph = |nodes: Value| json!({"type":"paragraph","content":nodes});
+    let body = |blocks: Value| json!(json!({"type":"doc","content":blocks}).to_string());
+    let full = image(json!({"alt":alt,"src":src,"title":title}));
+    let mut meeting = data::parse("md", "Images", "").unwrap().remove(0);
+    meeting.documents[0]["body_format"] = json!("prosemirror_json");
+    meeting.documents[0]["body"] = body(json!([full]));
+    let mut summary = meeting.documents[0].clone();
+    summary["id"] = json!("summary");
+    summary["kind"] = json!("summary");
+    summary["body"] = body(json!([
+        paragraph(json!([text("See a_b! "), full, text(" now")])),
+        {"type":"blockquote","content":[
+            paragraph(json!([image(json!({"alt":"a_b\nc_d&e","src":src}))]))
+        ]},
+        paragraph(json!([image(json!({"alt":"a_b_c.png","attachmentId":"private-id"}))]))
+    ]));
+    meeting.documents.push(summary);
+
+    let path = root.path().join("images.txt");
+    let options = ExportOptions {
+        format: Format::Text,
+        memo: true,
+        ..Default::default()
+    };
+    export::export(&meeting, &options, &path).unwrap();
+    let output = fs::read_to_string(path).unwrap();
+    let (_, output) = output.split_once("Memo\n----\n").unwrap();
+    let shown = format!("!{alt} ({src} \"{title}\")");
+    let summary = [
+        format!("See a_b! {shown} now"),
+        format!("> !a_b\n> c_d&e ({src})"),
+        "![a_b_c.png]()".into(),
+    ]
+    .join("\n\n");
+    assert_eq!(output, format!("{shown}\n\nSummary\n-------\n{summary}"));
+}
+
+#[test]
 fn exports_show_mentions_by_their_saved_label_only() {
     fn plain(node: &Value) -> String {
         let own = node["text"].as_str().unwrap_or_default().to_owned();
@@ -3026,6 +3071,35 @@ fn storage_move_checks_containment_tampering_and_rolls_back_pointer() {
         PreparedMove::prepare(&source, &root.path().join("cancelled"), &cancel),
         Err(ServiceError::Cancelled)
     ));
+}
+
+#[test]
+fn a_failed_pdf_render_fails_the_export_and_keeps_the_existing_file() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("note.pdf");
+    fs::write(&path, "earlier export").unwrap();
+    let meeting = data::parse("md", "Note", "Plain note").unwrap().remove(0);
+    let options = ExportOptions {
+        memo: true,
+        summary: false,
+        ..Default::default()
+    };
+
+    let unrendered = export::export_with(&meeting, &options, &path, |partial, _| {
+        fs::write(partial, "partial export").unwrap();
+        panic!("synthetic renderer failure")
+    });
+    assert!(matches!(unrendered, Err(ExportError::PdfRendering)));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "earlier export");
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+
+    let disk_full = export::export_with(&meeting, &options, &path, |_, _| {
+        Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into())
+    });
+    assert!(matches!(disk_full, Err(ExportError::Other(_))));
+
+    export::export(&meeting, &options, &path).unwrap();
+    assert!(fs::read(&path).unwrap().starts_with(b"%PDF"));
 }
 
 #[tokio::test]

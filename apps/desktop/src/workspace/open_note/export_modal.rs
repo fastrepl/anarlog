@@ -3,7 +3,7 @@ use std::{
     sync::Arc,
 };
 
-use desktop_runtime::{DocumentId, Result, RuntimeHandle, SessionId};
+use desktop_runtime::{DocumentId, RuntimeHandle, SessionId};
 use gpui::{
     App, BoxShadow, Context, EventEmitter, FocusHandle, Global, Hsla, Render, SharedString,
     WeakEntity, Window, div, hsla, point, prelude::*, px, rgba,
@@ -15,8 +15,8 @@ use crate::{
     editor::EditorPane,
     product::{
         local::{
-            data,
-            export::{self, ExportOptions, Format},
+            self, data,
+            export::{self, ExportError, ExportOptions, Format},
         },
         settings::{self, Snapshot},
     },
@@ -168,7 +168,7 @@ enum ExportModalPhase {
     Ready {
         settings: Option<Snapshot>,
         edited: EditedFields,
-        failed: bool,
+        failure: Option<ExportError>,
     },
     Exporting {
         settings: Option<Snapshot>,
@@ -284,7 +284,7 @@ impl ExportModal {
             self.phase = ExportModalPhase::Ready {
                 settings: None,
                 edited,
-                failed: false,
+                failure: None,
             };
             cx.notify();
         }
@@ -298,7 +298,7 @@ impl ExportModal {
                 self.phase = ExportModalPhase::Ready {
                     settings: Some(snapshot),
                     edited,
-                    failed: false,
+                    failure: None,
                 };
                 cx.notify();
             }
@@ -330,8 +330,11 @@ impl ExportModal {
         self.is_ready() && self.form.has_selection()
     }
 
-    fn failed(&self) -> bool {
-        matches!(self.phase, ExportModalPhase::Ready { failed: true, .. })
+    fn failure(&self) -> Option<&ExportError> {
+        match &self.phase {
+            ExportModalPhase::Ready { failure, .. } => failure.as_ref(),
+            _ => None,
+        }
     }
 
     fn settings(&self) -> Option<&Snapshot> {
@@ -356,6 +359,12 @@ impl ExportModal {
             return;
         };
         edited.format = true;
+        if let ExportModalPhase::Ready { failure, .. } = &mut self.phase
+            && self.form.format != format
+            && matches!(failure, Some(ExportError::PdfRendering))
+        {
+            *failure = None;
+        }
         self.form.format = format;
         cx.notify();
     }
@@ -405,8 +414,8 @@ impl ExportModal {
             return;
         }
         let Some(directory) = self.directory() else {
-            if let ExportModalPhase::Ready { failed, .. } = &mut self.phase {
-                *failed = true;
+            if let ExportModalPhase::Ready { failure, .. } = &mut self.phase {
+                *failure = Some(local::failure("No export folder").into());
             }
             cx.notify();
             return;
@@ -456,7 +465,7 @@ impl ExportModal {
                 let _ = flush.await;
             }
             let target = path.clone();
-            let result: Result<bool> = async {
+            let result: Result<bool, ExportError> = async {
                 let meeting = data::snapshot(&runtime, session.clone()).await?;
                 cx.background_executor()
                     .spawn(async move {
@@ -511,31 +520,38 @@ impl ExportModal {
                         this.phase = ExportModalPhase::Ready {
                             settings: pending_settings.or(settings),
                             edited,
-                            failed: false,
+                            failure: None,
                         };
                         reveal(&path, cx);
                         cx.emit(ExportEvent::Close);
                     }
                     Err(error) => {
                         tracing::warn!(%error, "note export failed");
-                        let next_settings = match pending_settings {
-                            Some(latest) => {
-                                this.form.hydrate_untouched(&latest, edited);
-                                Some(latest)
-                            }
-                            None => settings,
-                        };
-                        this.phase = ExportModalPhase::Ready {
-                            settings: next_settings,
-                            edited,
-                            failed: true,
-                        };
+                        this.return_after_failure(settings, pending_settings, edited, error);
                     }
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn return_after_failure(
+        &mut self,
+        settings: Option<Snapshot>,
+        pending_settings: Option<Snapshot>,
+        mut edited: EditedFields,
+        error: ExportError,
+    ) {
+        edited.format |= matches!(error, ExportError::PdfRendering);
+        if let Some(latest) = &pending_settings {
+            self.form.hydrate_untouched(latest, edited);
+        }
+        self.phase = ExportModalPhase::Ready {
+            settings: pending_settings.or(settings),
+            edited,
+            failure: Some(error),
+        };
     }
 
     fn persist(&self, snapshot: Option<&Snapshot>, submitted: &[(&'static str, Value)]) {
@@ -797,9 +813,16 @@ impl Render for ExportModal {
                             }),
                     ),
             )
-            .when(self.failed(), |card| {
+            .when_some(self.failure(), |card, failure| {
                 let error_text = crate::i18n::t_resolved(
-                    "Could not export. Check the export location in Settings and try again.",
+                    match failure {
+                        ExportError::PdfRendering => {
+                            "Could not create the PDF. Choose Markdown and try again."
+                        }
+                        ExportError::Other(_) => {
+                            "Could not export. Check the export location in Settings and try again."
+                        }
+                    },
                     cx,
                 );
                 card.child(crate::i18n::locale_scope(
@@ -1062,6 +1085,62 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("## Summary\n## Other summary"), "{text}");
         assert!(!text.contains("Shown summary"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_failed_pdf_stays_selected_when_another_window_changes_the_format(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let markdown = || snapshot_with(&[("export_format", json!("md"))]);
+        for waiting in [None, Some(markdown())] {
+            let modal_runtime = runtime.clone();
+            let window = cx.add_window(|window, cx| {
+                ExportModal::new_inner(
+                    modal_runtime,
+                    SessionId("s".into()),
+                    "Sync".into(),
+                    None,
+                    Vec::new(),
+                    gpui::Task::ready(()),
+                    window,
+                    cx,
+                )
+            });
+            window
+                .update(cx, |modal, _, cx| {
+                    let untouched = EditedFields::default();
+                    modal.return_after_failure(
+                        None,
+                        waiting.clone(),
+                        untouched,
+                        ExportError::PdfRendering,
+                    );
+                    modal.apply_settings_snapshot(markdown(), cx);
+                    assert_eq!(modal.form.format, Format::Pdf);
+                    assert!(matches!(modal.failure(), Some(ExportError::PdfRendering)));
+                    modal.set_format(Format::Markdown, cx);
+                    assert!(modal.failure().is_none());
+
+                    modal.form.format = Format::Pdf;
+                    modal.return_after_failure(
+                        None,
+                        waiting,
+                        untouched,
+                        local::failure("disk full").into(),
+                    );
+                    modal.apply_settings_snapshot(markdown(), cx);
+                    assert_eq!(modal.form.format, Format::Markdown);
+                    assert!(matches!(modal.failure(), Some(ExportError::Other(_))));
+                })
+                .unwrap();
+        }
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

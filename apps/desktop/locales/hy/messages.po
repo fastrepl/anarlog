@@ -1179,6 +1179,15 @@ msgstr "Փոխել լուսանկարը"
 msgid "Change speaker"
 msgstr "Փոխել խոսողին"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Խոսող՝ {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Խոսող {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Փոփոխությունները մնում են այս սարքում, մինչև վերսկսեք համաժամացումը։"
@@ -1696,6 +1705,10 @@ msgstr "Չհաջողվեց էլ. փոստով ուղարկել հանդիպմա�
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Չհաջողվեց արտահանել։ Ստուգեք արտահանման վայրը կարգավորումներում և նորից փորձեք։"
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Չհաջողվեց ստեղծել PDF-ը։ Ընտրեք Markdown և նորից փորձեք։"
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -7611,8 +7624,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Սխալ առաջացավ։ Պատճենեք չպահված տեքստը, ապա վերագործարկեք Anarlog-ը։"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Այս նշումն այլևս չի թարմացվում։ Պատճենեք չպահված տեքստը, ապա վերագործարկեք Anarlog-ը։"
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Այս նշումն այլևս չի թարմացվում։ Նախքան դրանից դուրս գալը պատճենեք ամբողջ տեքստը մեկ այլ հավելվածում։"
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7641,6 +7654,10 @@ msgstr "Այս նշումն այս սարքում պանակ չունի։"
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ձեր մուտքագրածը դեռ պահված չէ։ Պատճենեք այն, նախքան Anarlog-ը փակելը։"
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ոչինչ չի փոխվել, քանի որ ներդրված մակարդակները չափազանց շատ կլինեին։ Օգտագործեք ավելի քիչ մակարդակներ և նորից փորձեք։"
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11749,3 +11766,11 @@ msgstr "«Ձայն» բաժինն օգտագործում է «Բանականու
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Ձեր ՏՏ ադմինիստրատորն անջատել է Google Antigravity-ն։"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Հղում"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Ցույց տալ ավելի քիչ"

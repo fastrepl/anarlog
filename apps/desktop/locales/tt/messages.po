@@ -1143,6 +1143,15 @@ msgstr "Фотоны алыштыру"
 msgid "Change speaker"
 msgstr "Сөйләүчене үзгәртү"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Сөйләүче: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Сөйләүче {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Синхронлаштыруны дәвам иткәнче үзгәрешләр шушы җайланмада кала."
@@ -1660,6 +1669,10 @@ msgstr "Очрашу язмаларын e-mail аша җибәреп булма�
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Экспортлап булмады. Көйләүләрдә экспорт урынын тикшерегез һәм кабатлап карагыз."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF булдырып булмады. Markdown сайлагыз һәм кабатлап карагыз."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -7621,6 +7634,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Сез язган текст әлегә сакланмаган. Anarlog кушымтасын япканчы аны күчереп алыгыз."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Бернәрсә дә үзгәртелмәде, чөнки эчке дәрәҗәләр артык күп булыр иде. Дәрәҗәләр санын киметегез, аннары кабатлап карагыз."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Сез язган текст әлегә сакланмаган. Anarlog кушымтасын япканчы аны күчереп, башка урынга куегыз."
 
@@ -10092,8 +10109,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog кушымтасын яңартырга кирәк"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Бу язма башка яңартылмый. Сакланмаган текстны күчереп алыгыз, аннары Anarlog кушымтасын яңадан җибәрегез."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Бу язма башка яңартылмый. Язмадан чыкканчы аның бөтен текстын башка кушымтага күчереп алыгыз."
 
 #: src/application/startup.rs
 msgid "Another Anarlog process is preparing your data, possibly finishing an update. The app will open automatically when it is ready."
@@ -11723,3 +11740,11 @@ msgstr "Тавыш бүлеге Интеллектның OpenRouter ачкычы
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT-администраторыгыз Google Antigravity агентын сүндергән."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Сылтама"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Азрак күрсәтү"

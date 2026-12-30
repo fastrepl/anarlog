@@ -24,7 +24,9 @@ impl NoteView {
             note.update(cx, |this, cx| {
                 let colors = theme(window);
                 let unopened = this.shows_unopened_text(cx);
-                let header = this.body_header(!summary || unopened, colors, cx);
+                let header = this
+                    .body_header(!summary || unopened, colors, cx)
+                    .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
                 if unopened {
                     div().child(header).child(block)
                 } else if summary {

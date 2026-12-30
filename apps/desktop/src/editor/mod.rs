@@ -26,8 +26,10 @@ pub use attachments::{
     AttachmentBackupStatus, AttachmentCloudBackup, AttachmentPreview, AttachmentPreviewError,
     AttachmentService,
 };
+pub(crate) use clipboard::system_address;
 pub(crate) use pane::FLUSH_NOT_READY;
 pub use pane::{EditorPane, EditorReadOnlyLocks, EditorReadOnlyReason};
+pub(crate) use services::{WATCH_NOTICE_DELAY, WATCH_RETRY_DELAYS};
 
 #[cfg(test)]
 mod pane_tests;

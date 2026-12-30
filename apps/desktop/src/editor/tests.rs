@@ -727,6 +727,265 @@ fn html_clipboard_entities_nested_lists_grid_and_unsafe_schemes() {
 }
 
 #[test]
+fn pasted_icons_and_mail_links_leave_the_text_around_them() {
+    let runs = |html: &str| {
+        super::html::parse(html).map(|(document, _)| marked_runs(&document.root.value()))
+    };
+    let mut editor = model("one two");
+    let original = editor.document.root.value();
+    editor.select(Selection { anchor: 5, head: 8 });
+    let (fragment, open) = super::html::parse(
+        "<p>안녕 <svg viewBox='0 0 9 9'><path d='M1 1h7' fill='url(#b)'/></svg><a href='https://example.com'>site \
+         <svg aria-hidden='true' role='img'><title>opens</title><use href='#icon'/></svg></a>, \
+         <a href='mailto:avery@example.com' style='text-decoration:underline'>Avery <b>🎉</b></a></p>",
+    )
+    .unwrap();
+    editor.insert_slice(fragment, open).unwrap();
+    let pasted = editor.document.root.value();
+    assert_eq!(
+        marked_runs(&pasted),
+        ["one ", "안녕 ", "site <link>", ", Avery ", "🎉<bold>"]
+    );
+    editor.undo().unwrap();
+    assert_eq!(editor.document.root.value(), original);
+    editor.redo().unwrap();
+    assert_eq!(editor.document.root.value(), pasted);
+    assert_eq!(
+        runs("<div><svg aria-hidden='true'><path/></svg></div><p>card</p>").unwrap(),
+        ["card"]
+    );
+
+    for refused in [
+        "<svg aria-hidden='true'><path/></svg>",
+        "<a href='mailto:avery@example.com'></a>",
+        "<p>a</p><svg><path/></svg><p>b</p>",
+        "<p>a<br><svg><path/></svg></p>",
+        "<table><tr><td>a</td><td><svg aria-hidden='true'><path/></svg></td></tr></table>",
+        "<p>a <svg aria-label='Verified'><path/></svg></p>",
+        "<p>a <svg><title>Verified</title><path/></svg></p>",
+        "<p>a <svg aria-hidden='true'><text>42</text></svg></p>",
+        "<p>a <svg aria-hidden='true'><script>1</script></svg></p>",
+        "<p>a <svg aria-hidden='true'><title><iframe></iframe></title></svg></p>",
+        "<p>a <svg aria-hidden='true' onload='1'><path/></svg></p>",
+        "<p>a <svg aria-hidden='true'><use xlink:href='https://example.com/i.svg#a'/></svg></p>",
+        "<p>a <svg aria-hidden='true'><image href='https://example.com/a.png'/></svg></p>",
+        "<p>a <svg><path fill='url(https://example.com/a.svg#b)'/></svg></p>",
+        "<p>a <svg><path style='fill:URL( \"/a.svg#b\")'/></svg></p>",
+        "<p>a <svg aria-hidden='true'><title onload='1'>b</title><path/></svg></p>",
+        "<p>a <svg><path>never closed",
+        "<p>a <video></video></p>",
+        "<p><a href='mailto:'>a</a></p>",
+        "<p><a href=''>a</a></p>",
+        "<p><a href='tel:+15550100'>a</a></p>",
+        "<p><a href='JavaScript:alert(1)'>a</a></p>",
+    ] {
+        assert!(runs(refused).is_err(), "{refused}");
+    }
+    let nested = format!("<p>a <svg>{}</svg></p>", "<g>".repeat(5_000));
+    assert!(runs(&nested).is_err());
+}
+
+#[test]
+fn a_drawing_alone_on_a_line_of_pasted_code_is_refused() {
+    let svg = "<svg><path/></svg>";
+    let hidden = "<svg aria-hidden='true'><path/></svg>";
+    for refused in [
+        format!("<pre>a\n{svg}\nb</pre>"),
+        format!("<pre>a\n \t{svg}  \nb</pre>"),
+        format!("<pre>{svg}\na</pre>"),
+        format!("<pre>a\n{svg}</pre>"),
+        format!("<pre>a<br>{svg}\nb</pre>"),
+        format!("<pre><code><i>a\n</i><b> {svg}</b><i>\n<b>b</b></i></code></pre>"),
+    ] {
+        assert!(super::html::parse(&refused).is_err(), "{refused}");
+    }
+    for (kept, text) in [
+        (format!("<pre>a {svg}\nb</pre>"), "a \nb"),
+        (
+            format!("<pre>a\n<span>{svg}</span> <b>b</b>\nc</pre>"),
+            "a\n b\nc",
+        ),
+        (format!("<pre>a\n{hidden}\nb</pre>"), "a\n\nb"),
+        (
+            format!("<p>\n  {svg}\n  <b>a</b>\n</p>"),
+            "\n  \n  a<bold>\n",
+        ),
+    ] {
+        let (document, _) = super::html::parse(&kept).unwrap();
+        assert_eq!(marked_runs(&document.root.value()).concat(), text, "{kept}");
+    }
+}
+
+#[test]
+fn a_drawing_alone_on_a_line_kept_by_white_space_is_refused() {
+    let svg = "<svg><path/></svg>";
+    let hidden = "<svg aria-hidden='true'><path/></svg>";
+    for style in [
+        "white-space:pre",
+        "white-space:PRE-WRAP !important;white-space:normal",
+        "white-space:pre-line",
+        "white-space:break-spaces",
+        "white-space:preserve nowrap",
+        "white-space-collapse:preserve-breaks",
+    ] {
+        for refused in [
+            format!("<div style='{style}'>a\n {svg} \nb</div>"),
+            format!("<p>a <span style='{style}'>b\n<i>{svg}</i>\n</span>c</p>"),
+            format!("<ul style='{style}'><li>a\n<b>{svg}</b></li></ul>"),
+        ] {
+            assert!(super::html::parse(&refused).is_err(), "{refused}");
+        }
+        for (kept, expected) in [
+            (format!("<div style='{style}'>a {svg}b\nc</div>"), "a b\nc"),
+            (
+                format!("<div style='{style}'>a\n{hidden}\nb</div>"),
+                "a\n\nb",
+            ),
+            (
+                format!(
+                    "<div style='{style}'>a <i style='white-space:normal'>\n{svg}\nb</i></div>"
+                ),
+                "a \n\nb<italic>",
+            ),
+            (
+                format!("<p style='{style}'>a</p><p>\n{svg}\nb</p>"),
+                "a\n\nb",
+            ),
+        ] {
+            let (document, _) = super::html::parse(&kept).unwrap();
+            assert_eq!(
+                marked_runs(&document.root.value()).concat(),
+                expected,
+                "{kept}"
+            );
+        }
+    }
+    let nowrap = format!("<p style='white-space:nowrap'>a\n{svg}\nb</p>");
+    assert!(super::html::parse(&nowrap).is_ok());
+}
+
+#[test]
+fn a_mail_link_showing_a_web_address_is_not_a_web_link() {
+    let address = "https://example.com/a";
+    for (html, mail) in [
+        (
+            "<a href='mailto:avery@example.com'>https://example.com/a</a>",
+            true,
+        ),
+        (
+            "<a href='https://example.com/a'><svg aria-hidden='true'><path/></svg>https://example.com/a</a>",
+            false,
+        ),
+    ] {
+        let (document, mail_links) = super::html::parse_with_mail_links(html).unwrap();
+        assert_eq!(marked_runs(&document.root.value()).len(), 1);
+        assert!(super::clipboard::shows_only_address(&document, address));
+        assert_eq!(mail_links, mail, "{html}");
+    }
+}
+
+#[test]
+fn pasted_styles_set_and_reset_marks() {
+    for (html, expected) in [
+        (
+            "<b style='font-weight:normal'><p><span style='font-weight:400'>a</span>\
+             <span style='font-weight:700'>b</span><b>c</b>d</p></b>",
+            vec!["a", "bc<bold>", "d"],
+        ),
+        (
+            "<strong>a<span style='FONT-WEIGHT: 400 !important'>b</span>\
+             <span style='font-weight:bold'>c</span></strong>",
+            vec!["a<bold>", "b", "c<bold>"],
+        ),
+        (
+            "<b style='mso-bidi-font-weight:normal;font-weight:huge'>a</b>",
+            vec!["a<bold>"],
+        ),
+        (
+            "<b style='font-weight:700!important;font-weight:400'>a</b>",
+            vec!["a<bold>"],
+        ),
+        (
+            "<span style='font-style:italic'>a<i style='font-style:normal'>b</i></span>",
+            vec!["a<italic>", "b"],
+        ),
+        (
+            "<b>a<span style='font-weight:initial'>b</span></b><i>c<span style='font-style:initial'>d</span></i>",
+            vec!["a<bold>", "b", "c<italic>", "d"],
+        ),
+        (
+            "<span style='font-weight:100'>a<i style='font-weight:bolder'>b</i></span>\
+             <span style='font-weight:bolder'>c</span>",
+            vec!["a", "b<italic>", "c<bold>"],
+        ),
+        (
+            "<b style='font-weight:900'>a<i style='font-weight:lighter'>b\
+             <u style='font-weight:lighter'>c</u></i></b>",
+            vec!["a<bold>", "b<bold,italic>", "c<italic,underline>"],
+        ),
+        (
+            "<b>a<span style='font-weight:lighter'>b<span style='font-weight:bolder'>c</span></span></b>",
+            vec!["a<bold>", "b", "c<bold>"],
+        ),
+        (
+            "<h2 style='font-weight:900'>a<i style='font-weight:lighter'>b</i>\
+             <span style='font-weight:bolder'>c</span></h2>",
+            vec!["a", "b<italic>", "c<bold>"],
+        ),
+        (
+            "<span style='text-decoration:underline line-through'>a\
+             <span style='text-decoration:none'>b</span></span><u style='text-decoration:none'>c</u>",
+            vec!["abc"],
+        ),
+        (
+            "<p style='font-weight:700'>a <i>b </i><span>c</span><span>d</span></p>",
+            vec!["a<bold>", " ", "b<bold,italic>", " ", "cd<bold>"],
+        ),
+        (
+            "<s>a<span style='text-decoration:none'>b</span></s><s style='text-decoration:none'>c</s>",
+            vec!["ab<strike>", "c"],
+        ),
+        (
+            "<u style='text-decoration:none;text-decoration:underline'>a</u>",
+            vec!["a<underline>"],
+        ),
+        (
+            "<u style='--underline-color:red;text-decoration:none solid var(--underline-color)'>a</u>",
+            vec!["a"],
+        ),
+        (
+            "<h2 style='font-weight:600'>a <i>b</i></h2>",
+            vec!["a ", "b<italic>"],
+        ),
+    ] {
+        let (document, _) = super::html::parse(html).unwrap();
+        assert_eq!(marked_runs(&document.root.value()), expected, "{html}");
+    }
+}
+
+fn marked_runs(node: &Value) -> Vec<String> {
+    if let Some(text) = node["text"].as_str() {
+        let marks: Vec<_> = node["marks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|mark| mark["type"].as_str())
+            .collect();
+        return vec![if marks.is_empty() {
+            text.to_owned()
+        } else {
+            format!("{text}<{}>", marks.join(","))
+        }];
+    }
+    node["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(marked_runs)
+        .collect()
+}
+
+#[test]
 fn grid_edit_preserves_structure_and_tab_adds_undoable_row() {
     let p = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
     let cell = |text| json!({"type":"tableCell","attrs":{"future":true},"content":[p(text)]});
@@ -1639,6 +1898,82 @@ fn list_split_indent_and_outdent_keep_identity_and_ordered_start() {
 }
 
 #[test]
+fn outdent_drops_only_a_plain_parent_item_it_left_without_content() {
+    let paragraph = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let item = |content: Vec<Value>| json!({"type":"listItem","content":content});
+    let numbered = |start, content: Vec<Value>| json!({"type":"orderedList","attrs":{"start":start},"content":content});
+    let around = |rows: Vec<Value>| {
+        let mut content = vec![item(vec![paragraph("above")])];
+        content.extend(rows);
+        content.push(item(vec![paragraph("below")]));
+        json!({"type":"doc","content":[numbered(3, content)]})
+    };
+    let next = || numbered(1, vec![item(vec![paragraph("next")])]);
+    let rows = || {
+        numbered(
+            1,
+            vec![item(vec![paragraph("row")]), item(vec![paragraph("next")])],
+        )
+    };
+    let lifted = item(vec![paragraph("row"), next()]);
+    let blank = json!({"type":"paragraph"});
+    let labelled =
+        |content: Vec<Value>| json!({"type":"listItem","attrs":{"label":"kept"},"content":content});
+    for (parent, path, expected) in [
+        (
+            item(vec![rows()]),
+            vec![0, 1, 0, 0, 0],
+            vec![lifted.clone()],
+        ),
+        (
+            item(vec![blank.clone(), rows()]),
+            vec![0, 1, 1, 0, 0],
+            vec![item(vec![blank]), lifted.clone()],
+        ),
+        (
+            labelled(vec![rows()]),
+            vec![0, 1, 0, 0, 0],
+            vec![labelled(vec![]), lifted],
+        ),
+    ] {
+        let original = around(vec![parent]);
+        let row = expected.len();
+        let expected = around(expected);
+        for command in [
+            (|editor| editor.indent_list(true)) as fn(&mut EditorModel) -> Result<(), String>,
+            |editor| editor.toggle_list("orderedList"),
+        ] {
+            let mut editor = fixture(original.clone());
+            editor.select(Selection::caret(caret_at(&editor, &path, 2)));
+            command(&mut editor).unwrap();
+            assert_eq!(editor.document.root.value(), expected);
+            assert_eq!(
+                editor.selection,
+                Selection::caret(caret_at(&editor, &[0, row, 0], 2))
+            );
+            editor.undo().unwrap();
+            assert_eq!(editor.document.root.value(), original);
+        }
+    }
+    let task = |id, content: Vec<Value>| {
+        json!({"type":"taskItem","attrs":{
+            "taskId":id,"taskItemId":id,"status":"done","checked":true
+        },"content":content})
+    };
+    let tasks = |content: Vec<Value>| json!({"type":"taskList","content":content});
+    let child = task("child", vec![paragraph("row")]);
+    let mut editor = fixture(json!({"type":"doc","content":[
+        tasks(vec![task("parent", vec![tasks(vec![child.clone()])])])
+    ]}));
+    editor.select(Selection::caret(caret_at(&editor, &[0, 0, 0, 0, 0], 2)));
+    editor.indent_list(true).unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"],
+        json!([tasks(vec![task("parent", vec![]), child])])
+    );
+}
+
+#[test]
 fn code_block_exit_and_readonly_protection() {
     let mut editor = model("code\n");
     editor.set_block("codeBlock", None).unwrap();
@@ -1832,6 +2167,256 @@ fn failed_structural_transaction_restores_text_selection_and_history() {
         })
         .unwrap();
     editor.undo().unwrap();
+    assert_eq!(editor.document.serialize().unwrap(), before);
+}
+
+#[test]
+fn edits_nested_too_deeply_to_save_are_refused_and_change_nothing() {
+    type Edit = fn(&mut EditorModel) -> Result<(), String>;
+    let demo = json!({"type":"paragraph","content":[{"type":"text","text":"Demo"}]});
+    let linked = json!({"type":"paragraph","content":[
+        {"type":"text","text":"Link","marks":[{"type":"link","attrs":{"href":"https://example.com"}}]}
+    ]});
+    let item = json!({"type":"listItem","content":[demo]});
+    let list = json!({"type":"bulletList","content":[item, item]});
+    let empty = json!({"type":"paragraph"});
+    let edits: [(&str, usize, &Value, Option<&Value>, Edit); 9] = [
+        ("indent", 57, &list, None, |editor| {
+            editor.indent_list(false)
+        }),
+        ("list", 59, &demo, None, |editor| {
+            editor.wrap_block("bulletList")
+        }),
+        ("quote", 60, &demo, None, |editor| {
+            editor.wrap_block("blockquote")
+        }),
+        ("bold", 60, &demo, None, |editor| editor.toggle_mark("bold")),
+        ("link", 59, &demo, None, |editor| {
+            editor.set_link("https://example.com")
+        }),
+        ("paste", 57, &demo, None, |editor| {
+            let mut nested = model("");
+            nested.wrap_block("bulletList")?;
+            nested.wrap_block("bulletList")?;
+            nested.type_text(nested.selection.range(), "Demo")?;
+            editor.insert_slice(nested.document, false)
+        }),
+        ("typing", 61, &empty, None, |editor| {
+            editor.type_text(editor.selection.range(), "a")
+        }),
+        ("composition", 61, &empty, None, |editor| {
+            editor.compose(None, "한", 1..1)?;
+            editor.commit_composition();
+            Ok(())
+        }),
+        ("join", 59, &demo, Some(&linked), |editor| {
+            editor.delete(false)
+        }),
+    ];
+    for (name, deepest, block, after, edit) in edits {
+        for refused in [false, true] {
+            let nested = (0..deepest + usize::from(refused)).fold(
+                block.clone(),
+                |block, _| json!({"type":"blockquote","content":[block]}),
+            );
+            let content: Vec<_> = [&demo, &nested].into_iter().chain(after).collect();
+            let mut editor = fixture(json!({"type":"doc","content":content}));
+            editor.replace(1..1, "Redo ").unwrap();
+            editor.undo().unwrap();
+            editor.move_document_boundary(true, false);
+            let end = editor.selection.head;
+            editor.select(match name {
+                "bold" | "link" => Selection {
+                    anchor: end - 4,
+                    head: end,
+                },
+                "join" => Selection::caret(end - 4),
+                _ => Selection::caret(end),
+            });
+            let state = |editor: &EditorModel| {
+                let body = editor.document.serialize_for_save().unwrap();
+                (body, editor.selection, editor.revision)
+            };
+            let before = state(&editor);
+            let result = edit(&mut editor);
+            assert_eq!(result.is_err(), refused, "{name}: {result:?}");
+            Document::parse(state(&editor).0).expect(name);
+            if refused {
+                assert_eq!(state(&editor), before, "{name}");
+                editor.redo().unwrap();
+                assert!(editor.document.serialize().unwrap().contains("Redo Demo"));
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn a_refused_insertion_elsewhere_leaves_the_cursor_where_it_was(cx: &mut gpui::TestAppContext) {
+    let quoted = |levels: usize, block: Value| {
+        (0..levels).fold(
+            block,
+            |block, _| json!({"type":"blockquote","content":[block]}),
+        )
+    };
+    let demo = json!({"type":"paragraph","content":[{"type":"text","text":"Demo"}]});
+    let mut mention = fixture(json!({"type":"doc","content":[quoted(61, demo.clone())]}));
+    mention.move_document_boundary(true, false);
+    let end = mention.selection;
+    let typed = Selection {
+        anchor: end.head - 4,
+        head: end.head,
+    };
+    mention
+        .edit_at(typed, |model| {
+            model.insert_inline_atom(
+                "mention-@",
+                serde_json::Map::from_iter([("id".into(), json!("demo"))]),
+            )
+        })
+        .unwrap_err();
+    assert_eq!(mention.selection, end);
+
+    let now = cx.executor().now();
+    mention.type_text_at(end.range(), "a", now).unwrap();
+    let after = mention.selection;
+    mention
+        .edit_at(typed, |model| model.wrap_block("blockquote"))
+        .unwrap_err();
+    mention.type_text_at(after.range(), "b", now).unwrap();
+    mention.undo().unwrap();
+    assert_eq!(mention.selection, end);
+
+    mention.type_text_at(end.range(), "a", now).unwrap();
+    mention.delete(true).unwrap();
+    mention.type_text_at(after.range(), "b", now).unwrap();
+    mention.undo().unwrap();
+    assert_eq!(mention.selection, end);
+
+    let mut title = fixture(json!({"type":"doc","content":[
+        quoted(62, json!({"type":"paragraph"})), demo
+    ]}));
+    title.move_document_boundary(true, false);
+    let end = title.selection;
+    title.insert_text_at_start("Title").unwrap_err();
+    assert_eq!(title.selection, end);
+}
+
+#[test]
+fn a_refused_edit_keeps_the_typing_style_and_the_undoable_shortcut() {
+    let quoted = |levels: usize, block: Value| {
+        (0..levels).fold(
+            block,
+            |block, _| json!({"type":"blockquote","content":[block]}),
+        )
+    };
+    let linked = json!({"type":"paragraph","content":[
+        {"type":"text","text":"Link","marks":[{"type":"link","attrs":{"href":"https://example.com"}}]}
+    ]});
+    let demo = json!({"type":"paragraph","content":[{"type":"text","text":"Demo"}]});
+    let mut styled = fixture(json!({"type":"doc","content":[quoted(60, demo), linked]}));
+    styled.move_document_boundary(true, false);
+    let start = styled.selection.head - 4;
+    styled.select(Selection::caret(start));
+    styled.toggle_mark("bold").unwrap();
+    styled.delete(false).unwrap_err();
+    assert_eq!(styled.selection, Selection::caret(start));
+    styled.type_text(styled.selection.range(), "s").unwrap();
+    styled.select(Selection {
+        anchor: start,
+        head: start + 1,
+    });
+    assert!(styled.mark_active("bold"));
+
+    let mut shortcut = fixture(json!({"type":"doc","content":[
+        quoted(61, json!({"type":"paragraph"}))
+    ]}));
+    shortcut.move_document_boundary(true, false);
+    for text in [">", " "] {
+        shortcut
+            .type_text(shortcut.selection.range(), text)
+            .unwrap();
+    }
+    shortcut
+        .type_text(shortcut.selection.range(), "a")
+        .unwrap_err();
+    shortcut.compose(None, "ㅎ", 1..1).unwrap_err();
+    shortcut.compose(None, "", 0..0).unwrap();
+    assert!(!shortcut.composing());
+    shortcut.backspace_smart(true).unwrap();
+    assert!(
+        shortcut
+            .document
+            .serialize()
+            .unwrap()
+            .contains(r#""text":"> ""#)
+    );
+}
+
+#[test]
+fn text_refused_after_an_erased_composition_leaves_the_keys_working() {
+    let quoted = (0..61).fold(
+        json!({"type":"paragraph"}),
+        |block, _| json!({"type":"blockquote","content":[block]}),
+    );
+    let mut editor = fixture(json!({"type":"doc","content":[quoted]}));
+    editor.move_document_boundary(true, false);
+    editor.compose(None, "ㅎ", 1..1).unwrap();
+    editor.compose(None, "", 0..0).unwrap();
+    editor.toggle_mark("bold").unwrap();
+    editor.compose(None, "ㅎ", 1..1).unwrap_err();
+    assert!(!editor.composing());
+    editor.compose(None, "ㅎ", 1..1).unwrap_err();
+    editor
+        .type_text(editor.selection.range(), "한")
+        .unwrap_err();
+    assert!(!editor.composing());
+
+    let quoted = (0..61).fold(
+        json!({"type":"paragraph","content":[{"type":"text","text":"old"}]}),
+        |block, _| json!({"type":"blockquote","content":[block]}),
+    );
+    let mut editor = fixture(json!({"type":"doc","content":[quoted]}));
+    editor.move_document_boundary(false, false);
+    editor.move_document_boundary(true, true);
+    let selected = editor.selection;
+    let before = editor.document.serialize().unwrap();
+    editor.compose(None, "ㅎ", 1..1).unwrap();
+    editor.compose(None, "", 0..0).unwrap();
+    editor.toggle_mark("bold").unwrap();
+    editor.compose(None, "ㅎ", 1..1).unwrap_err();
+    editor.compose(None, "", 0..0).unwrap();
+    editor
+        .type_text(editor.selection.range(), "한")
+        .unwrap_err();
+    assert!(!editor.composing());
+    editor.undo().unwrap();
+    assert_eq!(editor.document.serialize().unwrap(), before);
+    assert_eq!(editor.selection, selected);
+}
+
+#[test]
+fn clearing_a_refused_composition_keeps_the_selected_text() {
+    let quoted = (0..62).fold(
+        json!({"type":"paragraph"}),
+        |block, _| json!({"type":"blockquote","content":[block]}),
+    );
+    let mut editor = fixture(json!({"type":"doc","content":[
+        quoted,
+        {"type":"paragraph","content":[{"type":"text","text":"Demo"}]}
+    ]}));
+    editor.move_document_boundary(false, false);
+    let start = editor.selection.head;
+    editor.move_document_boundary(true, false);
+    let selected = Selection {
+        anchor: start,
+        head: editor.selection.head,
+    };
+    editor.select(selected);
+    let before = editor.document.serialize().unwrap();
+    editor.compose(None, "ㅎ", 1..1).unwrap_err();
+    editor.compose(None, "", 0..0).unwrap();
+    assert!(!editor.composing());
+    assert_eq!(editor.selection, selected);
     assert_eq!(editor.document.serialize().unwrap(), before);
 }
 
@@ -2321,6 +2906,137 @@ fn shortcuts_typed_near_inline_code_keep_the_code() {
             after_code(label, typed),
             json!([code(label), plain(expected)]),
             "{label}{typed}"
+        );
+    }
+}
+
+#[test]
+fn replacements_typed_beside_inline_code_stay_out_of_it() {
+    let code = |text: &str| json!({"type":"text","text":text,"marks":[{"type":"code"}]});
+    let plain = |text: &str| json!({"type":"text","text":text});
+    let link = json!({"type":"text","text":"-링크","marks":[
+        {"type":"link","attrs":{"href":"https://example.invalid/a","target":null}}
+    ]});
+    for (label, before, key, after) in [
+        ("한글", "-", ">", "→"),
+        ("e\u{301}😀", "-", "-", "—"),
+        ("a", "..", ".", "…"),
+        ("a ", "(c", ")", "©"),
+        ("a (", "1/2", " ", "½ "),
+    ] {
+        let content = json!([code(label), plain(before), link]);
+        let mut editor =
+            fixture(json!({"type":"doc","content":[{"type":"paragraph","content":content}]}));
+        let caret = 1 + format!("{label}{before}").encode_utf16().count();
+        editor.select(Selection::caret(caret));
+        editor.type_text(caret..caret, key).unwrap();
+        editor.type_text(editor.selection.range(), "x").unwrap();
+        assert_eq!(
+            editor.document.root.value()["content"][0]["content"],
+            json!([code(label), plain(&format!("{after}x")), link])
+        );
+        editor.undo().unwrap();
+        editor.undo().unwrap();
+        assert_eq!(
+            editor.document.root.value()["content"][0]["content"],
+            content
+        );
+    }
+}
+
+#[test]
+fn backspace_after_a_smart_quote_keeps_the_typed_quote_out_of_inline_code() {
+    let link = json!({"type":"text","text":"링크","marks":[
+        {"type":"link","attrs":{"href":"https://example.invalid/a","target":null}}
+    ]});
+    for quote in ["\"", "'"] {
+        for typed_as_backticks in [false, true] {
+            let mut editor = fixture(json!({"type":"doc","content":[
+                {"type":"paragraph","content":[link]}
+            ]}));
+            editor.select(Selection::caret(1));
+            if typed_as_backticks {
+                for key in ["`", "한", "`"] {
+                    editor.type_text(editor.selection.range(), key).unwrap();
+                }
+            } else {
+                editor.toggle_mark("code").unwrap();
+                editor.type_text(1..1, "한").unwrap();
+                editor.toggle_mark("code").unwrap();
+            }
+            editor.type_text(2..2, quote).unwrap();
+            editor.backspace_smart(true).unwrap();
+            editor.type_text(editor.selection.range(), "x").unwrap();
+            assert_eq!(
+                editor.document.root.value()["content"][0]["content"],
+                json!([
+                    {"type":"text","text":"한","marks":[{"type":"code"}]},
+                    {"type":"text","text":format!("{quote}x")},
+                    link
+                ])
+            );
+        }
+    }
+}
+
+#[test]
+fn shortcuts_keep_the_characters_of_a_typed_address() {
+    let long = format!("https://a.invalid/{}", "a_b--".repeat(60));
+    let plain = |text: &str| json!([{"type":"text","text":text}]);
+    let bold = json!([{"type":"bold"}]);
+    for (typed, expected) in [
+        (
+            "HTTPS://a.invalid/_a_b__c__~~d~~*e*?q==1&r=+-(c)--1..2",
+            plain("HTTPS://a.invalid/_a_b__c__~~d~~*e*?q==1&r=+-(c)--1..2"),
+        ),
+        (&format!("{long} c_d"), plain(&format!("{long} c_d"))),
+        (
+            "a_b (https://a.invalid/c_d)",
+            plain("a_b (https://a.invalid/c_d)"),
+        ),
+        (
+            "<https://a.invalid/x>|https://b.invalid/c_d_e",
+            plain("<https://a.invalid/x>|https://b.invalid/c_d_e"),
+        ),
+        (
+            "==see https://a.invalid/?k=v==",
+            plain("==see https://a.invalid/?k=v=="),
+        ),
+        (
+            "a**see https://a.invalid/x**",
+            json!([
+                {"type":"text","text":"a"},
+                {"type":"text","text":"see https://a.invalid/x","marks":bold}
+            ]),
+        ),
+        (
+            "**see https://a.invalid/c_d** _e_ -> 1/2 \"ok\"",
+            json!([
+                {"type":"text","text":"see https://a.invalid/c_d","marks":bold},
+                {"type":"text","text":" "},
+                {"type":"text","text":"e","marks":[{"type":"italic"}]},
+                {"type":"text","text":" → ½ “ok”"}
+            ]),
+        ),
+        (
+            "a.invalid/c_d_e",
+            json!([
+                {"type":"text","text":"a.invalid/c"},
+                {"type":"text","text":"d","marks":[{"type":"italic"}]},
+                {"type":"text","text":"e"}
+            ]),
+        ),
+    ] {
+        let mut editor = fixture(json!({"type":"doc","content":[{"type":"paragraph"}]}));
+        for c in typed.chars() {
+            editor
+                .type_text(editor.selection.range(), &c.to_string())
+                .unwrap();
+        }
+        assert_eq!(
+            editor.document.root.value()["content"][0]["content"],
+            expected,
+            "{typed}"
         );
     }
 }
@@ -3045,6 +3761,93 @@ fn toggle_list_converts_compatible_bullet_and_ordered_wrappers_in_place() {
         value["content"][0]["content"][0]["content"][0]["type"],
         "taskList"
     );
+}
+
+#[test]
+fn heading_and_text_commands_change_every_selected_row_and_undo_together() {
+    let paragraph = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let original = json!({"type":"doc","content":[
+        paragraph("above"),
+        {"type":"paragraph","content":[
+            {"type":"text","text":"회의 🚀","marks":[{"type":"bold"}]},
+            {"type":"text","text":"link","marks":[{"type":"link","attrs":{"href":"https://example.com"}}]}
+        ]},
+        {"type":"taskList","content":[{"type":"taskItem","attrs":{"taskItemId":"kept"},"content":[
+            paragraph("task"), paragraph("note")
+        ]}]},
+        {"type":"paragraph"},
+        paragraph("last"),
+        paragraph("below")
+    ]});
+    let mut heading = original.clone();
+    for pointer in [
+        "/content/1",
+        "/content/2/content/0/content/1",
+        "/content/3",
+        "/content/4",
+    ] {
+        let row = heading.pointer_mut(pointer).unwrap();
+        row["type"] = json!("heading");
+        row["attrs"] = json!({"level":2});
+    }
+    let editor = fixture(original.clone());
+    let start = caret_at(&editor, &[1], 3);
+    for end in [caret_at(&editor, &[4], 1), caret_at(&editor, &[5], 0)] {
+        for (anchor, head) in [(start, end), (end, start)] {
+            let mut editor = fixture(original.clone());
+            let selection = Selection { anchor, head };
+            editor.select(selection);
+            editor.set_block("heading", Some(2)).unwrap();
+            assert_eq!(editor.document.root.value(), heading);
+            assert_eq!(editor.selection, selection);
+            editor.undo().unwrap();
+            assert_eq!(editor.document.root.value(), original);
+            editor.redo().unwrap();
+            assert_eq!(editor.document.root.value(), heading);
+            editor.set_block("paragraph", None).unwrap();
+            assert_eq!(editor.document.root.value(), original);
+        }
+    }
+}
+
+#[test]
+fn heading_leaves_an_empty_row_unchanged_at_either_end_of_the_selection() {
+    let row = |text: &str| match text {
+        "" => json!({"type":"paragraph"}),
+        text => json!({"type":"paragraph","content":[{"type":"text","text":text}]}),
+    };
+    for (texts, range, changed) in [
+        (["", "b"], 1..3, None),
+        (["", "b"], 1..4, Some(1)),
+        (["a", ""], 1..4, Some(0)),
+    ] {
+        let original = json!({"type":"doc","content":texts.map(row)});
+        let mut expected = original.clone();
+        if let Some(index) = changed {
+            expected["content"][index]["type"] = json!("heading");
+            expected["content"][index]["attrs"] = json!({"level":2});
+        }
+        for (anchor, head) in [(range.start, range.end), (range.end, range.start)] {
+            let mut editor = fixture(original.clone());
+            editor.select(Selection { anchor, head });
+            editor.set_block("heading", Some(2)).unwrap();
+            assert_eq!(editor.document.root.value(), expected);
+        }
+    }
+}
+
+#[test]
+fn list_shortcut_on_selected_headings_keeps_the_other_heading() {
+    let heading = |text| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
+    let mut editor = fixture(json!({"type":"doc","content":[heading("one"),heading("two")]}));
+    editor.select(Selection {
+        anchor: caret_at(&editor, &[0], 0),
+        head: caret_at(&editor, &[1], 3),
+    });
+    editor.toggle_list("bulletList").unwrap();
+    let value = editor.document.root.value();
+    assert_eq!(value["content"][0], heading("one"));
+    assert_eq!(value["content"][1]["type"], "bulletList");
 }
 
 #[test]

@@ -1187,6 +1187,15 @@ msgstr "Schimbați fotografia"
 msgid "Change speaker"
 msgstr "Schimbați vorbitorul"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Vorbitor: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Vorbitorul {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Modificările rămân pe acest dispozitiv până când reluați sincronizarea."
@@ -1704,6 +1713,10 @@ msgstr "Notele întâlnirii nu au putut fi trimise prin e-mail."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Exportul nu a reușit. Verificați locația de export în Setări și încercați din nou."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF-ul nu a putut fi creat. Alegeți Markdown și încercați din nou."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -9251,8 +9264,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Ceva nu a funcționat. Copiați textul nesalvat, apoi reporniți Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Această notă nu se mai actualizează. Copiați textul nesalvat, apoi reporniți Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Această notă nu se mai actualizează. Copiați tot textul în altă aplicație înainte de a ieși din notă."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -9281,6 +9294,10 @@ msgstr "Această notă nu are dosar pe acest dispozitiv."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ce ați scris nu este salvat încă. Copiați textul înainte de a închide Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Nu s-a modificat nimic, deoarece ar fi prea multe niveluri imbricate. Folosiți mai puține niveluri, apoi încercați din nou."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11524,3 +11541,11 @@ msgstr "Voce folosește în comun cheia OpenRouter din Modele AI doar cu openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Administratorul IT a dezactivat Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Afișați mai puțin"

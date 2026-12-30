@@ -999,6 +999,15 @@ msgstr "Aldatu argazkia"
 msgid "Change speaker"
 msgstr "Aldatu hizlaria"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Hizlaria: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "{number}. hizlaria"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Aldaketak gailu honetan geratuko dira sinkronizazioari berrekin arte."
@@ -1512,6 +1521,10 @@ msgstr "Ezin izan dira bileraren oharrak posta elektronikoz bidali."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Ezin izan da esportatu. Egiaztatu esportazioen kokalekua Ezarpenetan eta saiatu berriro."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Ezin izan da PDFa sortu. Aukeratu Markdown eta saiatu berriro."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -6104,8 +6117,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Zerbait gaizki joan da. Kopiatu gorde gabeko testua eta, ondoren, berrabiarazi Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Ohar hau ez da gehiago eguneratzen. Kopiatu gorde gabeko testua eta, ondoren, berrabiarazi Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Ohar hau ez da gehiago eguneratzen. Kopiatu testu osoa beste aplikazio batean oharretik irten aurretik."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -6134,6 +6147,10 @@ msgstr "Ohar honek ez du karpetarik gailu honetan."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Idatzi duzuna ez da oraindik gorde. Kopiatu Anarlog itxi aurretik."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Ez da ezer aldatu, habiaratze-maila gehiegi egongo liratekeelako. Erabili maila gutxiago, eta saiatu berriro."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11351,3 +11368,11 @@ msgstr "Ahotsak helbide hauekin soilik partekatzen du Adimenako OpenRouter gakoa
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Zure IT administratzaileak Google Antigravity desgaitu du."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Esteka"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Erakutsi gutxiago"

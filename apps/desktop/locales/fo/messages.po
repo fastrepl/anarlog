@@ -1179,6 +1179,15 @@ msgstr "Broyt mynd"
 msgid "Change speaker"
 msgstr "Broyt talara"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Talari: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Talari {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Broytingar verða verandi á hesi eindini, til tú heldur fram við samstilling."
@@ -1696,6 +1705,10 @@ msgstr "Tað bar ikki til at senda fundarnotatini við telduposti."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Tað bar ikki til at flyta út. Kanna útflutningsstaðið í Innstillingum, og royn aftur."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Tað bar ikki til at stovna PDF-fíluna. Vel Markdown, og royn aftur."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -7563,8 +7576,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Okkurt gekk galið. Avrita tekst, sum ikki er goymdur, og byrja síðani Anarlog av nýggjum."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Hetta notatið verður ikki dagført longur. Avrita tekst, sum ikki er goymdur, og byrja síðani Anarlog av nýggjum."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Hetta notatið verður ikki dagført longur. Avrita allan tekstin til eitt annað forrit, áðrenn tú fert úr notatinum."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7593,6 +7606,10 @@ msgstr "Hetta notatið hevur onga mappu á hesi eindini."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Tað, tú hevur skrivað, er ikki goymt enn. Avrita tað, áðrenn tú letur Anarlog aftur."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Einki varð broytt, tí at ov nógv stig høvdu verið. Nýt færri stig, og royn aftur."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11749,3 +11766,11 @@ msgstr "Rødd deilir bara OpenRouter-lykilin úr Vitlíki við openrouter.ai, eu
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "KT-umsitarin hjá tær hevur sligið Google Antigravity frá."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Leinkja"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Vís minni"

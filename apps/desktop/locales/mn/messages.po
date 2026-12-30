@@ -1187,6 +1187,15 @@ msgstr "Зургийг солих"
 msgid "Change speaker"
 msgstr "Яригчийг өөрчлөх"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Яригч: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Яригч {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Синкийг үргэлжлүүлэх хүртэл өөрчлөлтүүд энэ төхөөрөмж дээр үлдэнэ."
@@ -1704,6 +1713,10 @@ msgstr "Уулзалтын тэмдэглэлийг имэйлээр илгээ�
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Экспортолж чадсангүй. Тохиргоонд экспортын байршлыг шалгаад дахин оролдоно уу."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF үүсгэж чадсангүй. Markdown сонгоод дахин оролдоно уу."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -6605,8 +6618,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog-ийг шинэчлэх шаардлагатай"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Энэ тэмдэглэл шинэчлэгдэхээ больсон. Хадгалаагүй бичвэрээ хуулж аваад, дараа нь Anarlog-ийг дахин эхлүүлнэ үү."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Энэ тэмдэглэл шинэчлэгдэхээ больсон. Тэмдэглэлээс гарахаасаа өмнө бүх бичвэрийг нь өөр апп руу хуулж авна уу."
 
 #: src/product/onboarding/view/sections.rs
 msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat."
@@ -7649,6 +7662,10 @@ msgstr "Энэ тэмдэглэлд энэ төхөөрөмж дээр хавт�
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Таны бичсэн зүйл хараахан хадгалагдаагүй. Anarlog-ийг хаахаасаа өмнө хуулж авна уу."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Хэт олон давхар түвшин үүсэх байсан тул юу ч өөрчлөгдсөнгүй. Түвшнийг цөөлж, дахин оролдоно уу."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11757,3 +11774,11 @@ msgstr "Дуу хоолой нь Хиймэл оюун хэсгийн OpenRouter
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT админ тань Google Antigravity-г унтраасан."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Холбоос"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Цөөн харуулах"

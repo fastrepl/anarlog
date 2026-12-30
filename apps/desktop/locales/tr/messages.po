@@ -1187,6 +1187,15 @@ msgstr "Fotoğrafı değiştir"
 msgid "Change speaker"
 msgstr "Konuşmacıyı değiştir"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Konuşmacı: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Konuşmacı {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Siz eşitlemeyi sürdürene kadar değişiklikler bu cihazda kalır."
@@ -1704,6 +1713,10 @@ msgstr "Toplantı notları e-postayla gönderilemedi."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Dışa aktarılamadı. Ayarlar'dan dışa aktarma konumunu kontrol edip tekrar deneyin."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF oluşturulamadı. Markdown'ı seçip tekrar deneyin."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -6506,8 +6519,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog'un güncellenmesi gerekiyor"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Bu not artık güncellenmiyor. Kaydedilmemiş metni kopyalayın, ardından Anarlog'u yeniden başlatın."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Bu not artık güncellenmiyor. Nottan çıkmadan önce tüm metnini başka bir uygulamaya kopyalayın."
 
 #: src/application/startup.rs
 #: src/main.rs
@@ -9294,6 +9307,10 @@ msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Yazdıklarınız henüz kaydedilmedi. Anarlog'u kapatmadan önce kopyalayın."
 
 #: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Çok fazla iç içe düzey oluşacağı için hiçbir şey değiştirilmedi. Daha az düzey kullanıp tekrar deneyin."
+
+#: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
 msgstr "Yazdıklarınız henüz kaydedilmedi. Anarlog'u kapatmadan önce kopyalayıp başka bir yere yapıştırın."
 
@@ -11535,3 +11552,11 @@ msgstr "Konuşma tanıma, “Yapay zekâ” bölümündeki OpenRouter anahtarın
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "BT yöneticiniz Google Antigravity'yi kapattı."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Bağlantı"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Daha az göster"

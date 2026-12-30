@@ -1,3 +1,8 @@
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
 use desktop_runtime::{Reply, Result, RuntimeHandle, ServiceError};
 use serde_json::Value;
 use sqlx::{SqliteConnection, SqlitePool};
@@ -59,9 +64,12 @@ pub enum Write {
         field: Field,
         value: String,
     },
-    AdditionalEmails {
+    AdditionalEmail {
         id: String,
-        emails: Vec<String>,
+        row: u64,
+        email: String,
+        wanted: Vec<String>,
+        rows: Arc<Mutex<EmailRows>>,
     },
     RenameOrganization {
         id: String,
@@ -100,9 +108,19 @@ pub fn submit(runtime: &RuntimeHandle, write: Write) -> Result<Reply<()>> {
 
 pub async fn apply(pool: &SqlitePool, write: Write) -> Result<()> {
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let rows = match &write {
+        Write::AdditionalEmail { rows, .. } => Some(rows.clone()),
+        _ => None,
+    };
     let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await.map_err(failure)?;
     match run(&mut transaction, write, &now).await {
-        Ok(()) => transaction.commit().await.map_err(failure),
+        Ok(()) => {
+            transaction.commit().await.map_err(failure)?;
+            if let Some(rows) = rows {
+                rows.lock().unwrap().committed();
+            }
+            Ok(())
+        }
         Err(error) => {
             let _ = transaction.rollback().await;
             Err(error)
@@ -141,16 +159,35 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
                 }
             }
         }
-        Write::AdditionalEmails { id, emails } => {
-            let primary: String =
+        Write::AdditionalEmail {
+            id,
+            row,
+            email,
+            wanted,
+            rows,
+        } => {
+            rows.lock().unwrap().saving = None;
+            let primary: Option<String> =
                 sqlx::query_scalar("SELECT email FROM humans WHERE id = ? AND deleted_at IS NULL")
                     .bind(&id)
                     .fetch_optional(&mut *conn)
                     .await
-                    .map_err(failure)?
-                    .unwrap_or_default();
-            let normalized = db::normalize_additional_emails(&primary, emails);
-            save_additional_emails(conn, &id, &normalized, now).await?;
+                    .map_err(failure)?;
+            let Some(primary) = primary else {
+                return if email.is_empty() {
+                    Ok(())
+                } else {
+                    Err(ServiceError::Conflict)
+                };
+            };
+            let stored = stored_additional_emails(conn, &id).await?;
+            let emails =
+                rows.lock()
+                    .unwrap()
+                    .edit(&primary, stored.clone(), row, &wanted, &email)?;
+            if emails != stored {
+                save_additional_emails(conn, &id, &emails, now).await?;
+            }
         }
         Write::RenameOrganization { id, name } => {
             db::update_contact_fields(conn, "organizations", &[("name = ?", name)], now, &id)
@@ -244,6 +281,119 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
         }
     }
     Ok(())
+}
+
+#[derive(Debug, Default)]
+pub struct EmailRows {
+    stored: HashMap<u64, String>,
+    saving: Option<(HashMap<u64, String>, EmailChange)>,
+    saved: Vec<EmailChange>,
+}
+
+type EmailChange = (Option<String>, String);
+
+impl EmailRows {
+    pub fn new(rows: impl IntoIterator<Item = (u64, String)>) -> Self {
+        Self {
+            stored: rows.into_iter().collect(),
+            ..Self::default()
+        }
+    }
+
+    pub fn forget(&mut self, row: u64) {
+        self.stored.remove(&row);
+    }
+
+    pub fn show_saved(&mut self, primary: &str, emails: Vec<String>) -> Vec<String> {
+        self.saved.drain(..).fold(emails, |emails, change| {
+            change_email(primary, emails, &change)
+        })
+    }
+
+    fn edit(
+        &mut self,
+        primary: &str,
+        emails: Vec<String>,
+        row: u64,
+        wanted: &[String],
+        email: &str,
+    ) -> Result<Vec<String>> {
+        for address in self.stored.values_mut() {
+            if !emails.contains(address) {
+                address.clear();
+            }
+        }
+        let held = |address: &str| {
+            self.stored
+                .iter()
+                .any(|(other, stored)| *other != row && same_email(stored, address))
+        };
+        let replaced = match self.stored.get(&row) {
+            Some(address) if address.is_empty() => {
+                if !email.is_empty() && !emails.iter().any(|stored| stored == email) {
+                    return Err(ServiceError::Conflict);
+                }
+                if !email.is_empty() && !held(email) {
+                    self.stored.insert(row, email.to_owned());
+                }
+                return Ok(emails);
+            }
+            Some(address) if held(address) => None,
+            Some(address) if wanted.iter().any(|wanted| same_email(wanted, address)) => {
+                if !email.is_empty() {
+                    return Err(ServiceError::Conflict);
+                }
+                self.stored.remove(&row);
+                return Ok(emails);
+            }
+            address => address.cloned(),
+        };
+        let change = (replaced, email.to_owned());
+        let emails = change_email(primary, emails, &change);
+        let mut rows = self.stored.clone();
+        match emails.iter().find(|stored| same_email(stored, email)) {
+            Some(stored) => {
+                rows.insert(row, stored.clone());
+                for address in rows
+                    .values_mut()
+                    .filter(|address| same_email(address, stored))
+                {
+                    address.clone_from(stored);
+                }
+            }
+            None => {
+                rows.remove(&row);
+            }
+        }
+        self.saving = Some((rows, change));
+        Ok(emails)
+    }
+
+    fn committed(&mut self) {
+        if let Some((rows, change)) = self.saving.take() {
+            self.stored = rows;
+            self.saved.push(change);
+        }
+    }
+}
+
+fn same_email(left: &str, right: &str) -> bool {
+    left.to_lowercase() == right.to_lowercase()
+}
+
+fn change_email(
+    primary: &str,
+    mut emails: Vec<String>,
+    (replaced, email): &EmailChange,
+) -> Vec<String> {
+    match emails
+        .iter()
+        .position(|stored| Some(stored) == replaced.as_ref())
+    {
+        Some(index) => emails[index].clone_from(email),
+        None => emails.push(email.clone()),
+    }
+    anlg_db_app::normalize_additional_emails(primary, emails)
 }
 
 async fn stored_additional_emails(conn: &mut SqliteConnection, id: &str) -> Result<Vec<String>> {
@@ -555,19 +705,19 @@ mod tests {
                 },
             )
             .await;
-            apply(
-                &runtime,
-                Write::AdditionalEmails {
-                    id: "h".into(),
-                    emails: vec![
-                        "a@x.com".into(),
-                        " A@X.com ".into(),
-                        "b@x.com".into(),
-                        "".into(),
-                    ],
-                },
-            )
-            .await;
+            for email in ["a@x.com", " A@X.com ", "b@x.com", ""] {
+                apply(
+                    &runtime,
+                    Write::AdditionalEmail {
+                        id: "h".into(),
+                        row: 1,
+                        email: email.into(),
+                        wanted: Vec::new(),
+                        rows: Default::default(),
+                    },
+                )
+                .await;
+            }
             assert_eq!(
                 sql(
                     &runtime,
@@ -588,6 +738,162 @@ mod tests {
             assert_eq!(
                 sql(&runtime, "SELECT email || ' ' || json_extract(metadata_json, '$.additionalEmails') AS value FROM humans").await,
                 r#"B@x.com ["a@x.com"]"#
+            );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn an_email_edit_spares_newer_addresses_and_deleted_contacts() {
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            sql(
+                &runtime,
+                r#"INSERT INTO humans (id, metadata_json) VALUES ('h', '{"additionalEmails":["a@x.com","new@x.com"]}')"#,
+            )
+            .await;
+            let edit = |stored: &[&str], email: &str| {
+                submit(
+                    &runtime,
+                    Write::AdditionalEmail {
+                        id: "h".into(),
+                        row: 1,
+                        email: email.into(),
+                        wanted: Vec::new(),
+                        rows: Arc::new(Mutex::new(EmailRows::new(
+                            stored.iter().map(|email| (1, email.to_string())),
+                        ))),
+                    },
+                )
+                .unwrap()
+                .receive()
+            };
+            let stored = || {
+                sql(
+                    &runtime,
+                    "SELECT json_extract(metadata_json, '$.additionalEmails') AS value FROM humans",
+                )
+            };
+
+            edit(&["a@x.com"], "b@x.com").await.unwrap();
+            edit(&["a@x.com"], "").await.unwrap();
+            assert_eq!(stored().await, r#"["b@x.com","new@x.com"]"#);
+            assert!(matches!(
+                edit(&["a@x.com"], "c@x.com").await,
+                Err(ServiceError::Conflict)
+            ));
+            edit(&["b@x.com"], "d@x.com").await.unwrap();
+            assert_eq!(stored().await, r#"["d@x.com","new@x.com"]"#);
+
+            apply(&runtime, Write::Delete(Kind::Human, "h".into())).await;
+            assert!(matches!(
+                edit(&[], "c@x.com").await,
+                Err(ServiceError::Conflict)
+            ));
+            assert_eq!(stored().await, r#"["d@x.com","new@x.com"]"#);
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn queued_email_edits_follow_what_earlier_ones_really_saved() {
+        const REFUSE: &str = "CREATE TRIGGER refuse BEFORE UPDATE OF metadata_json ON humans
+             BEGIN SELECT RAISE(ABORT, 'refused'); END";
+        const DELETED: &str =
+            r#"UPDATE humans SET metadata_json = '{"additionalEmails":["b@x.com"]}'"#;
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            sql(&runtime, "INSERT INTO humans (id) VALUES ('h')").await;
+            for (before, next, conflicts, kept) in [
+                ("SELECT 1", 1, false, r#"["b@x.com","c@x.com"]"#),
+                (DELETED, 1, true, r#"["b@x.com"]"#),
+                (REFUSE, 1, false, r#"["c@x.com","b@x.com"]"#),
+                (REFUSE, 2, true, r#"["a@x.com","b@x.com"]"#),
+            ] {
+                sql(
+                    &runtime,
+                    r#"UPDATE humans SET metadata_json = '{"additionalEmails":["a@x.com","b@x.com"]}'"#,
+                )
+                .await;
+                let rows = Arc::new(Mutex::new(EmailRows::new([
+                    (1, "a@x.com".into()),
+                    (2, "b@x.com".into()),
+                ])));
+                let edit = |row, email: &str| {
+                    submit(
+                        &runtime,
+                        Write::AdditionalEmail {
+                            id: "h".into(),
+                            row,
+                            email: email.into(),
+                            wanted: vec!["b@x.com".into()],
+                            rows: rows.clone(),
+                        },
+                    )
+                    .unwrap()
+                    .receive()
+                };
+                sql(&runtime, before).await;
+                assert_eq!(edit(1, "b@x.com").await.is_err(), before == REFUSE);
+                sql(&runtime, "DROP TRIGGER IF EXISTS refuse").await;
+                let result = edit(next, "c@x.com").await;
+                assert_eq!(matches!(result, Err(ServiceError::Conflict)), conflicts);
+                assert_eq!(
+                    sql(
+                        &runtime,
+                        "SELECT json_extract(metadata_json, '$.additionalEmails') AS value FROM humans"
+                    )
+                    .await,
+                    kept
+                );
+            }
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn an_email_change_that_never_committed_is_not_recorded_later() {
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            for statement in [
+                r#"INSERT INTO humans (id, metadata_json) VALUES ('h', '{"additionalEmails":["a@x.com","b@x.com"]}')"#,
+                "CREATE TABLE parents (id INTEGER PRIMARY KEY)",
+                "CREATE TABLE children (parent INTEGER REFERENCES parents(id) DEFERRABLE INITIALLY DEFERRED)",
+                "CREATE TRIGGER orphan AFTER UPDATE OF metadata_json ON humans BEGIN INSERT INTO children VALUES (1); END",
+            ] {
+                sql(&runtime, statement).await;
+            }
+            let rows = Arc::new(Mutex::new(EmailRows::new([
+                (1, "a@x.com".into()),
+                (2, "b@x.com".into()),
+            ])));
+            let edit = |row, email: &str| {
+                submit(
+                    &runtime,
+                    Write::AdditionalEmail {
+                        id: "h".into(),
+                        row,
+                        email: email.into(),
+                        wanted: Vec::new(),
+                        rows: rows.clone(),
+                    },
+                )
+                .unwrap()
+                .receive()
+            };
+            assert!(edit(1, "c@x.com").await.is_err());
+            sql(&runtime, "DROP TRIGGER orphan").await;
+            sql(&runtime, "UPDATE humans SET deleted_at = 'now'").await;
+            edit(2, "").await.unwrap();
+            sql(&runtime, "UPDATE humans SET deleted_at = NULL").await;
+            edit(1, "d@x.com").await.unwrap();
+            assert_eq!(
+                sql(
+                    &runtime,
+                    "SELECT json_extract(metadata_json, '$.additionalEmails') AS value FROM humans"
+                )
+                .await,
+                r#"["d@x.com","b@x.com"]"#
             );
             runtime.shutdown().await.unwrap();
         });

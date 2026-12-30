@@ -1151,6 +1151,15 @@ msgstr "Byt foto"
 msgid "Change speaker"
 msgstr "Byt talare"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Talare: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Talare {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Ändringar stannar på den här enheten tills du återupptar synkroniseringen."
@@ -1668,6 +1677,10 @@ msgstr "Det gick inte att mejla mötesanteckningarna."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Det gick inte att exportera. Kontrollera exportplatsen i Inställningar och försök igen."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Det gick inte att skapa PDF-filen. Välj Markdown och försök igen."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -8113,8 +8126,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Något gick fel. Kopiera text som inte har sparats och starta sedan om Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Den här anteckningen uppdateras inte längre. Kopiera text som inte har sparats och starta sedan om Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Den här anteckningen uppdateras inte längre. Kopiera all text till en annan app innan du lämnar anteckningen."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -8143,6 +8156,10 @@ msgstr "Den här anteckningen har ingen mapp på den här enheten."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Det du har skrivit är inte sparat än. Kopiera det innan du stänger Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Inget ändrades eftersom det skulle bli för många nivåer. Använd färre nivåer och försök igen."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -11213,3 +11230,11 @@ msgstr "Röst delar bara OpenRouter-nyckeln från Intelligens med openrouter.ai,
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Din IT-administratör har stängt av Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Länk"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Visa färre"

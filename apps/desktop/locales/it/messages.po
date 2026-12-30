@@ -1697,6 +1697,10 @@ msgstr "Impossibile inviare via email le note della riunione."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Impossibile esportare. Controlla la posizione di esportazione nelle Impostazioni e riprova."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Impossibile creare il PDF. Scegli Markdown e riprova."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Impossibile caricare i membri dell'area di lavoro."
@@ -13254,8 +13258,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Si è verificato un problema. Copia il testo non salvato, poi riavvia Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Questa nota non si aggiorna più. Copia il testo non salvato, poi riavvia Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Questa nota non si aggiorna più. Copia tutto il testo in un'altra app prima di uscire dalla nota."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -13284,6 +13288,10 @@ msgstr "Questa nota non ha una cartella su questo dispositivo."
 #: src/workspace/shell.rs
 msgid "What you typed isn't saved yet. Copy it before you close Anarlog."
 msgstr "Ciò che hai scritto non è ancora stato salvato. Copialo prima di chiudere Anarlog."
+
+#: src/i18n.rs
+msgid "Nothing changed because that would be nested too deeply. Use fewer levels, then try again."
+msgstr "Non è stato modificato nulla perché ci sarebbero troppi livelli annidati. Usa meno livelli, poi riprova."
 
 #: src/i18n.rs
 msgid "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog."
@@ -13388,3 +13396,7 @@ msgstr "Impossibile salvare le ultime modifiche di questa nota, quindi non è st
 #: src/workspace/undo_delete.rs
 msgid "Note deleted, but its shared link could not be removed."
 msgstr "Nota eliminata, ma non è stato possibile rimuovere il suo link condiviso."
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Mostra meno"
