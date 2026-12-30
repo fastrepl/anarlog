@@ -1569,9 +1569,10 @@ impl NoteView {
     }
 
     pub(super) fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .shown_summary()
-            .is_some_and(|id| self.summary_unstored(&id, cx))
+        if super::summary_tabs(&self.tabs()).len() < 2
+            && self
+                .shown_summary()
+                .is_some_and(|id| self.summary_unstored(&id, cx))
         {
             return;
         }
@@ -1581,7 +1582,9 @@ impl NoteView {
         let subscription = cx.subscribe(&search, |this, _, event, cx| match event {
             InputEvent::Submitted => {
                 let query = this.picker_query(cx);
-                if let Some(item) = picker_items_for_locale(
+                if let Some((id, _)) = this.summary_choices(&query, cx).into_iter().next() {
+                    this.choose_summary(id, cx);
+                } else if let Some(item) = picker_items_for_locale(
                     &this.templates,
                     &query,
                     crate::i18n::current_locale(cx),
@@ -1606,6 +1609,53 @@ impl NoteView {
         self.picker
             .as_ref()
             .map(|picker| picker.search.read(cx).buffer.text.clone())
+            .unwrap_or_default()
+    }
+
+    fn summary_choices(&self, query: &str, cx: &gpui::App) -> Vec<(Arc<str>, SharedString)> {
+        let summaries = super::summary_tabs(&self.tabs());
+        if summaries.len() < 2 {
+            return Vec::new();
+        }
+        let query = query.trim().to_lowercase();
+        summaries
+            .into_iter()
+            .map(|id| (id.clone(), self.summary_title(&id, cx)))
+            .filter(|(_, title)| title.to_lowercase().contains(&query))
+            .collect()
+    }
+
+    fn choose_summary(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+        self.picker = None;
+        self.select_tab(super::NoteTab::Summary(id), cx);
+    }
+
+    fn summary_detail(&self, id: &str, cx: &gpui::App) -> SharedString {
+        let unsaved = self.summary_unstored(id, cx)
+            || self
+                .summary_editor_for(id)
+                .is_some_and(|editor| editor.read(cx).has_failed_save());
+        if unsaved {
+            return crate::i18n::t_shared("Draft", cx);
+        }
+        let title = self
+            .current
+            .as_ref()
+            .map(|session| session.summary.title.clone())
+            .unwrap_or_default();
+        self.details
+            .summaries
+            .iter()
+            .find(|summary| &*summary.id.0 == id)
+            .map(|summary| super::versions::preview(&summary.body, &summary.body_format))
+            .map(|text| {
+                let text = text.trim_start_matches(['#', ' ']);
+                text.strip_prefix(&*title)
+                    .unwrap_or(text)
+                    .trim_start()
+                    .to_owned()
+                    .into()
+            })
             .unwrap_or_default()
     }
 
@@ -2195,6 +2245,69 @@ impl NoteView {
                 })
                 .into_any_element()
         };
+        let shown = self.shown_summary();
+        let several = super::summary_tabs(&self.tabs()).len() > 1;
+        let busy = self
+            .session_id()
+            .zip(SummaryJobs::try_global(cx))
+            .is_some_and(|(session, jobs)| jobs.read(cx).job(session).is_some_and(Slot::running));
+        let draft = shown
+            .as_ref()
+            .is_some_and(|id| self.summary_unstored(id, cx));
+        let can_generate = !several || !busy && !draft;
+        let choices = self.summary_choices(&query, cx);
+        let summary_rows = choices.iter().enumerate().map(|(index, (id, title))| {
+            let selected = shown.as_ref() == Some(id);
+            let template_id = self.details.summary_meta.get(id).map(|(_, id)| id.clone());
+            let template = template_id.and_then(|id| self.summary_template(&id));
+            let detail = self.summary_detail(id, cx);
+            let id = id.clone();
+            div()
+                .id(("saved-summary", index))
+                .debug_selector(move || format!("saved-summary-{index}"))
+                .a11y_menu_radio(title.clone(), selected)
+                .aria_description(detail.clone())
+                .h_8()
+                .flex_shrink_0()
+                .w_full()
+                .px_3()
+                .rounded(floating::inner_radius(inset::MENU))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .cursor_pointer()
+                .hover(move |style| style.bg(colors.accent))
+                .child(self.summary_glyph(
+                    template,
+                    self.summary_progress(&id, cx).0,
+                    colors.muted_foreground,
+                ))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w(px(160.))
+                        .truncate()
+                        .text_sm()
+                        .line_height(px(20.))
+                        .font_weight(crate::ui::theme::MEDIUM)
+                        .text_color(colors.foreground)
+                        .child(title.clone()),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child(detail),
+                )
+                .when(selected, |row| {
+                    row.child(icon("editor/CheckIcon.svg", 14., colors.foreground))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_summary(id.clone(), cx)))
+                .into_any_element()
+        });
         let mono = crate::ui::theme::monospace_font(cx);
         let section_header = |label: &'static str| {
             div()
@@ -2213,6 +2326,23 @@ impl NoteView {
                         .child(label),
                 )
         };
+        let templates_label = crate::i18n::t_resolved("Templates", cx);
+        let mut saved: Vec<AnyElement> = summary_rows.collect();
+        if can_generate && !saved.is_empty() {
+            saved.push(
+                div()
+                    .mt_1()
+                    .pt_2()
+                    .pb_1()
+                    .px_3()
+                    .border_t_1()
+                    .border_color(colors.border)
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(templates_label.text)
+                    .into_any_element(),
+            );
+        }
         let mut rows: Vec<AnyElement> = vec![row(&auto[0], 0, cx)];
         if searching {
             rows.push(section_header("Create new template").into_any_element());
@@ -2267,7 +2397,6 @@ impl NoteView {
             rows.push(row(item, index + 1, cx));
         }
         let has_search = !query.is_empty();
-        let templates_label = crate::i18n::t_resolved("Templates", cx);
         let clear_search = crate::i18n::t_resolved("Clear search", cx);
         let see_all = crate::i18n::t_resolved("See all templates", cx);
         Some(
@@ -2350,7 +2479,8 @@ impl NoteView {
                                 .p(inset::MENU)
                                 .flex()
                                 .flex_col()
-                                .children(rows),
+                                .children(saved)
+                                .when(can_generate, |view| view.children(rows)),
                         ),
                 )
                 .child(

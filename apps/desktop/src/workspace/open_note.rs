@@ -238,6 +238,7 @@ pub struct NoteView {
     return_focus: Option<FocusHandle>,
     details: Details,
     view: Option<NoteTab>,
+    last_summary: Option<NoteTab>,
     removing_summary: Option<Arc<str>>,
     summary_removals: HashSet<Arc<str>>,
     tab_slide: Option<TabSlide>,
@@ -400,6 +401,27 @@ fn current_tab(chosen: Option<&NoteTab>, live: bool, tabs: &[NoteTab]) -> NoteTa
         None if live => NoteTab::Memos,
         None => first_summary.unwrap_or(NoteTab::Memos),
     }
+}
+
+fn summary_tabs(tabs: &[NoteTab]) -> Vec<Arc<str>> {
+    tabs.iter()
+        .filter_map(|tab| match tab {
+            NoteTab::Summary(id) => Some(id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn switcher_tabs(tabs: &[NoteTab], current: &NoteTab, last: Option<&NoteTab>) -> Vec<NoteTab> {
+    let is_summary = |tab: &&NoteTab| matches!(tab, NoteTab::Summary(_));
+    let shown = Some(current)
+        .filter(is_summary)
+        .or_else(|| tabs.iter().find(|tab| last == Some(*tab)))
+        .or_else(|| tabs.iter().find(is_summary));
+    tabs.iter()
+        .filter(|tab| !is_summary(tab) || Some(*tab) == shown)
+        .cloned()
+        .collect()
 }
 
 fn summary_ids(details: &[Value], session: &SessionId, transcript_done: bool) -> Vec<Arc<str>> {
@@ -938,6 +960,7 @@ impl NoteView {
             return_focus: None,
             details: Details::default(),
             view: None,
+            last_summary: None,
             removing_summary: None,
             summary_removals: HashSet::new(),
             tab_slide: None,
@@ -1658,6 +1681,7 @@ impl NoteView {
         self.details_failed = false;
         self.details_notice = false;
         self.view = None;
+        self.last_summary = None;
         self.removing_summary = None;
         self.tab_slide = None;
         self.stopped = false;
@@ -2206,6 +2230,7 @@ impl NoteView {
     }
 
     fn apply_details(&mut self, row: &Value, cx: &gpui::App) {
+        let shown = self.shown_summary();
         let summaries: Vec<Value> = row["summaries"]
             .as_str()
             .and_then(|json| serde_json::from_str(json).ok())
@@ -2293,6 +2318,11 @@ impl NoteView {
             summaries,
             unstored,
         };
+        if self.view.is_none() && self.shown_summary() != shown {
+            self.view = shown
+                .map(NoteTab::Summary)
+                .filter(|tab| self.tabs().contains(tab));
+        }
     }
 
     fn tabs(&self) -> Vec<NoteTab> {
@@ -3164,6 +3194,19 @@ impl NoteView {
         )
     }
 
+    fn summary_progress(&self, id: &str, cx: &gpui::App) -> (bool, bool) {
+        self.current
+            .as_ref()
+            .zip(summary::SummaryJobs::try_global(cx))
+            .and_then(|(session, jobs)| {
+                jobs.read(cx)
+                    .job(&session.summary.id)
+                    .filter(|job| job.shows(id))
+                    .map(|job| (job.running(), !job.running()))
+            })
+            .unwrap_or_else(|| (self.summary_stage(id, cx).is_some(), false))
+    }
+
     fn summary_unstored(&self, id: &str, cx: &gpui::App) -> bool {
         self.details.unstored.contains(id)
             || self
@@ -3444,13 +3487,18 @@ impl NoteView {
         }
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
+        let leaves_summary = matches!(current, NoteTab::Summary(_));
+        if leaves_summary {
+            self.last_summary = Some(current.clone());
+        }
         if current != tab {
-            let still =
-                cx.reduce_motion() || (!cx.is_test() && crate::platform::os::reduce_motion());
+            let still = leaves_summary && matches!(tab, NoteTab::Summary(_))
+                || cx.reduce_motion()
+                || (!cx.is_test() && crate::platform::os::reduce_motion());
             self.tab_slide = (!still).then(|| {
                 TabSlide::new(
                     self.tab_slide.as_ref(),
-                    &tabs,
+                    &switcher_tabs(&tabs, &tab, self.last_summary.as_ref()),
                     &current,
                     tab.clone(),
                     cx.background_executor().now(),
@@ -3957,6 +4005,14 @@ impl NoteView {
         if self.tab_slide.is_some() {
             window.request_animation_frame();
         }
+        let summaries = summary_tabs(tabs);
+        let several = summaries.len() > 1;
+        let tabs = &switcher_tabs(tabs, current, self.last_summary.as_ref());
+        let position = summaries
+            .iter()
+            .position(|id| tabs.contains(&NoteTab::Summary(id.clone())))
+            .filter(|_| several)
+            .map(|index| SharedString::from(format!("{}/{}", index + 1, summaries.len())));
         let shares: Vec<f32> = tabs
             .iter()
             .map(|tab| {
@@ -3988,17 +4044,7 @@ impl NoteView {
                             .map(|(_, template_id)| template_id.clone())
                             .unwrap_or_default();
                         let template = self.summary_template(&template_id).cloned();
-                        let (running, failed) = self
-                            .current
-                            .as_ref()
-                            .zip(summary::SummaryJobs::try_global(cx))
-                            .and_then(|(session, jobs)| {
-                                jobs.read(cx)
-                                    .job(&session.summary.id)
-                                    .filter(|job| job.shows(id))
-                                    .map(|job| (job.running(), !job.running()))
-                            })
-                            .unwrap_or_else(|| (self.summary_stage(id, cx).is_some(), false));
+                        let (running, failed) = self.summary_progress(id, cx);
                         Some((
                             self.summary_title(id, cx),
                             template,
@@ -4060,6 +4106,7 @@ impl NoteView {
                     .as_ref()
                     .map(|summary| summary.2.clone())
                     .unwrap_or_default();
+                let position = position.clone().filter(|_| summary_tab);
                 let tab_icon = if let Some((_, template, _, _, _)) = &summary {
                     self.summary_glyph(template.as_ref(), generating, tint)
                 } else if finalizing {
@@ -4076,9 +4123,15 @@ impl NoteView {
                     .when(transcript, |view| {
                         view.debug_selector(|| "note-transcript-tab".into())
                     })
+                    .when(summary_tab, |view| {
+                        view.debug_selector(|| "note-summary-tab".into())
+                    })
                     .a11y_tab(label.clone(), active)
                     .when(active && summary_tab, |view| {
                         view.aria_expanded(self.picker.is_some())
+                    })
+                    .when_some(position.clone(), |view, position| {
+                        view.aria_description(position)
                     })
                     .h(px(24.))
                     .px(px(10.))
@@ -4103,7 +4156,9 @@ impl NoteView {
                         }
                     })
                     .when(generating, |view| view.opacity(1. - 0.3 * share))
-                    .when(active && generating, |view| view.cursor_not_allowed())
+                    .when(active && generating && !several, |view| {
+                        view.cursor_not_allowed()
+                    })
                     .when(
                         active && matches!(tab, NoteTab::Summary(_) | NoteTab::Memos),
                         |view| {
@@ -4123,7 +4178,7 @@ impl NoteView {
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if active && summary_tab {
-                            if !generating && this.picker.is_none() {
+                            if (several || !generating) && this.picker.is_none() {
                                 this.open_picker(window, cx);
                             }
                         } else if active && editable_transcript {
@@ -4163,8 +4218,11 @@ impl NoteView {
                         };
                         let width = (share < 1.).then(|| {
                             let label = tab_slide::label_width(&label, window) + px(6.);
+                            let position = position.as_ref().map_or(px(0.), |position| {
+                                tab_slide::label_width(position, window) + px(6.)
+                            });
                             let trailing = px(if trailing.is_some() { 20. } else { 0. });
-                            (label + trailing)
+                            (label + position + trailing)
                                 .min(px(204. - size))
                                 .min(room)
                                 .max(px(full - size - 20.))
@@ -4184,6 +4242,15 @@ impl NoteView {
                                     .font_weight(crate::ui::theme::MEDIUM)
                                     .child(label),
                             )
+                            .children(position.map(|position| {
+                                div()
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .line_height(px(16.))
+                                    .font_weight(crate::ui::theme::MEDIUM)
+                                    .text_color(colors.muted_foreground)
+                                    .child(position)
+                            }))
                             .children(trailing.map(|path| icon(path, 14., text)));
                         view.child(match width {
                             Some(width) => div()
@@ -5140,8 +5207,9 @@ impl Render for NoteView {
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
         let now = cx.background_executor().now();
+        let switcher = switcher_tabs(&tabs, &current, self.last_summary.as_ref());
         self.tab_slide
-            .take_if(|slide| !slide.running(&tabs, &current, now));
+            .take_if(|slide| !slide.running(&switcher, &current, now));
         let mut title_in_body = ready && current == NoteTab::Memos && self.memo_editor().is_some();
         let plain = current == NoteTab::Memos
             && tabs.len() == 1
@@ -7978,6 +8046,101 @@ mod tests {
         note.read_with(cx, |note, _| {
             assert!(note.tabs().contains(&NoteTab::Summary("second".into())));
         });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn saved_summaries_share_one_control_and_stay_reachable_in_each_window(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second", "third"]);
+        let note = fixture.note.clone();
+        let runtime = fixture.runtime.clone();
+        let other = cx
+            .add_window(|window, cx| NoteView::new(runtime, window, cx))
+            .root(cx)
+            .unwrap();
+        other.update(cx, |note, cx| {
+            note.open(fixture.open.summary.id.clone(), cx)
+        });
+        let shown = |note: &Entity<NoteView>, cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, _| note.shown_summary())
+        };
+        settle(cx, |cx| shown(&other, cx).as_deref() == Some("first"));
+        let click = |selector: &'static str, cx: &mut gpui::VisualTestContext| {
+            settle(cx, |cx| cx.debug_bounds(selector).is_some());
+            let at = cx.debug_bounds(selector).unwrap().center();
+            cx.simulate_click(at, gpui::Modifiers::none());
+            cx.run_until_parked();
+        };
+
+        click("note-summary-tab", cx);
+        click("saved-summary-1", cx);
+        assert_eq!(shown(&note, cx).as_deref(), Some("second"));
+        note.update(cx, |note, cx| {
+            note.select_memos_tab(cx);
+            let tabs = note.tabs();
+            assert_eq!(
+                switcher_tabs(&tabs, &NoteTab::Memos, note.last_summary.as_ref()),
+                [NoteTab::Summary("second".into()), NoteTab::Memos]
+            );
+        });
+        click("note-summary-tab", cx);
+        assert_eq!(shown(&note, cx).as_deref(), Some("second"));
+
+        click("note-summary-tab", cx);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(shown(&note, cx).as_deref(), Some("first"));
+        cx.update(|_, cx| {
+            let jobs = summary::SummaryJobs::global(cx);
+            assert!(jobs.read(cx).job(&fixture.open.summary.id).is_none());
+        });
+        note.update(cx, |note, cx| note.step_view(true, cx));
+        note.update(cx, |note, cx| note.step_view(true, cx));
+        assert_eq!(shown(&note, cx).as_deref(), Some("third"));
+        assert_eq!(shown(&other, cx).as_deref(), Some("first"));
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_window_stays_on_its_summary_when_the_saved_ones_change(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let session = fixture.open.summary.id.clone();
+        execute(
+            &fixture.runtime,
+            "INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+             VALUES ('earlier', ?, 'summary', '', 'prosemirror_json', ?, -1)",
+            vec![json!(session), json!(summary_body("Standup", "Earlier"))],
+        );
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.tabs().len() == 4)
+        });
+        note.update(cx, |note, cx| {
+            assert_eq!(note.shown_summary().as_deref(), Some("first"));
+            note.view = None;
+            cx.notify();
+        });
+        execute(&fixture.runtime, REFUSE_TEXT, vec![]);
+        let earlier = DocumentId("earlier".into());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.summary_editors.contains_key(&earlier))
+        });
+        let editor = summary_editor(&note, "earlier", cx);
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| editor.is_loaded())
+        });
+        edit_summary(&editor, summary_body("Standup", "Typed here"), cx);
+        execute(&fixture.runtime, REMOVE_ELSEWHERE, vec![json!("earlier")]);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.details.unstored.contains("earlier"))
+        });
+        note.read_with(cx, |note, cx| {
+            assert_eq!(note.shown_summary().as_deref(), Some("earlier"));
+            assert!(note.summary_markdown("earlier", cx).contains("Typed here"));
+        });
+        drop(editor);
+        note.update(cx, |note, cx| note.remove_summary("earlier".into(), cx));
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 

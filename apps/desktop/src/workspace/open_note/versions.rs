@@ -1518,7 +1518,7 @@ fn timestamp(value: &str) -> i64 {
     chrono::DateTime::parse_from_rfc3339(value).map_or(0, |at| at.timestamp_millis())
 }
 
-fn preview(body: &str, format: &str) -> String {
+pub(super) fn preview(body: &str, format: &str) -> String {
     fn visit(node: &Value, parts: &mut String) {
         if let Some(text) = node["text"].as_str() {
             parts.push_str(text);
