@@ -7264,9 +7264,12 @@ fn composing_after_returning_to_a_slash_shows_its_menu(cx: &mut TestAppContext) 
         }
         frame(cx);
         assert!(editor.read_with(cx, |editor, _| editor.slash.is_none()));
-        editor.update_in(cx, |editor, window, cx| {
-            editor.replace_and_mark_text_in_range(None, "bul", None, window, cx)
-        });
+        for selected in [Some(0..3), None] {
+            editor.update_in(cx, |editor, window, cx| {
+                editor.replace_and_mark_text_in_range(None, "bul", selected, window, cx)
+            });
+            frame(cx);
+        }
         assert_eq!(
             editor.read_with(cx, |editor, _| editor.slash.is_some()),
             shown,

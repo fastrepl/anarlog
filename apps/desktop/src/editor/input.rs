@@ -874,7 +874,13 @@ impl EntityInputHandler for EditorPane {
         }
         self.edited(before, result, cx);
         self.typed(Some(before), cx);
-        self.update_slash();
+        if self
+            .model
+            .as_ref()
+            .is_some_and(|model| model.selection.is_empty())
+        {
+            self.update_slash();
+        }
     }
     fn bounds_for_range(
         &mut self,
