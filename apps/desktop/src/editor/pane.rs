@@ -581,6 +581,7 @@ impl EditorPane {
             this.dragging = false;
             this.drag_scroll = None;
             this.close_text_menu();
+            this.slash = None;
             this.dismiss_mention();
             cx.notify();
         })
@@ -773,6 +774,7 @@ impl EditorPane {
             this.dragging = false;
             this.drag_scroll = None;
             this.close_text_menu();
+            this.slash = None;
             this.dismiss_mention();
             this.maybe_load_deferred_external(cx);
             cx.notify();
@@ -3454,15 +3456,35 @@ impl EditorPane {
         let Some(menu) = self.slash.take() else {
             return;
         };
-        let Some((command, _)) = menu.items().get(menu.selected).copied() else {
+        cx.notify();
+        if self
+            .find_slash()
+            .is_none_or(|current| current.start != menu.start || current.query != menu.query)
+        {
+            return;
+        }
+        let Some(end) = self.slash_end() else {
             return;
         };
+        let Some((command, _)) = menu
+            .items(crate::i18n::current_locale(cx))
+            .get(menu.selected)
+            .copied()
+        else {
+            return;
+        };
+        if let Some(model) = &mut self.model
+            && model.selection != Selection::caret(end)
+        {
+            model.select(Selection::caret(end));
+        }
+        self.finish_composition(cx);
         let Some(model) = &mut self.model else {
             return;
         };
         let before = model.revision;
         let result = model.transaction(|model| {
-            model.replace(menu.start..model.selection.head, "")?;
+            model.replace(menu.start..end, "")?;
             Self::apply_command(model, command)
         });
         self.edited(before, result, cx);
@@ -3477,17 +3499,27 @@ impl EditorPane {
         }
     }
 
+    fn slash_end(&self) -> Option<usize> {
+        let model = self.model.as_ref()?;
+        let selected = model.selection.range();
+        model
+            .marked_range()
+            .filter(|marked| marked.start <= selected.start && selected.end <= marked.end)
+            .or_else(|| selected.is_empty().then_some(selected))
+            .map(|query| query.end)
+    }
+
     fn find_slash(&self) -> Option<SlashMenu> {
         let model = self.model.as_ref()?;
-        if model.composing() || !model.selection.is_empty() {
+        let end = self.slash_end()?;
+        if model.read_only {
             return None;
         }
-        let resolved = model.document.resolve(model.selection.head).ok()?;
+        let resolved = model.document.resolve(end).ok()?;
         if resolved.node.kind() == "codeBlock" {
             return None;
         }
-        let text = clipboard::text_for_range(&model.document, resolved.start..model.selection.head)
-            .ok()?;
+        let text = clipboard::text_for_range(&model.document, resolved.start..end).ok()?;
         let (slash, query) = super::menu::slash_query(&text)?;
         let start = resolved.start + text[..slash].encode_utf16().count();
         let (selected, scroll) = self
@@ -3502,6 +3534,32 @@ impl EditorPane {
             selected,
             scroll,
         })
+    }
+
+    pub(super) fn slash_shortcut(
+        &self,
+        start: usize,
+        command: BlockCommand,
+    ) -> Option<&'static str> {
+        let document = &self.model.as_ref()?.document;
+        let line = document.resolve(start).ok()?;
+        let (_, parent) = line.path.split_last()?;
+        let in_list = document
+            .node(parent)
+            .is_some_and(|parent| matches!(parent.kind(), "listItem" | "taskItem"));
+        let is_list = matches!(
+            command,
+            BlockCommand::BulletList | BlockCommand::OrderedList | BlockCommand::TaskList
+        );
+        let in_code = line
+            .node
+            .children
+            .locate(0)
+            .is_some_and(|(_, _, text)| text.marks().iter().any(|mark| mark["type"] == "code"));
+        if line.node.kind() != "paragraph" || line.offset != 0 || in_code || (in_list && is_list) {
+            return None;
+        }
+        command.shortcut()
     }
 
     pub fn enable_mentions(&mut self, enabled: bool) {
@@ -5529,6 +5587,7 @@ impl EditorPane {
                                 }
                                 this.list_count = model.document.root.children.render_blocks();
                                 this.model = Some(model);
+                                this.slash = None;
                                 this.brief_preview_base_model = None;
                                 this.reset_list(cx);
                                 this.adopt_document_snapshot(remote);
@@ -7065,6 +7124,10 @@ impl Render for EditorPane {
             self.pending_attachment_backup_focus = None;
         }
         self.refresh_find();
+        if let Some(start) = self.slash.as_ref().map(|menu| menu.start) {
+            self.update_slash();
+            self.slash.take_if(|menu| menu.start != start);
+        }
         if self.backend == EditorBackend::External
             && !self.read_only
             && let Some(model) = &self.model
@@ -7146,15 +7209,9 @@ impl Render for EditorPane {
                     gpui::point(px(12.), px(40.))
                 }
             };
-        let trigger = self
-            .slash
-            .as_ref()
-            .map(|menu| menu.start)
-            .or(self.mention.as_ref().map(|menu| menu.start));
-        let menu_position = popup_position(trigger.and_then(anchor_at).or(caret), 280., 256., 4.);
-        let slash_height = self.viewport.map_or(px(256.), |viewport| {
-            (viewport.size.height - menu_position.y).clamp(px(64.), px(256.))
-        });
+        let mention_start = self.mention.as_ref().map(|menu| menu.start);
+        let menu_position =
+            popup_position(mention_start.and_then(anchor_at).or(caret), 280., 256., 4.);
         self.prune_projection();
         self.layouts.clear();
         self.a11y_layouts.borrow_mut().clear();
@@ -7176,44 +7233,30 @@ impl Render for EditorPane {
             px(0.)
         };
         let menu =
-            self.slash.as_ref().and_then(|menu| {
-                let items = menu.items();
-                if items.is_empty() {
-                    return None;
-                }
-                Some(
-                    div()
+            self.slash
+                .as_ref()
+                .map(|menu| (menu, menu.items(crate::i18n::current_locale(cx))))
+                .filter(|(_, items)| !items.is_empty())
+                .map(|(menu, items)| {
+                    let popup = div()
                         .id("slash-menu")
                         .a11y_group(gpui::Role::ListBox, "Commands")
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                        .absolute()
-                        .left(menu_position.x)
-                        .top(menu_position.y)
-                        .w(px(224.))
-                        .max_h(slash_height)
+                        .occlude()
+                        .min_w(px(224.))
+                        .max_w(px(320.))
                         .overflow_y_scroll()
                         .track_scroll(&menu.scroll)
-                        .p_1()
-                        .rounded(crate::ui::theme::radius::LG)
+                        .p(crate::ui::theme::inset::MENU)
+                        .rounded(crate::ui::theme::radius::FLOATING)
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.popover)
                         .text_color(colors.popover_foreground)
                         .shadow_lg()
-                        .when(!items.is_empty(), |view| {
-                            view.child(
-                                div()
-                                    .px_2()
-                                    .pb(px(2.))
-                                    .text_size(px(10.))
-                                    .line_height(px(15.))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(colors.muted_foreground)
-                                    .child("COMMANDS"),
-                            )
-                        })
                         .children(items.into_iter().enumerate().map(
                             |(index, (command, label))| {
+                                let label = crate::i18n::t(label, cx);
                                 div()
                                     .id(("slash-option", index))
                                     .a11y_option(label, index == menu.selected)
@@ -7265,10 +7308,88 @@ impl Render for EditorPane {
                                             .line_height(px(32.))
                                             .child(label),
                                     )
+                                    .children(self.slash_shortcut(menu.start, command).map(
+                                        |shortcut| {
+                                            div()
+                                                .flex_shrink_0()
+                                                .pl_2()
+                                                .font_family(crate::ui::theme::monospace_font(cx))
+                                                .text_xs()
+                                                .line_height(px(32.))
+                                                .text_color(colors.muted_foreground)
+                                                .child(shortcut)
+                                        },
+                                    ))
                             },
-                        )),
-                )
-            });
+                        ));
+                    let start = menu.start;
+                    let entity = cx.entity();
+                    canvas(
+                        move |_, window, cx| {
+                            let pane = entity.read(cx);
+                            let viewport = pane.viewport.unwrap_or_default();
+                            let Some(trigger) = pane
+                                .layouts
+                                .values()
+                                .find_map(|layout| layout.bounds_for(start..start))
+                                .filter(|line| {
+                                    line.bottom() > viewport.top() && line.top() < viewport.bottom()
+                                })
+                            else {
+                                let revealing = pane.pending_reveal.is_some_and(|head| {
+                                    !pane.layouts.values().any(|layout| {
+                                        layout.caret_bounds(head, pane.wrap_end).is_some_and(
+                                            |caret| {
+                                                caret.bottom() > viewport.top()
+                                                    && caret.top() < viewport.bottom()
+                                            },
+                                        )
+                                    })
+                                });
+                                entity.update(cx, |pane, _| {
+                                    if !revealing {
+                                        pane.slash = None;
+                                    } else if let Some(menu) = &mut pane.slash {
+                                        menu.scroll = Default::default();
+                                    }
+                                });
+                                return None;
+                            };
+                            let above = trigger.top() - viewport.top();
+                            let below = viewport.bottom() - trigger.bottom();
+                            let all = px(32.) * BlockCommand::ALL.len() as f32 + px(22.);
+                            let (corner, anchor, gap, room) = if below >= all.min(above) {
+                                (gpui::Anchor::BottomLeft, gpui::Anchor::TopLeft, 4., below)
+                            } else {
+                                (gpui::Anchor::TopLeft, gpui::Anchor::BottomLeft, -4., above)
+                            };
+                            let mut popup = gpui::anchored()
+                                .attach(trigger, corner)
+                                .anchor(anchor)
+                                .offset(gpui::point(px(0.), px(gap)))
+                                .snap_to_window_with_margin(px(8.))
+                                .child(popup.max_h((room - px(12.)).max(px(64.))))
+                                .into_any_element();
+                            popup.prepaint_as_root(
+                                Point::default(),
+                                gpui::size(
+                                    gpui::AvailableSpace::MaxContent,
+                                    gpui::AvailableSpace::MaxContent,
+                                ),
+                                window,
+                                cx,
+                            );
+                            Some(popup)
+                        },
+                        |_, popup, window, cx| {
+                            if let Some(mut popup) = popup {
+                                popup.paint(window, cx);
+                            }
+                        },
+                    )
+                    .absolute()
+                    .size_0()
+                });
         let mentions = self
             .mention
             .as_ref()

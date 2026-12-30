@@ -8257,6 +8257,42 @@ msgstr "open this note"
 msgid "show this note's folder"
 msgstr "show this note's folder"
 
+#: src/editor/menu.rs
+msgid "Text"
+msgstr "Text"
+
+#: src/editor/menu.rs
+msgid "Heading 1"
+msgstr "Heading 1"
+
+#: src/editor/menu.rs
+msgid "Heading 2"
+msgstr "Heading 2"
+
+#: src/editor/menu.rs
+msgid "Heading 3"
+msgstr "Heading 3"
+
+#: src/editor/menu.rs
+msgid "Bullet List"
+msgstr "Bullet List"
+
+#: src/editor/menu.rs
+msgid "Numbered List"
+msgstr "Numbered List"
+
+#: src/editor/menu.rs
+msgid "Task List"
+msgstr "Task List"
+
+#: src/editor/menu.rs
+msgid "Code Block"
+msgstr "Code Block"
+
+#: src/editor/menu.rs
+msgid "Divider"
+msgstr "Divider"
+
 #: src/editor/pane/toolbar.rs
 msgid "Code"
 msgstr "Code"
