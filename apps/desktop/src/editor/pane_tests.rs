@@ -7728,3 +7728,37 @@ fn clicking_after_another_slash_leaves_its_text_alone(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("left");
     assert_eq!(slash(cx), Some(5));
 }
+
+#[gpui::test]
+fn selecting_part_of_a_composed_query_keeps_its_matches(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+
+    let (fixture, cx) = fixture(cx, vec![paragraph("Plan  tail")]);
+    let editor = fixture.editor.clone();
+    caret_to_start(&editor, cx);
+    editor.update(cx, |editor, _| {
+        let model = editor.model.as_mut().unwrap();
+        model.select(super::model::Selection::caret(6));
+    });
+    cx.simulate_input("/");
+    editor.update_in(cx, |editor, window, cx| {
+        editor.replace_and_mark_text_in_range(None, "head", Some(0..2), window, cx)
+    });
+    let matches = |cx: &mut VisualTestContext| {
+        frame(cx);
+        editor.read_with(cx, |editor, _| {
+            editor.slash.as_ref().map(|menu| menu.items("en").len())
+        })
+    };
+    assert_eq!(matches(cx), Some(3));
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    assert_eq!(matches(cx), Some(3));
+    assert_eq!(texts(&editor, cx), ["Plan /head tail"]);
+    editor.update(cx, |editor, cx| editor.slash_commit(cx));
+    assert_eq!(texts(&editor, cx), ["Plan  tail"]);
+    assert_eq!(body(&editor, cx)["content"][0]["type"], "heading");
+}

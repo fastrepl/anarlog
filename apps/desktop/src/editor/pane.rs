@@ -3463,6 +3463,9 @@ impl EditorPane {
         {
             return;
         }
+        let Some(end) = self.slash_end() else {
+            return;
+        };
         let Some((command, _)) = menu
             .items(crate::i18n::current_locale(cx))
             .get(menu.selected)
@@ -3474,9 +3477,12 @@ impl EditorPane {
         let Some(model) = &mut self.model else {
             return;
         };
+        if model.selection != Selection::caret(end) {
+            model.select(Selection::caret(end));
+        }
         let before = model.revision;
         let result = model.transaction(|model| {
-            model.replace(menu.start..model.selection.head, "")?;
+            model.replace(menu.start..end, "")?;
             Self::apply_command(model, command)
         });
         self.edited(before, result, cx);
@@ -3501,17 +3507,27 @@ impl EditorPane {
         }
     }
 
+    fn slash_end(&self) -> Option<usize> {
+        let model = self.model.as_ref()?;
+        let selected = model.selection.range();
+        model
+            .marked_range()
+            .filter(|marked| marked.start <= selected.start && selected.end <= marked.end)
+            .or_else(|| selected.is_empty().then_some(selected))
+            .map(|query| query.end)
+    }
+
     fn find_slash(&self) -> Option<SlashMenu> {
         let model = self.model.as_ref()?;
-        if model.read_only || !model.selection.is_empty() {
+        let end = self.slash_end()?;
+        if model.read_only {
             return None;
         }
-        let resolved = model.document.resolve(model.selection.head).ok()?;
+        let resolved = model.document.resolve(end).ok()?;
         if resolved.node.kind() == "codeBlock" {
             return None;
         }
-        let text = clipboard::text_for_range(&model.document, resolved.start..model.selection.head)
-            .ok()?;
+        let text = clipboard::text_for_range(&model.document, resolved.start..end).ok()?;
         let (slash, query) = super::menu::slash_query(&text)?;
         let start = resolved.start + text[..slash].encode_utf16().count();
         let (selected, scroll) = self

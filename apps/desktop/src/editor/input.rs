@@ -874,12 +874,7 @@ impl EntityInputHandler for EditorPane {
         }
         self.edited(before, result, cx);
         self.typed(Some(before), cx);
-        if self.mention.is_none()
-            && self
-                .model
-                .as_ref()
-                .is_some_and(|model| model.selection.is_empty())
-        {
+        if self.mention.is_none() {
             self.update_slash();
         }
     }
