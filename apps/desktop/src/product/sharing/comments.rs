@@ -1635,6 +1635,109 @@ mod tests {
     }
 
     #[gpui::test]
+    fn undo_restores_an_unmatched_comment_only_on_its_own_words(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("comment_unmatched.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let note = |lines: &[&str]| {
+            let line =
+                |text| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]});
+            let content = lines.iter().map(line).collect::<Vec<_>>();
+            Document::parse(
+                json!({"type": "doc", "content": content})
+                    .to_string()
+                    .into(),
+            )
+            .unwrap()
+        };
+        let cases = [
+            (
+                vec!["be"],
+                vec!["beta"],
+                (1, 5),
+                "right right",
+                Some("ta"),
+                vec![(1, 5)],
+                vec![],
+            ),
+            (
+                vec!["bXXa"],
+                vec!["beta"],
+                (1, 5),
+                "right shift-right shift-right",
+                Some("et"),
+                vec![(1, 5)],
+                vec![],
+            ),
+            (
+                vec!["aa", "bb", "end", "aa", "bb"],
+                vec!["aa", "bb"],
+                (1, 7),
+                "down down down shift-down shift-end backspace secondary-home shift-down shift-end secondary-shift-8",
+                None,
+                vec![(1, 9)],
+                vec![(1, 7)],
+            ),
+        ];
+        for (opened, commented, (from, to), keys, pasted, shown, after_undo) in cases {
+            let context = LaneContext {
+                runtime: runtime.clone(),
+            };
+            let document = note(&opened);
+            let (editor, cx) = cx.add_window_view(|window, cx| {
+                let return_focus = cx.focus_handle();
+                EditorPane::external(context, document, false, return_focus, window, cx)
+            });
+            let controller =
+                cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(2), cx));
+            controller.update(cx, |controller, cx| {
+                controller.comments = vec![ShareComment {
+                    comment_id: COMMENT_1.into(),
+                    is_author: true,
+                    snapshot_content_revision: 1,
+                    body: "Why?".into(),
+                    anchor: capture_comment_anchor(&note(&commented), from, to),
+                    created_at: "2026-07-21T10:00:00Z".into(),
+                }];
+                controller.attach_editor(&editor, cx);
+            });
+            editor.update_in(cx, |editor, window, cx| editor.focus_at_start(window, cx));
+            cx.run_until_parked();
+            let highlighted = |cx: &mut gpui::VisualTestContext| {
+                editor.read_with(cx, |editor, _| {
+                    let anchors = editor.comment_anchors().iter();
+                    anchors
+                        .map(|anchor| (anchor.from, anchor.to))
+                        .collect::<Vec<_>>()
+                })
+            };
+
+            cx.simulate_keystrokes(keys);
+            if let Some(pasted) = pasted {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(pasted.into()));
+                cx.simulate_keystrokes("secondary-v");
+            }
+            cx.run_until_parked();
+            controller.update(cx, |controller, cx| controller.sync_editor_anchors(cx));
+            assert_eq!(highlighted(cx), shown, "{opened:?}");
+            for (keys, expected) in [
+                ("secondary-z", &after_undo),
+                ("secondary-shift-z", &shown),
+                ("secondary-z", &after_undo),
+            ] {
+                cx.simulate_keystrokes(keys);
+                assert_eq!(&highlighted(cx), expected, "{keys} in {opened:?}");
+            }
+        }
+
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn comments_popover_preserves_draft_across_refresh_delete_error_and_concurrent_typing(
         cx: &mut gpui::TestAppContext,
     ) {

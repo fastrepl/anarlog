@@ -574,6 +574,28 @@ pub struct RecalledAnchors {
     pub anchors: Vec<ResolvedCommentAnchor>,
     pub moving: Vec<ResolvedCommentAnchor>,
     pub has_new_comments: bool,
+    known: CommentOrder,
+}
+
+impl RecalledAnchors {
+    pub fn add_moved(&mut self, moved: Vec<ResolvedCommentAnchor>, old: &NodeRef, new: &NodeRef) {
+        let [before, after] =
+            [old, new].map(|root| LazyCell::new(|| DocumentTextProjection::of(&root.children)));
+        let words = |text: &DocumentTextProjection, anchor: &ResolvedCommentAnchor| {
+            text.text[text.byte_index_at(anchor.from)..text.byte_index_at(anchor.to)].to_owned()
+        };
+        let held: HashMap<_, _> = self
+            .moving
+            .iter()
+            .map(|anchor| (&anchor.comment_id, anchor))
+            .collect();
+        self.anchors.extend(moved.into_iter().filter(|anchor| {
+            !self.known.contains_key(&anchor.comment_id)
+                || held
+                    .get(&anchor.comment_id)
+                    .is_some_and(|held| words(&before, held) == words(&after, anchor))
+        }));
+    }
 }
 
 #[derive(Default)]
@@ -636,6 +658,7 @@ impl CommentAnchorHistory {
             anchors,
             moving,
             has_new_comments,
+            known: version.comments.clone(),
         })
     }
 

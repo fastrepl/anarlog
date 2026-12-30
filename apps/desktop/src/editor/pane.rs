@@ -27,9 +27,8 @@ use super::{
     clipboard,
     comment_anchors::{
         CommentAnchor, CommentAnchorHistory, EditorCommentEvent, EditorExternalEvent,
-        RecalledAnchors, ResolvedCommentAnchor, capture_comment_anchor,
-        remap_anchors_through_change, remap_anchors_through_mapping,
-        remap_anchors_through_replacements,
+        ResolvedCommentAnchor, capture_comment_anchor, remap_anchors_through_change,
+        remap_anchors_through_mapping, remap_anchors_through_replacements,
     },
     document::{
         Document, EditResult, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH, image_accessible_label,
@@ -3378,24 +3377,19 @@ impl EditorPane {
                 let recalled = self.comment_history.recall(new, &self.comment_anchors);
                 self.comment_anchors = if let Some(mapping) = mapping.filter(complete) {
                     remap_anchors_through_mapping(&self.comment_anchors, &mapping)
-                } else if let Some(RecalledAnchors {
-                    mut anchors,
-                    moving,
-                    has_new_comments,
-                }) = recalled
-                {
+                } else if let Some(mut recalled) = recalled {
                     let mut inserted = 0..0;
-                    if has_new_comments || !moving.is_empty() {
+                    if recalled.has_new_comments || !recalled.moving.is_empty() {
                         let caret = model.selection.range().end;
                         let (moved, added) =
-                            remap_anchors_through_change(&moving, root, new, caret);
-                        anchors.extend(moved);
-                        if has_new_comments {
+                            remap_anchors_through_change(&recalled.moving, root, new, caret);
+                        recalled.add_moved(moved, root, new);
+                        if recalled.has_new_comments {
                             inserted = added;
                         }
                     }
                     cx.emit(EditorCommentEvent::AnchorsRecalled(inserted));
-                    anchors
+                    recalled.anchors
                 } else {
                     let caret = model.selection.range().end;
                     let (anchors, inserted) =
