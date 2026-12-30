@@ -14992,6 +14992,97 @@ fn leaving_a_typed_email_keeps_a_main_address_changed_elsewhere() {
 }
 
 #[test]
+fn quitting_finishes_a_typed_email_only_once_the_app_closes() {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
+
+    let app = Harness::start();
+    app.app.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "user-pro".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    ..Claims::default()
+                }),
+                ..Account::default()
+            },
+            cx,
+        )
+    });
+    run_sql(
+        &app,
+        r#"UPDATE humans SET email = 'sam@x.c', metadata_json = '{"additionalEmails":["sam@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}' WHERE id = 'h-maya';
+           CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+           BEGIN SELECT RAISE(ABORT, 'refused'); END;"#,
+    );
+    let quit = || {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |root, _, cx| root.request_quit(cx))
+                .unwrap()
+        })
+    };
+    app.open(Route::Templates);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    let title = app.tree().find(Role::TextInput, "Enter template title").id;
+    app.set_value(title, "Kept draft");
+    app.open(Route::Human("h-maya".into()));
+    let tree = app.tree();
+    let inputs = tree.root().items(Role::TextInput);
+    let email = inputs
+        .iter()
+        .find(|input| input.label() == "Email")
+        .unwrap();
+    app.focus(email.id);
+    app.key_press("end");
+    app.keys(&["o"]);
+
+    quit();
+    app.platform.deactivate(app.window.into());
+    app.until("the refused quit", |tree| {
+        tree.root()
+            .items(Role::Alert)
+            .iter()
+            .any(|alert| alert.label().starts_with("Quit paused: "))
+            .then_some(())
+    });
+    let stored = &folder_rows(
+        &app,
+        "SELECT email, metadata_json FROM humans WHERE id = 'h-maya'",
+    )[0];
+    assert_eq!(stored["email"], "sam@x.co");
+    assert_eq!(
+        stored["metadata_json"],
+        r#"{"additionalEmails":["sam@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}"#
+    );
+
+    run_sql(&app, "DROP TRIGGER fail_template;");
+    quit();
+    app.until("the app to quit", |_| app.platform.quit.get().then_some(()));
+    let library = app._profile.path().join("library.sqlite");
+    let stored: (String, String) = tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}?mode=ro", library.display()))
+            .await
+            .unwrap();
+        sqlx::query_as("SELECT email, metadata_json FROM humans WHERE id = 'h-maya'")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    });
+    assert_eq!(
+        stored,
+        (
+            "sam@x.co".into(),
+            r#"{"emailLabels":{"additional":{"sam@x.co":"work"}}}"#.into()
+        )
+    );
+}
+
+#[test]
 fn a_label_chosen_for_a_primary_email_replaced_elsewhere_is_refused() {
     let app = Harness::start();
     let named = |role| {

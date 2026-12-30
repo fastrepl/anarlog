@@ -1106,6 +1106,12 @@ impl WorkspaceView {
             .update(cx, |templates, cx| templates.flush(cx))
     }
 
+    pub(crate) fn finish_contact_edit(&mut self, cx: &mut Context<Self>) {
+        if let Some(contacts) = &self.contacts {
+            contacts.update(cx, |contacts, cx| contacts.finish_email(cx));
+        }
+    }
+
     pub(crate) fn pending_quit_error(&self, error: ServiceError, cx: &App) -> ServiceError {
         self.templates.read(cx).quit_error(error, cx)
     }

@@ -579,6 +579,7 @@ impl Contacts {
         };
         let target = selection.filter(|_| exists);
         if self.page.selection() == target {
+            self.finish_left_email(window, cx);
             if let Page::Person(page) = &mut self.page
                 && let Some(human) = self.data.human(&page.id)
             {

@@ -139,7 +139,7 @@ impl PersonPage {
                     subscriptions.push(cx.on_focus_out(
                         &input.focus_handle(cx),
                         window,
-                        |this, _, _, cx| this.finish_email(cx),
+                        |this, _, window, cx| this.finish_left_email(window, cx),
                     ));
                 }
                 (field, input)
@@ -362,7 +362,18 @@ impl Contacts {
         }
     }
 
-    pub(super) fn finish_email(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn finish_left_email(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.person_page().is_some_and(|page| {
+            page.fields.iter().any(|(field, input)| {
+                *field == Field::Email && input.focus_handle(cx).is_focused(window)
+            })
+        }) {
+            return;
+        }
+        self.finish_email(cx);
+    }
+
+    pub(crate) fn finish_email(&mut self, cx: &mut Context<Self>) {
         let Some(page) = self.person_page() else {
             return;
         };
