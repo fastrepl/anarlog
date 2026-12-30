@@ -33,6 +33,7 @@ pub struct Button {
     foreground: Hsla,
     colors: Theme,
     disabled: bool,
+    still: bool,
 }
 
 impl Button {
@@ -82,6 +83,7 @@ impl Button {
             foreground,
             colors: *colors,
             disabled: false,
+            still: variant == ButtonVariant::Raised,
         }
     }
 
@@ -106,6 +108,11 @@ impl Button {
         self.a11y_button(label.clone()).child(label)
     }
 
+    pub fn still(mut self) -> Self {
+        self.still = true;
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -114,7 +121,7 @@ impl Button {
 
 impl RenderOnce for Button {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (variant, colors) = (self.variant, self.colors);
+        let (variant, colors, still) = (self.variant, self.colors, self.still);
         let highlight = move |style: StyleRefinement| match variant {
             ButtonVariant::Primary => style.bg(colors.primary.opacity(0.8)),
             ButtonVariant::Secondary => style.bg(colors.secondary.opacity(0.8)),
@@ -137,9 +144,12 @@ impl RenderOnce for Button {
                     .cursor_pointer()
                     .hover(highlight)
                     .focus_visible(highlight)
-                    .active(|style| match variant {
-                        ButtonVariant::Raised => style.pt(px(5.)).pb(px(3.)),
-                        _ => style.top(px(1.)),
+                    .active(|style| {
+                        if still {
+                            style.pt(px(5.)).pb(px(3.))
+                        } else {
+                            style.top(px(1.))
+                        }
                     })
             },
         )

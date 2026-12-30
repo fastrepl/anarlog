@@ -2040,8 +2040,11 @@ impl WorkspaceView {
     }
 
     pub(super) fn calendar_covered(&self, window: &Window, cx: &gpui::App) -> bool {
-        self.calendar_sidebar.read(cx).covers_page()
-            || !crate::chat::dock_shown(&self.chat, window, cx)
+        self.calendar_sidebar.read(cx).covers_page() || self.page_covered(window, cx)
+    }
+
+    pub(super) fn page_covered(&self, window: &Window, cx: &gpui::App) -> bool {
+        !crate::chat::dock_shown(&self.chat, window, cx)
             || crate::product::cloud::device_approval_view::is_open(cx)
     }
 
