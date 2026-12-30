@@ -5718,6 +5718,7 @@ impl EditorPane {
 
     fn can_append_move(&self, snapshot: &DocumentSnapshot) -> bool {
         !self.is_dirty()
+            && self.brief_preview_base_model.is_none()
             && self.model.as_ref().is_some_and(|model| !model.composing())
             && self
                 .journal

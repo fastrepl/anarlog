@@ -6941,6 +6941,53 @@ fn typing_over_a_fully_selected_note_leaves_the_text_moved_after_it(cx: &mut Tes
     }
 }
 
+#[gpui::test]
+fn undoing_a_replaced_composition_keeps_the_text_moved_after_it_was_erased(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, editor, cx) = followed_note(cx);
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    let compose = |text: &str, cx: &mut VisualTestContext| {
+        editor.update_in(cx, |editor, window, cx| {
+            gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                editor, None, text, None, window, cx,
+            )
+        });
+    };
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+        let model = editor.model.as_mut().unwrap();
+        model.select(super::model::Selection::caret(1));
+    });
+    compose("ㅎ", cx);
+    compose("", cx);
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| !editor.is_dirty())
+    });
+    move_text_into(&fixture, &note, cx);
+    settle(cx, |cx| texts(&editor, cx) == ["First", "Budget"]);
+
+    compose("ㅎ", cx);
+    editor.update(cx, |editor, cx| editor.undo_for_test(cx));
+    assert_eq!(texts(&editor, cx), ["First", "Budget"]);
+}
+
+#[gpui::test]
+fn a_move_that_matches_a_brief_preview_still_asks(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![]);
+    let editor = fixture.editor.clone();
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    let preview = json!({"type": "doc", "content": [paragraph("Budget")]}).to_string();
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+        editor.set_brief_preview(None, &preview, cx).unwrap();
+    });
+    move_text_into(&fixture, &note, cx);
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.has_external())
+    });
+}
+
 type WatchResults =
     futures::channel::mpsc::Receiver<Result<desktop_runtime::DocumentWatchEvent, String>>;
 

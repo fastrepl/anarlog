@@ -277,6 +277,7 @@ impl EditorModel {
         self.last_mapping = None;
         self.last_input_rule = None;
         self.typing = None;
+        self.erased_composition = None;
     }
 
     pub fn select(&mut self, selection: Selection) {
