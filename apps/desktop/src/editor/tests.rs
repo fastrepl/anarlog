@@ -866,6 +866,25 @@ fn pasted_styles_set_and_reset_marks() {
             vec!["a<bold>", "b", "c<italic>", "d"],
         ),
         (
+            "<span style='font-weight:100'>a<i style='font-weight:bolder'>b</i></span>\
+             <span style='font-weight:bolder'>c</span>",
+            vec!["a", "b<italic>", "c<bold>"],
+        ),
+        (
+            "<b style='font-weight:900'>a<i style='font-weight:lighter'>b\
+             <u style='font-weight:lighter'>c</u></i></b>",
+            vec!["a<bold>", "b<bold,italic>", "c<italic,underline>"],
+        ),
+        (
+            "<b>a<span style='font-weight:lighter'>b<span style='font-weight:bolder'>c</span></span></b>",
+            vec!["a<bold>", "b", "c<bold>"],
+        ),
+        (
+            "<h2 style='font-weight:900'>a<i style='font-weight:lighter'>b</i>\
+             <span style='font-weight:bolder'>c</span></h2>",
+            vec!["a", "b<italic>", "c<bold>"],
+        ),
+        (
             "<span style='text-decoration:underline line-through'>a\
              <span style='text-decoration:none'>b</span></span><u style='text-decoration:none'>c</u>",
             vec!["abc"],

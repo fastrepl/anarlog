@@ -17,6 +17,7 @@ pub fn parse_with_mail_links(html: &str) -> EditResult<(Document, bool)> {
         budget: 50_000,
         omitted: 0,
         mail_links: false,
+        weight: 400,
     };
     let content = blocks(convert(&dom.document, &[], 0, &mut state)?)?;
     if state.omitted > 0 && !has_content(&content) {
@@ -30,6 +31,7 @@ struct State {
     budget: usize,
     omitted: usize,
     mail_links: bool,
+    weight: u16,
 }
 
 impl State {
@@ -162,8 +164,8 @@ fn mail_link(href: &str) -> bool {
     })
 }
 
-fn style_marks(tag: &str, style: &str, marks: &mut Vec<Value>) {
-    let mut bold = matches!(tag, "b" | "strong").then_some(true);
+fn style_marks(tag: &str, style: &str, inherited: u16, marks: &mut Vec<Value>) -> u16 {
+    let mut weight = matches!(tag, "b" | "strong").then_some(700);
     let mut italic = matches!(tag, "i" | "em").then_some(true);
     let mut decoration = "underline line-through";
     let style = style.to_ascii_lowercase();
@@ -181,13 +183,23 @@ fn style_marks(tag: &str, style: &str, marks: &mut Vec<Value>) {
     for (name, value, _) in declarations {
         match name {
             "font-weight" => match value {
-                "bold" | "bolder" => bold = Some(true),
-                "normal" | "lighter" | "initial" => bold = Some(false),
-                _ => {
-                    if let Ok(weight) = value.parse::<u16>() {
-                        bold = Some(weight >= 600);
-                    }
+                "bold" => weight = Some(700),
+                "normal" | "initial" => weight = Some(400),
+                "bolder" => {
+                    weight = Some(match inherited {
+                        0..350 => 400,
+                        350..550 => 700,
+                        _ => inherited.max(900),
+                    });
                 }
+                "lighter" => {
+                    weight = Some(match inherited {
+                        0..550 => inherited.min(100),
+                        550..750 => 400,
+                        _ => 700,
+                    });
+                }
+                _ => weight = value.parse().ok().or(weight),
             },
             "font-style" => match value.split_ascii_whitespace().next() {
                 Some("italic" | "oblique") => italic = Some(true),
@@ -204,8 +216,11 @@ fn style_marks(tag: &str, style: &str, marks: &mut Vec<Value>) {
             _ => {}
         }
     }
+    let mut bold = weight.map(|weight| weight >= 600);
+    let mut resolved = weight.unwrap_or(inherited);
     if matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "th") {
         bold = bold.filter(|bold| !bold);
+        resolved = weight.unwrap_or(700).min(700);
     }
     let decorated = |line| decoration.split_ascii_whitespace().any(|word| word == line);
     let strike = matches!(tag, "s" | "del" | "strike") && decorated("line-through");
@@ -226,6 +241,7 @@ fn style_marks(tag: &str, style: &str, marks: &mut Vec<Value>) {
             _ => {}
         }
     }
+    resolved
 }
 
 fn append(nodes: &mut Vec<Value>, node: Value) {
@@ -327,7 +343,13 @@ fn convert(
         return Err(unsupported(tag));
     }
     let mut marks = marks.to_vec();
-    style_marks(tag, attr("style").unwrap_or_default(), &mut marks);
+    let inherited = state.weight;
+    state.weight = style_marks(
+        tag,
+        attr("style").unwrap_or_default(),
+        inherited,
+        &mut marks,
+    );
     if tag == "a"
         && let Some(href) = attr("href")
     {
@@ -347,6 +369,7 @@ fn convert(
             append(&mut children, node);
         }
     }
+    state.weight = inherited;
     let kind = match tag {
         "p" => "paragraph",
         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => "heading",
