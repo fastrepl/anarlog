@@ -11556,7 +11556,7 @@ msgstr "Jaunais transkripts ir gatavs, bet Anarlog nevarēja nolasīt daļu no s
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "If you replace the original, you may need to add speaker names again."
-msgstr "Ja aizstāsiet sākotnējo, iespējams, runātāju vārdi būs jāpievieno vēlreiz."
+msgstr "Ja aizstāsiet sākotnējo transkriptu, iespējams, jums būs vēlreiz jānorāda, kā sauc runātājus."
 
 #: src/workspace/open_note/unmatched_names.rs
 msgid "Keep original"
