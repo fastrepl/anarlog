@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Iċ-ċavetta ġiet issejvjata"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Iċ-ċwievet jibqgħu fil-keyring tas-sistema u jmorru direttament għand il-fornitur. Il-mudelli minn ċavetta ssejvjata jidhru fl-għażla tal-mudelli."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Ma nstabux mudelli."
 
@@ -129,17 +125,9 @@ msgstr "Issettja"
 msgid "Share this folder"
 msgstr "Aqsam dan il-folder"
 
-#: src/product/providers.rs
-msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
-msgstr "Idħol bi pjan li diġà tħallas għalih. It-talbiet jgħoddu mal-limiti ta' dak il-pjan."
-
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Jista' jkun li parti mill-awdjo diġà ntbagħtet lill-fornitur tat-traskrizzjoni tiegħek, għalhekk Anarlog mhux se jerġa' jibgħatha sakemm ma terġax tipprova int."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Iwessa' l-kontenut tan-noti mal-wisa' kollu tat-tieqa minflok ma jimxi mal-wisa' tal-istrixxa \"Staqsi li trid\"."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1455,10 +1443,6 @@ msgid "Company"
 msgstr "Kumpanija"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Qabbel Free, Pro, Team u Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Qabbel il-pjanijiet"
 
@@ -1523,10 +1507,6 @@ msgstr "Ikkonnettja CRM f'Issettjar › Integrazzjonijiet › CRM biex tarrikkix
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Ikkonnettja CRM biex tfittex il-kuntatti tiegħek minn Anarlog. Il-konnessjonijiet jiġu mmaniġġjati permezz tal-kont tiegħek ta' Anarlog."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2344,10 +2324,6 @@ msgstr "Daħħal iċ-ċavetta tal-irkupru ssejvjata tiegħek meta apparat approv
 msgid "Event notifications"
 msgstr "Notifiki tal-avvenimenti"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Kull konversazzjoni żżid mal-istorja tiegħek."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Kull nota li tiġi ssommarizzata wara li tattiva din l-awtomatizzazzjoni tiġi ssejvjata hawn bħala fajl wieħed bis-sommarju u t-traskrizzjoni tagħha fil-format magħżul. Anarlog irid ikun miftuħ."
@@ -2794,10 +2770,6 @@ msgstr "Inkludi"
 msgid "Include meeting ID"
 msgstr "Inkludi l-ID tal-laqgħa"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Tinkludi traskrizzjonijiet importati. Il-konversazzjonijiet imħassra mhumiex inklużi."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Kodiċi fir-ringiela"
@@ -2939,10 +2911,6 @@ msgstr "Żomm it-tibdiliet tad-desktop"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Żomm għal dejjem"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Żomm in-noti aġġornati awtomatikament."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3095,10 +3063,6 @@ msgstr "Elenka l-punti ta' azzjoni."
 msgid "Listening…"
 msgstr "Qed jisma'…"
 
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Passi żgħar li jixraq iżżomm. Iġborhom bil-pass tiegħek."
-
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Live transcript preview"
@@ -3200,10 +3164,6 @@ msgstr "Qassar is-sommarju."
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage billing"
 msgstr "Immaniġġja l-fatturazzjoni"
-
-#: src/settings/general/billing.tsx
-msgid "Manage or cancel your subscription in the billing portal."
-msgstr "Immaniġġja jew ikkanċella l-abbonament tiegħek fil-portal tal-fatturazzjoni."
 
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4284,10 +4244,6 @@ msgstr "riċevut"
 msgid "Recent"
 msgstr "Riċenti"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Entrati riċenti ta' CloudSync mil-log tal-app."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -4925,10 +4881,6 @@ msgstr "Aqsam element wieħed ma' mistieden, jew żidu ma' Tim għal kulħadd."
 msgid "Share usage data"
 msgstr "Aqsam id-dejta tal-użu"
 
-#: src/settings/general/billing.tsx
-msgid "Shared across cloud sync and your workspaces."
-msgstr "Maqsuma bejn is-sinkronizzazzjoni fil-cloud u l-ispazji tax-xogħol tiegħek."
-
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Link maqsum · Biex tara biss"
@@ -5529,10 +5481,6 @@ msgstr "Ħu n-nota mtejba bid-deċiżjonijiet u l-passi li jmiss."
 msgid "Talk to sales"
 msgstr "Kellem lit-tim tal-bejgħ"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Għallem lill-aġenti tal-ipprogrammar meta u kif jużaw is-CLI u l-MCP ta' Anarlog"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Tim"
@@ -5603,10 +5551,6 @@ msgstr "It-tniżżil tal-aġġornament falla"
 msgid "Theme"
 msgstr "Tema"
 
-#: src/settings/team/index.tsx
-msgid "These rules apply to every member. Sharing changes fail closed on the server."
-msgstr "Dawn ir-regoli japplikaw għal kull membru. Jekk is-server ma jkunx jista' jivverifikahom, it-tibdiliet fil-kondiviżjoni jiġu rrifjutati."
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
 msgstr "Diġà għandu element maqsum ieħor. Stiednu fit-Tim tiegħek għal folders, templates u awtomatizzazzjonijiet."
@@ -5664,10 +5608,6 @@ msgstr "Ticket"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Żona tal-ħin"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Suġġeriment: Żid ismijiet ta' kollegi, akronimi, ġargon tal-kumpanija u termini tal-prodotti."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -6006,10 +5946,6 @@ msgstr "Uża l-punti ta' azzjoni tal-laqgħa u l-kompiti mis-sommarju."
 msgid "Use the other version"
 msgstr "Uża l-verżjoni l-oħra"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Uża dan id-dominju għal links maqsuma minn dan l-ispazju tax-xogħol."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Uża dan it-titlu"
@@ -6025,14 +5961,6 @@ msgstr "Uża l-wiċċ, il-PIN jew il-password ta' Windows Hello biex tara."
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Uża l-email tax-xogħol"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Jintuża għad-dettatura u l-laqgħat."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Jintuża għas-sommarji u ċ-chat."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6520,10 +6448,6 @@ msgstr "Daqs reali"
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "Żid dominju"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Żid kull dominju tal-email li juża t-tim tiegħek, imbagħad ivverifikah b'rekord DNS TXT."
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
@@ -8879,10 +8803,6 @@ msgstr "Argumenti mhux validi għall-għodda."
 #: src/meeting/model.rs
 msgid "Invalid transcript word; original data preserved."
 msgstr "Kelma mhux valida fit-traskrizzjoni; id-dejta oriġinali nżammet."
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Jiġi installat meta terġa' tiftaħ Anarlog."
 
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."

@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Sábháladh an eochair"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Fanann eochracha i bhfáinne eochracha an chórais agus téann siad díreach chuig an soláthraí. Taispeántar samhlacha ó eochair shábháilte sa roghnóir samhlacha."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Níor aimsíodh aon samhail."
 
@@ -129,17 +125,9 @@ msgstr "Socraigh"
 msgid "Share this folder"
 msgstr "Comhroinn an fillteán seo"
 
-#: src/product/providers.rs
-msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
-msgstr "Sínigh isteach le plean a n-íocann tú as cheana. Áirítear iarratais i dteorainneacha an phlean sin."
-
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "B'fhéidir gur seoladh cuid den fhuaim chuig do sholáthraí tras-scríofa cheana féin, mar sin ní sheolfaidh Anarlog arís í mura dtriaileann tú arís."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Síneann sé ábhar nótaí trasna leithead iomlán na fuinneoige in ionad leithead an bharra “Fiafraigh rud ar bith” a leanúint."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1463,10 +1451,6 @@ msgid "Company"
 msgstr "Cuideachta"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Cuir na pleananna saor in aisce, Pro, Team agus Enterprise i gcomparáid."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Cuir pleananna i gcomparáid"
 
@@ -1531,10 +1515,6 @@ msgstr "Nasc CRM i Socruithe › Comhtháthuithe › CRM chun teagmhálaithe a s
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Nasc CRM chun do theagmhálaithe a chuardach ó Anarlog. Bainistítear naisc trí do chuntas Anarlog."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2352,10 +2332,6 @@ msgstr "Cuir isteach d'eochair athshlánaithe shábháilte nuair nach bhfuil gl�
 msgid "Event notifications"
 msgstr "Fógraí imeachtaí"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Cuireann gach comhrá le do scéal."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Sábháiltear anseo gach nóta a dhéantar a achoimriú tar éis an t-uathoibriú seo a chumasú, mar chomhad amháin lena achoimre agus a thras-scríbhinn san fhormáid roghnaithe. Ní mór do Anarlog a bheith oscailte."
@@ -2802,10 +2778,6 @@ msgstr "Cuir san áireamh"
 msgid "Include meeting ID"
 msgstr "Cuir aitheantas an chruinnithe san áireamh"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Tras-scríbhinní iompórtáilte san áireamh. Ní áirítear comhráite scriosta."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Cód inlíne"
@@ -2947,10 +2919,6 @@ msgstr "Coinnigh na hathruithe deisce"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Coinnigh go deo"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Coinnigh nótaí cothrom le dáta go huathoibríoch."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3103,10 +3071,6 @@ msgstr "Liostaigh na pointí gnímh."
 msgid "Listening…"
 msgstr "Ag éisteacht…"
 
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Céimeanna beaga ar fiú iad a choinneáil. Bailigh iad ar do luas féin."
-
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Live transcript preview"
@@ -3208,10 +3172,6 @@ msgstr "Déan an achoimre níos giorra."
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage billing"
 msgstr "Bainistigh billeáil"
-
-#: src/settings/general/billing.tsx
-msgid "Manage or cancel your subscription in the billing portal."
-msgstr "Bainistigh nó cealaigh do shíntiús sa tairseach bhilleála."
 
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4292,10 +4252,6 @@ msgstr "faighte"
 msgid "Recent"
 msgstr "Le déanaí"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Iontrálacha CloudSync le déanaí ó loga na haipe."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -4933,10 +4889,6 @@ msgstr "Comhroinn mír amháin le haoi, nó cuir le Foireann í do gach duine."
 msgid "Share usage data"
 msgstr "Comhroinn sonraí úsáide"
 
-#: src/settings/general/billing.tsx
-msgid "Shared across cloud sync and your workspaces."
-msgstr "Roinnte idir an sioncronú néil agus do spásanna oibre."
-
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Nasc comhroinnte · Féachaint amháin"
@@ -5537,10 +5489,6 @@ msgstr "Glac an nóta feabhsaithe le cinntí agus gníomhartha leantacha."
 msgid "Talk to sales"
 msgstr "Labhair leis an bhfoireann díolacháin"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Múin do ghníomhairí códaithe cathain agus conas CLI agus MCP Anarlog a úsáid"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Foireann"
@@ -5611,10 +5559,6 @@ msgstr "Theip ar íoslódáil an nuashonraithe"
 msgid "Theme"
 msgstr "Téama"
 
-#: src/settings/team/index.tsx
-msgid "These rules apply to every member. Sharing changes fail closed on the server."
-msgstr "Baineann na rialacha seo le gach ball. Mura féidir athrú comhroinnte a sheiceáil, diúltaíonn an freastalaí dó."
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
 msgstr "Tá mír chomhroinnte eile ag an duine seo cheana. Tabhair cuireadh dó nó di chuig d'Fhoireann le haghaidh fillteán, teimpléad agus uathoibrithe."
@@ -5672,10 +5616,6 @@ msgstr "Ticéad"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Crios ama"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Leid: Cuir leis ainmneacha comhghleacaithe, acrainmneacha, béarlagair cuideachta agus téarmaí táirge."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -6014,10 +5954,6 @@ msgstr "Úsáid pointí gnímh an chruinnithe agus tascanna na hachoimre."
 msgid "Use the other version"
 msgstr "Úsáid an leagan eile"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Úsáid an fearann seo do naisc a chomhroinntear ón spás oibre seo."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Úsáid an teideal seo"
@@ -6033,14 +5969,6 @@ msgstr "Úsáid aghaidh Windows Hello, PIN nó pasfhocal chun é a fheiceáil."
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Úsáid ríomhphost oibre"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Úsáidtear é do dheachtú agus do chruinnithe."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Úsáidtear í d'achoimrí agus do chomhrá."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -8359,10 +8287,6 @@ msgid "Add each email domain your team uses, then verify it with a DNS TXT recor
 msgstr "Cuir leis gach fearann ríomhphoist a úsáideann d'fhoireann, ansin fíoraigh é le taifead DNS TXT. Ar Enterprise, téann clárúcháin nua ar fhearann fíoraithe isteach san fhoireann seo freisin, agus baineann Éiligh SSO leo."
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Cuir leis gach fearann ríomhphoist a úsáideann d'fhoireann, ansin fíoraigh é le taifead DNS TXT."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "Cuir fearann leis"
 
@@ -8880,10 +8804,6 @@ msgstr "Suiteáiltear nuashonruithe íoslódáilte an chéad uair eile a osclaí
 #: src/product/pages.rs
 msgid "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end."
 msgstr "Nuair a bhíonn nuashonrú réidh, atosaíonn Anarlog tar éis comhaireamh síos 30 soicind ar féidir leat é a chealú. Fanann sé go gcríochnaíonn cruinnithe."
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Suiteálfar é an chéad uair eile a osclaíonn tú Anarlog."
 
 #: src/product/pages.rs
 msgid "Inactive because automatic recording is disabled."

@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Kalit saqlandi"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Kalitlar tizim kalitlar omborida qoladi va to'g'ridan-to'g'ri provayderga yuboriladi. Saqlangan kalitdagi modellar model tanlagichda ko'rinadi."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Modellar topilmadi."
 
@@ -129,17 +125,9 @@ msgstr "Sozlash"
 msgid "Share this folder"
 msgstr "Bu jildni ulashish"
 
-#: src/product/providers.rs
-msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
-msgstr "Allaqachon haq to'layotgan tarifingiz bilan kiring. So'rovlar o'sha tarif chegaralariga kiradi."
-
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Audioning bir qismi transkripsiya provayderingizga allaqachon yuborilgan bo'lishi mumkin, shuning uchun o'zingiz qayta urinmaguningizcha Anarlog uni yana yubormaydi."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Qaydlar matnini “Istalgan narsani so'rang” panelining kengligiga moslash o'rniga oynaning butun kengligiga yoyadi."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1463,10 +1451,6 @@ msgid "Company"
 msgstr "Kompaniya"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Free, Pro, Team va Enterprise tariflarini solishtiring."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Tariflarni solishtirish"
 
@@ -1531,10 +1515,6 @@ msgstr "Kontaktlarni boyitish uchun Sozlamalar › Integratsiyalar › CRM bo'li
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Kontaktlaringizni Anarlogdan qidirish uchun CRM ulang. Ulanishlar Anarlog hisobingiz orqali boshqariladi."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2352,10 +2332,6 @@ msgstr "Boshqa tasdiqlangan qurilma mavjud bo'lmaganda saqlangan tiklash kalitin
 msgid "Event notifications"
 msgstr "Tadbir bildirishnomalari"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Har bir suhbat hikoyangizga yangi satr qo'shadi."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Bu avtomatlashtirish yoqilgandan keyin xulosasi yaratilgan har bir qayd xulosasi va transkripti bilan bitta fayl qilib, tanlangan formatda shu yerga saqlanadi. Anarlog ochiq bo'lishi kerak."
@@ -2802,10 +2778,6 @@ msgstr "Qo'shish"
 msgid "Include meeting ID"
 msgstr "Uchrashuv ID raqami"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Import qilingan transkriptlar ham kiradi. O'chirilgan suhbatlar kiritilmaydi."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Satr ichidagi kod"
@@ -2947,10 +2919,6 @@ msgstr "Kompyuterdagi tahrirlarni qoldirish"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Doimiy saqlash"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Qaydlarni avtomatik yangilab turish."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3103,10 +3071,6 @@ msgstr "Bajariladigan ishlarni ro'yxat qil."
 msgid "Listening…"
 msgstr "Tinglanmoqda…"
 
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Saqlashga arziydigan kichik qadamlar. Ularni o'z maromingizda yig'ing."
-
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Live transcript preview"
@@ -3208,10 +3172,6 @@ msgstr "Xulosani qisqaroq qil."
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage billing"
 msgstr "To'lovlarni boshqarish"
-
-#: src/settings/general/billing.tsx
-msgid "Manage or cancel your subscription in the billing portal."
-msgstr "Obunangizni to'lov portalida boshqaring yoki bekor qiling."
 
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4292,10 +4252,6 @@ msgstr "olingan"
 msgid "Recent"
 msgstr "So'nggi"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Ilova jurnalidagi so'nggi CloudSync yozuvlari."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -4933,10 +4889,6 @@ msgstr "Bitta elementni mehmon bilan ulashing yoki hamma uchun jamoaga qo'shing.
 msgid "Share usage data"
 msgstr "Foydalanish ma'lumotlarini ulashish"
 
-#: src/settings/general/billing.tsx
-msgid "Shared across cloud sync and your workspaces."
-msgstr "Bulutli sinxronlash va ish maydonlaringiz uchun umumiy."
-
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Ulashilgan havola · Faqat ko'rish"
@@ -5537,10 +5489,6 @@ msgstr "Qarorlar va keyingi ishlar yozilgan yaxshilangan qaydni olish."
 msgid "Talk to sales"
 msgstr "Savdo bo'limi bilan bog'lanish"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Kodlash agentlariga Anarlog CLI va MCP'dan qachon va qanday foydalanishni o'rgatish"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Jamoa"
@@ -5611,10 +5559,6 @@ msgstr "Yangilanishni yuklab olib bo'lmadi"
 msgid "Theme"
 msgstr "Mavzu"
 
-#: src/settings/team/index.tsx
-msgid "These rules apply to every member. Sharing changes fail closed on the server."
-msgstr "Bu qoidalar har bir a'zoga tegishli. Ulashishdagi o'zgarishlarni server tekshira olmasa, rad etadi."
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
 msgstr "Ular bilan allaqachon boshqa element ulashilgan. Jild, shablon va avtomatlashtirishlar uchun ularni jamoangizga taklif qiling."
@@ -5672,10 +5616,6 @@ msgstr "Vazifa"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Vaqt mintaqasi"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Maslahat: jamoadoshlar ismlari, qisqartmalar, kompaniya jargoni va mahsulot atamalarini qo'shing."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -6014,10 +5954,6 @@ msgstr "Uchrashuvning bajariladigan ishlari va xulosadagi vazifalardan foydalani
 msgid "Use the other version"
 msgstr "Boshqa versiyadan foydalanish"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Bu domendan shu ish maydonidan ulashilgan havolalar uchun foydalaning."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Shu sarlavhadan foydalanish"
@@ -6033,14 +5969,6 @@ msgstr "Ko'rish uchun Windows Hello yuzni aniqlash, PIN-kod yoki paroldan foydal
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Ish emailidan foydalanish"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Diktovka va uchrashuvlar uchun ishlatiladi."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Xulosalar va chat uchun ishlatiladi."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6509,10 +6437,6 @@ msgstr "Haqiqiy o'lcham"
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "Domen qo'shish"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Jamoangiz ishlatadigan har bir email domenini qo'shing, keyin uni DNS TXT yozuvi bilan tasdiqlang."
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
@@ -8661,10 +8585,6 @@ msgstr "Yaroqsiz kirish javobi"
 #: src/product/providers.rs
 msgid "Invalid subscription response."
 msgstr "Yaroqsiz obuna javobi."
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Anarlogni keyingi safar ochganingizda o'rnatiladi."
 
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."

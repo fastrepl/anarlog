@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Բանալին պահված է"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Բանալիները պահվում են համակարգի բանալիների պահոցում և ուղարկվում են անմիջապես մատակարարին։ Պահված բանալու մոդելները երևում են մոդելի ընտրացանկում։"
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Մոդելներ չեն գտնվել։"
 
@@ -129,17 +125,9 @@ msgstr "Կարգավորել"
 msgid "Share this folder"
 msgstr "Կիսվել այս պանակով"
 
-#: src/product/providers.rs
-msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
-msgstr "Մուտք գործեք այն պլանով, որի համար արդեն վճարում եք։ Հարցումները հաշվվում են այդ պլանի սահմանաչափերում։"
-
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Հնարավոր է՝ ձայնի մի մասն արդեն ուղարկվել է ձեր սղագրման մատակարարին, ուստի Anarlog-ը այն կրկին չի ուղարկի, եթե դուք նորից չփորձեք։"
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Նշումների բովանդակությունը տարածում է պատուհանի ամբողջ լայնությամբ՝ «Հարցրեք ցանկացած բան» վահանակի լայնությանը հարմարեցնելու փոխարեն։"
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1455,10 +1443,6 @@ msgid "Company"
 msgstr "Ընկերություն"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Համեմատեք Free, Pro, Team և Enterprise պլանները։"
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Համեմատել պլանները"
 
@@ -1523,10 +1507,6 @@ msgstr "Կոնտակտները լրացնելու համար կապեք CRM՝ Կ
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Կապեք CRM՝ ձեր կոնտակտները Anarlog-ից որոնելու համար։ Կապերը կառավարվում են ձեր Anarlog հաշվի միջոցով։"
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2344,10 +2324,6 @@ msgstr "Մուտքագրեք ձեր պահած վերականգնման բանա
 msgid "Event notifications"
 msgstr "Իրադարձությունների ծանուցումներ"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Յուրաքանչյուր խոսակցություն լրացնում է ձեր պատմությունը։"
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Այս ավտոմատացումը միացնելուց հետո ամփոփված յուրաքանչյուր նշում պահվում է այստեղ որպես մեկ ֆայլ՝ ամփոփմամբ և սղագրությամբ, ընտրված ձևաչափով։ Anarlog-ը պետք է բաց լինի։"
@@ -2794,10 +2770,6 @@ msgstr "Ներառել"
 msgid "Include meeting ID"
 msgstr "Ներառել հանդիպման ID-ն"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Ներառում է ներմուծված սղագրությունները։ Ջնջված խոսակցությունները հաշվի չեն առնվում։"
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Ներտողային կոդ"
@@ -2939,10 +2911,6 @@ msgstr "Թողնել համակարգչի խմբագրումները"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Պահել ընդմիշտ"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Ավտոմատ թարմ պահեք նշումները։"
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3095,10 +3063,6 @@ msgstr "Թվարկել անելիքները։"
 msgid "Listening…"
 msgstr "Լսում է…"
 
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Փոքր քայլեր, որոնք արժե պահպանել։ Հավաքեք դրանք ձեր տեմպով։"
-
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Live transcript preview"
@@ -3200,10 +3164,6 @@ msgstr "Կարճացնել ամփոփումը։"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage billing"
 msgstr "Կառավարել վճարումները"
-
-#: src/settings/general/billing.tsx
-msgid "Manage or cancel your subscription in the billing portal."
-msgstr "Կառավարեք կամ չեղարկեք ձեր բաժանորդագրությունը վճարումների պորտալում։"
 
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4284,10 +4244,6 @@ msgstr "ստացված"
 msgid "Recent"
 msgstr "Վերջինները"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "CloudSync-ի վերջին գրառումները հավելվածի մատյանից։"
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -4925,10 +4881,6 @@ msgstr "Կիսվեք մեկ նյութով հյուրի հետ կամ ավելա
 msgid "Share usage data"
 msgstr "Կիսվել օգտագործման տվյալներով"
 
-#: src/settings/general/billing.tsx
-msgid "Shared across cloud sync and your workspaces."
-msgstr "Ընդհանուր է ամպային համաժամացման և ձեր աշխատանքային տարածքների համար։"
-
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Ընդհանուր հղում · Միայն դիտում"
@@ -5529,10 +5481,6 @@ msgstr "Վերցնել որոշումներով և հետագա քայլերով
 msgid "Talk to sales"
 msgstr "Կապվել վաճառքի բաժնի հետ"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Սովորեցրեք ծրագրավորող գործակալներին՝ երբ և ինչպես օգտագործել Anarlog-ի CLI-ն և MCP-ն"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Թիմ"
@@ -5603,10 +5551,6 @@ msgstr "Թարմացումը չներբեռնվեց"
 msgid "Theme"
 msgstr "Թեմա"
 
-#: src/settings/team/index.tsx
-msgid "These rules apply to every member. Sharing changes fail closed on the server."
-msgstr "Այս կանոնները գործում են բոլոր անդամների համար։ Եթե սերվերը չկարողանա ստուգել կանոնները, կիսվելու փոփոխություններն արգելափակվում են։"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
 msgstr "Նա արդեն ունի մեկ այլ կիսված նյութ։ Հրավիրեք նրան ձեր թիմ՝ պանակներից, ձևանմուշներից և ավտոմատացումներից օգտվելու համար։"
@@ -5664,10 +5608,6 @@ msgstr "Առաջադրանքներ"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Ժամային գոտի"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Խորհուրդ. ավելացրեք թիմակիցների անուններ, հապավումներ, ընկերության ժարգոն և արտադրանքի տերմիններ։"
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -6006,10 +5946,6 @@ msgstr "Օգտագործել հանդիպման անելիքներն ու ամփ
 msgid "Use the other version"
 msgstr "Օգտագործել մյուս տարբերակը"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Օգտագործել այս տիրույթն այս աշխատանքային տարածքից կիսված հղումների համար։"
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Օգտագործել այս վերնագիրը"
@@ -6025,14 +5961,6 @@ msgstr "Դիտելու համար օգտագործեք Windows Hello-ի դեմք
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Օգտագործել աշխատանքային էլ. հասցեն"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Օգտագործվում է թելադրման և հանդիպումների համար։"
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Օգտագործվում է ամփոփումների և զրույցի համար։"
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6520,10 +6448,6 @@ msgstr "Իրական չափը"
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "Ավելացնել տիրույթ"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Ավելացրեք ձեր թիմի օգտագործած էլ. փոստի յուրաքանչյուր տիրույթ, ապա հաստատեք այն DNS-ի TXT գրառման միջոցով։"
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
@@ -8879,10 +8803,6 @@ msgstr "Գործիքի անվավեր արգումենտներ։"
 #: src/meeting/model.rs
 msgid "Invalid transcript word; original data preserved."
 msgstr "Սղագրության անվավեր բառ. սկզբնական տվյալները չեն կորել։"
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Այն կտեղադրվի, երբ հաջորդ անգամ բացեք Anarlog-ը։"
 
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."

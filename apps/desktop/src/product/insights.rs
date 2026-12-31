@@ -902,18 +902,7 @@ impl InsightsView {
                     .items_baseline()
                     .justify_between()
                     .gap_2()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(heading(i18n::t("Your badges", cx)))
-                            .child(small(i18n::t_shared(
-                                "Little steps worth keeping. Collect them at your own pace.",
-                                cx,
-                            ))),
-                    )
+                    .child(heading(i18n::t("Your badges", cx)).min_w_0())
                     .child(small(
                         i18n::tf(
                             "{count} of {total} collected",
@@ -1196,39 +1185,23 @@ impl Render for InsightsView {
                 .child(
                     div()
                         .flex()
-                        .flex_wrap()
                         .items_center()
-                        .justify_between()
-                        .gap_3()
+                        .justify_end()
+                        .gap(px(if narrow { 3. } else { 6. }))
                         .text_xs()
                         .text_color(colors.muted_foreground)
-                        .child(
-                            div()
-                                .min_w_0()
-                                .child(i18n::t("Every conversation adds to your story.", cx)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(if narrow { 3. } else { 6. }))
-                                .child(i18n::t("Less", cx))
-                                .children([0., 0.2, 0.4, 0.6, 0.8].into_iter().map(|alpha| {
-                                    div().size(px(10.)).rounded(radius::XS).bg(if alpha == 0. {
-                                        colors.muted
-                                    } else {
-                                        colors.foreground.opacity(alpha)
-                                    })
-                                }))
-                                .child(more_activity(i18n::current_locale(cx))),
-                        ),
+                        .child(i18n::t("Less", cx))
+                        .children([0., 0.2, 0.4, 0.6, 0.8].into_iter().map(|alpha| {
+                            div().size(px(10.)).rounded(radius::XS).bg(if alpha == 0. {
+                                colors.muted
+                            } else {
+                                colors.foreground.opacity(alpha)
+                            })
+                        }))
+                        .child(more_activity(i18n::current_locale(cx))),
                 ),
         )
         .child(self.badge_collection(&colors, window, cx))
-        .child(small(i18n::t_shared(
-            "Includes imported transcripts. Deleted conversations are excluded.",
-            cx,
-        )))
         .children(self.badge_dialog(window, cx))
     }
 }

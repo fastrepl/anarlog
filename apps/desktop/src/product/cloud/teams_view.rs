@@ -2867,20 +2867,18 @@ impl TeamsView {
                                 .font(crate::ui::theme::heading_font())
                                 .child(i18n::t("Domains", cx)),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .line_height(px(16.))
-                                .text_color(colors.muted_foreground)
-                                .child(i18n::t(
-                                    if caps.sso {
-                                        "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
-                                    } else {
-                                        "Add each email domain your team uses, then verify it with a DNS TXT record."
-                                    },
-                                    cx,
-                                )),
-                        ),
+                        .when(caps.sso, |view| {
+                            view.child(
+                                div()
+                                    .text_xs()
+                                    .line_height(px(16.))
+                                    .text_color(colors.muted_foreground)
+                                    .child(i18n::t(
+                                        "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them.",
+                                        cx,
+                                    )),
+                            )
+                        }),
                 )
                 .child(
                     div()
@@ -3600,13 +3598,6 @@ impl TeamsView {
                 .flex()
                 .flex_col()
                 .gap_6()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .child(note("These rules apply to every member. Sharing changes fail closed on the server.", cx)),
-                )
                 .child(controls::setting_row(
                     allow_link_label.text,
                     None,
@@ -3651,16 +3642,6 @@ impl TeamsView {
                 .flex_col()
                 .gap_3()
                 .child(small("Sharing domain", cx))
-                .child(
-                    div()
-                        .text_xs()
-                        .line_height(px(16.))
-                        .text_color(colors.muted_foreground)
-                        .child(i18n::t(
-                            "Use this domain for links shared from this workspace.",
-                            cx,
-                        )),
-                )
                 .child(
                     div()
                         .h(px(36.))

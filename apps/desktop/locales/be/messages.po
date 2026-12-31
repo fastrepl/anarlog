@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Ключ захаваны"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Ключы застаюцца ў сістэмным сховішчы ключоў і адпраўляюцца непасрэдна пастаўшчыку. Мадэлі з захаванага ключа з’яўляюцца ў спісе выбару мадэлей."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Мадэлі не знойдзены."
 
@@ -129,17 +125,9 @@ msgstr "Наладзіць"
 msgid "Share this folder"
 msgstr "Абагуліць гэту папку"
 
-#: src/product/providers.rs
-msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
-msgstr "Увайдзіце з планам, за які вы ўжо плаціце. Выклікі ўлічваюцца ў лімітах гэтага плана."
-
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Частка аўдыя, магчыма, ужо адпраўлена вашаму пастаўшчыку транскрыбавання, таму Anarlog не адправіць яе зноў, пакуль вы не паўторыце спробу."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Расцягвае змесціва нататак на ўсю шырыню акна, а не падганяе яго пад шырыню панэлі «Пытайцеся пра што заўгодна»."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1455,10 +1443,6 @@ msgid "Company"
 msgstr "Кампанія"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Параўнайце Free, Pro, Team і Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Параўнаць планы"
 
@@ -1523,10 +1507,6 @@ msgstr "Каб дапаўняць кантакты, падключыце CRM: Н
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Падключыце CRM, каб шукаць свае кантакты з Anarlog. Падключэннямі кіруе ваш уліковы запіс Anarlog."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2344,10 +2324,6 @@ msgstr "Калі іншая ўхваленая прылада недаступн
 msgid "Event notifications"
 msgstr "Апавяшчэнні пра падзеі"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Кожная размова дапаўняе вашу гісторыю."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Кожная нататка, для якой зводка створана пасля ўключэння гэтай аўтаматызацыі, захоўваецца тут адным файлам са зводкай і транскрыпцыяй у выбраным фармаце. Anarlog мусіць быць адкрыты."
@@ -2794,10 +2770,6 @@ msgstr "Што дадаць"
 msgid "Include meeting ID"
 msgstr "Дадаць ідэнтыфікатар сустрэчы"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Улічваюцца імпартаваныя транскрыпцыі. Выдаленыя размовы не ўлічваюцца."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Код у радку"
@@ -2939,10 +2911,6 @@ msgstr "Пакінуць праўкі з камп’ютара"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Захоўваць заўсёды"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Аўтаматычна падтрымліваць нататкі ў актуальным стане."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3095,10 +3063,6 @@ msgstr "Пералічы заданні."
 msgid "Listening…"
 msgstr "Слухаю…"
 
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Маленькія крокі, вартыя памяці. Збірайце іх у сваім тэмпе."
-
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Live transcript preview"
@@ -3200,10 +3164,6 @@ msgstr "Зрабі зводку карацейшай."
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage billing"
 msgstr "Кіраваць аплатай"
-
-#: src/settings/general/billing.tsx
-msgid "Manage or cancel your subscription in the billing portal."
-msgstr "Кіруйце падпіскай або скасуйце яе на партале аплаты."
 
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4284,10 +4244,6 @@ msgstr "атрымана"
 msgid "Recent"
 msgstr "Нядаўнія"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Нядаўнія запісы CloudSync з журнала праграмы."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -4925,10 +4881,6 @@ msgstr "Абагульце адзін элемент з госцем або да
 msgid "Share usage data"
 msgstr "Адпраўляць даныя аб выкарыстанні"
 
-#: src/settings/general/billing.tsx
-msgid "Shared across cloud sync and your workspaces."
-msgstr "Агульныя для воблачнай сінхранізацыі і вашых працоўных прастор."
-
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Абагуленая спасылка · Толькі прагляд"
@@ -5529,10 +5481,6 @@ msgstr "Узяць палепшаную нататку з рашэннямі і 
 msgid "Talk to sales"
 msgstr "Звязацца з аддзелам продажу"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Навучыце агентаў для праграмавання, калі і як карыстацца CLI і MCP ад Anarlog"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Каманда"
@@ -5603,10 +5551,6 @@ msgstr "Не ўдалося спампаваць абнаўленне"
 msgid "Theme"
 msgstr "Тэма"
 
-#: src/settings/team/index.tsx
-msgid "These rules apply to every member. Sharing changes fail closed on the server."
-msgstr "Гэтыя правілы дзейнічаюць для кожнага ўдзельніка. Калі сервер не можа праверыць змену доступу, ён яе адхіляе."
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
 msgstr "Гэты чалавек ужо мае іншы абагулены элемент. Запрасіце яго ў каманду, каб адкрыць папкі, шаблоны і аўтаматызацыі."
@@ -5664,10 +5608,6 @@ msgstr "Задача"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Часавы пояс"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Парада: дадавайце імёны калег, абрэвіятуры, карпаратыўны жаргон і назвы прадуктаў."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -6006,10 +5946,6 @@ msgstr "Узяць заданні сустрэчы і заданні са зво
 msgid "Use the other version"
 msgstr "Выкарыстаць іншую версію"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Выкарыстоўваць гэты дамен для спасылак з гэтай працоўнай прасторы."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Выкарыстаць гэту назву"
@@ -6025,14 +5961,6 @@ msgstr "Каб праглядзець, скарыстайцеся распазн
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Выкарыстаць працоўную пошту"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Выкарыстоўваецца для дыктоўкі і сустрэч."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Выкарыстоўваецца для зводак і чата."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -8043,10 +7971,6 @@ msgid "Domains"
 msgstr "Дамены"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Дадайце кожны дамен эл. пошты, якім карыстаецца каманда, а потым пацвердзіце яго запісам DNS TXT."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Дадайце кожны дамен эл. пошты, якім карыстаецца каманда, а потым пацвердзіце яго запісам DNS TXT. На плане Enterprise новыя карыстальнікі з пацверджанага дамена таксама далучаюцца да гэтай каманды, і на іх распаўсюджваецца параметр «Патрабаваць SSO»."
 
@@ -8564,10 +8488,6 @@ msgstr "Выйсці з Anarlog"
 #: src/product/pages.rs
 msgid "Languages"
 msgstr "Мовы"
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Яно ўсталюецца, калі вы наступным разам адкрыеце Anarlog."
 
 #: src/product/pages.rs
 msgid "Select sound"

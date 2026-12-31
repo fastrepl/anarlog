@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Kľúč uložený"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Kľúče zostávajú v systémovom úložisku kľúčov a odosielajú sa priamo poskytovateľovi. Modely z uloženého kľúča sa zobrazia vo výbere modelov."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Nenašli sa žiadne modely."
 
@@ -129,17 +125,9 @@ msgstr "Nastaviť"
 msgid "Share this folder"
 msgstr "Zdieľať tento priečinok"
 
-#: src/product/providers.rs
-msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
-msgstr "Prihláste sa pomocou plánu, ktorý už platíte. Volania sa započítavajú do jeho limitov."
-
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Časť zvuku už mohla byť odoslaná vášmu poskytovateľovi prepisu, preto ju Anarlog znova neodošle, kým to neskúsite znova."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Roztiahne obsah poznámok na celú šírku okna namiesto toho, aby ho prispôsobil šírke lišty „Opýtajte sa na čokoľvek“."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1455,10 +1443,6 @@ msgid "Company"
 msgstr "Spoločnosť"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Porovnajte plány Free, Pro, Team a Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Porovnať plány"
 
@@ -1523,10 +1507,6 @@ msgstr "Na dopĺňanie údajov kontaktov pripojte CRM v časti Nastavenia › In
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Pripojte CRM a vyhľadávajte svoje kontakty priamo v aplikácii Anarlog. Pripojenia sa spravujú cez váš účet Anarlog."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2344,10 +2324,6 @@ msgstr "Ak nie je dostupné iné schválené zariadenie, zadajte uložený obnov
 msgid "Event notifications"
 msgstr "Upozornenia na udalosti"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Každá konverzácia dopĺňa váš príbeh."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Každá poznámka zhrnutá po zapnutí tejto automatizácie sa sem uloží ako jeden súbor so súhrnom a prepisom vo vybranom formáte. Anarlog musí byť otvorený."
@@ -2794,10 +2770,6 @@ msgstr "Zahrnúť"
 msgid "Include meeting ID"
 msgstr "Zahrnúť ID stretnutia"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Zahŕňa importované prepisy. Vymazané konverzácie sa nezapočítavajú."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Kód v texte"
@@ -2939,10 +2911,6 @@ msgstr "Ponechať úpravy z počítača"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Uchovávať navždy"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Udržiavajte poznámky automaticky aktuálne."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3095,10 +3063,6 @@ msgstr "Vypísať úlohy."
 msgid "Listening…"
 msgstr "Počúva sa…"
 
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Malé kroky, ktoré stojí za to si uchovať. Zbierajte ich svojím tempom."
-
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Live transcript preview"
@@ -3200,10 +3164,6 @@ msgstr "Skrátiť súhrn."
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage billing"
 msgstr "Spravovať fakturáciu"
-
-#: src/settings/general/billing.tsx
-msgid "Manage or cancel your subscription in the billing portal."
-msgstr "Predplatné môžete spravovať alebo zrušiť na fakturačnom portáli."
 
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4236,10 +4196,6 @@ msgstr "prijaté"
 msgid "Recent"
 msgstr "Nedávne"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Najnovšie záznamy CloudSync z denníka aplikácie."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -4877,10 +4833,6 @@ msgstr "Zdieľajte jednu položku s hosťom alebo ju pridajte do Tímu pre všet
 msgid "Share usage data"
 msgstr "Zdieľať údaje o používaní"
 
-#: src/settings/general/billing.tsx
-msgid "Shared across cloud sync and your workspaces."
-msgstr "Spoločné pre synchronizáciu s cloudom a vaše pracovné priestory."
-
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Zdieľaný odkaz · Len zobrazenie"
@@ -5481,10 +5433,6 @@ msgstr "Vezme vylepšenú poznámku s rozhodnutiami a nadväzujúcimi krokmi."
 msgid "Talk to sales"
 msgstr "Kontaktovať obchodný tím"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Naučte programovacích agentov, kedy a ako používať CLI a MCP aplikácie Anarlog"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Tím"
@@ -5555,10 +5503,6 @@ msgstr "Aktualizáciu sa nepodarilo stiahnuť"
 msgid "Theme"
 msgstr "Motív"
 
-#: src/settings/team/index.tsx
-msgid "These rules apply to every member. Sharing changes fail closed on the server."
-msgstr "Tieto pravidlá platia pre všetkých členov. Zmeny zdieľania, ktoré nemožno overiť, server odmietne."
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
 msgstr "Už má inú zdieľanú položku. Pozvite ho do svojho Tímu, aby získal priečinky, šablóny a automatizácie."
@@ -5616,10 +5560,6 @@ msgstr "Úlohy"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Časové pásmo"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Tip: Pridajte mená kolegov, skratky, firemný žargón a názvy produktov."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5958,10 +5898,6 @@ msgstr "Použije úlohy zo stretnutia a zo súhrnu."
 msgid "Use the other version"
 msgstr "Použiť druhú verziu"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Používať túto doménu pre odkazy zdieľané z tohto pracovného priestoru."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Použiť tento názov"
@@ -5977,14 +5913,6 @@ msgstr "Na zobrazenie použite rozpoznávanie tváre Windows Hello, PIN alebo he
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Použiť pracovný e-mail"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Používa sa na diktovanie a stretnutia."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Používa sa na súhrny a chat."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6465,10 +6393,6 @@ msgstr "Skutočná veľkosť"
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "Pridať doménu"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Pridajte všetky e-mailové domény, ktoré váš tím používa, a overte ich záznamom DNS TXT."
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
@@ -8705,10 +8629,6 @@ msgstr "Neplatné argumenty nástroja."
 #: src/meeting/model.rs
 msgid "Invalid transcript word; original data preserved."
 msgstr "Neplatné slovo v prepise; pôvodné údaje zostali zachované."
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Nainštaluje sa pri ďalšom otvorení aplikácie Anarlog."
 
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."

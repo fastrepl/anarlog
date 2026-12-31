@@ -42,10 +42,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} 설치 준비 완료",
             ),
-            (
-                "It installs the next time you open Anarlog.",
-                "다음에 Anarlog를 열 때 설치됩니다.",
-            ),
             ("Updated to Anarlog {0}", "Anarlog {0}(으)로 업데이트됨"),
             ("What's new", "새로운 기능"),
             ("Later", "나중에"),
@@ -265,10 +261,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} をインストールする準備ができました",
-            ),
-            (
-                "It installs the next time you open Anarlog.",
-                "次に Anarlog を開いたときにインストールされます。",
             ),
             (
                 "Updated to Anarlog {0}",
@@ -498,10 +490,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} está listo para instalarse",
-            ),
-            (
-                "It installs the next time you open Anarlog.",
-                "Se instalará la próxima vez que abras Anarlog.",
             ),
             ("Updated to Anarlog {0}", "Actualizado a Anarlog {0}"),
             ("What's new", "Novedades"),
@@ -737,10 +725,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} est prêt à être installé",
-            ),
-            (
-                "It installs the next time you open Anarlog.",
-                "La mise à jour s'installera à la prochaine ouverture d'Anarlog.",
             ),
             ("Updated to Anarlog {0}", "Mis à jour vers Anarlog {0}"),
             ("What's new", "Nouveautés"),
@@ -980,10 +964,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} ist bereit zur Installation",
             ),
-            (
-                "It installs the next time you open Anarlog.",
-                "Wird beim nächsten Öffnen von Anarlog installiert.",
-            ),
             ("Updated to Anarlog {0}", "Auf Anarlog {0} aktualisiert"),
             ("What's new", "Neuigkeiten"),
             ("Later", "Später"),
@@ -1209,10 +1189,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} 已准备好安装",
             ),
-            (
-                "It installs the next time you open Anarlog.",
-                "下次打开 Anarlog 时将自动安装。",
-            ),
             ("Updated to Anarlog {0}", "已更新到 Anarlog {0}"),
             ("What's new", "新功能"),
             ("Later", "稍后"),
@@ -1427,10 +1403,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Anarlog {0} is ready to install",
                 "O Anarlog {0} está pronto para instalar",
-            ),
-            (
-                "It installs the next time you open Anarlog.",
-                "Será instalado na próxima vez que você abrir o Anarlog.",
             ),
             ("Updated to Anarlog {0}", "Atualizado para o Anarlog {0}"),
             ("What's new", "Novidades"),
@@ -1666,10 +1638,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} è pronto per l'installazione",
-            ),
-            (
-                "It installs the next time you open Anarlog.",
-                "Verrà installato alla prossima apertura di Anarlog.",
             ),
             ("Updated to Anarlog {0}", "Aggiornato ad Anarlog {0}"),
             ("What's new", "Novità"),
@@ -1918,10 +1886,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} готов к установке",
             ),
-            (
-                "It installs the next time you open Anarlog.",
-                "Обновление установится при следующем запуске Anarlog.",
-            ),
             ("Updated to Anarlog {0}", "Anarlog обновлён до версии {0}"),
             ("What's new", "Что нового"),
             ("Later", "Позже"),
@@ -2119,10 +2083,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("A recording is in progress", "Идёт запись"),
             ("Add domain", "Добавить домен"),
-            (
-                "Add each email domain your team uses, then verify it with a DNS TXT record.",
-                "Добавьте все почтовые домены команды и подтвердите каждый из них с помощью TXT-записи в DNS.",
-            ),
             (
                 "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them.",
                 "Добавьте все почтовые домены команды и подтвердите каждый из них с помощью TXT-записи в DNS. На тарифе Enterprise новые пользователи с почтой в подтверждённом домене также вступают в эту команду при регистрации. На них распространяется требование входа через SSO.",
@@ -2356,10 +2316,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} جاهز للتثبيت",
             ),
-            (
-                "It installs the next time you open Anarlog.",
-                "سيتم التثبيت في المرة القادمة التي تفتح فيها Anarlog.",
-            ),
             ("Updated to Anarlog {0}", "تم التحديث إلى Anarlog {0}"),
             ("What's new", "ما الجديد"),
             ("Later", "لاحقًا"),
@@ -2585,10 +2541,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} is klaar om te installeren",
-            ),
-            (
-                "It installs the next time you open Anarlog.",
-                "Wordt geïnstalleerd wanneer je Anarlog de volgende keer opent.",
             ),
             ("Updated to Anarlog {0}", "Bijgewerkt naar Anarlog {0}"),
             ("What's new", "Wat is er nieuw"),
@@ -2818,10 +2770,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} jest gotowy do instalacji",
-            ),
-            (
-                "It installs the next time you open Anarlog.",
-                "Zainstaluje się przy następnym uruchomieniu Anarlog.",
             ),
             ("Updated to Anarlog {0}", "Zaktualizowano do Anarlog {0}"),
             ("What's new", "Co nowego"),
@@ -3054,10 +3002,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} yüklenmeye hazır",
-            ),
-            (
-                "It installs the next time you open Anarlog.",
-                "Anarlog'u bir sonraki açışınızda yüklenecek.",
             ),
             ("Updated to Anarlog {0}", "Anarlog {0} sürümüne güncellendi"),
             ("What's new", "Yenilikler"),
@@ -3294,10 +3238,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} đã sẵn sàng để cài đặt",
             ),
-            (
-                "It installs the next time you open Anarlog.",
-                "Bản cập nhật sẽ được cài vào lần tới bạn mở Anarlog.",
-            ),
             ("Updated to Anarlog {0}", "Đã cập nhật lên Anarlog {0}"),
             ("What's new", "Có gì mới"),
             ("Later", "Để sau"),
@@ -3533,10 +3473,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} är redo att installeras",
             ),
-            (
-                "It installs the next time you open Anarlog.",
-                "Installeras nästa gång du öppnar Anarlog.",
-            ),
             ("Updated to Anarlog {0}", "Uppdaterad till Anarlog {0}"),
             ("What's new", "Nyheter"),
             ("Later", "Senare"),
@@ -3769,10 +3705,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} готовий до встановлення",
             ),
-            (
-                "It installs the next time you open Anarlog.",
-                "Оновлення встановиться під час наступного запуску Anarlog.",
-            ),
             ("Updated to Anarlog {0}", "Anarlog оновлено до версії {0}"),
             ("What's new", "Що нового"),
             ("Later", "Пізніше"),
@@ -3996,10 +3928,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} siap dipasang",
             ),
-            (
-                "It installs the next time you open Anarlog.",
-                "Akan dipasang saat Anda membuka Anarlog berikutnya.",
-            ),
             ("Updated to Anarlog {0}", "Diperbarui ke Anarlog {0}"),
             ("What's new", "Yang baru"),
             ("Later", "Nanti"),
@@ -4220,10 +4148,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "เมื่ออัปเดตพร้อมแล้ว Anarlog จะรีสตาร์ทหลังนับถอยหลัง 30 วินาทีซึ่งคุณยกเลิกได้ และจะรอให้การประชุมจบก่อน",
             ),
             ("Anarlog {0} is ready to install", "Anarlog {0} พร้อมติดตั้งแล้ว"),
-            (
-                "It installs the next time you open Anarlog.",
-                "จะติดตั้งเมื่อคุณเปิด Anarlog ครั้งถัดไป",
-            ),
             ("Updated to Anarlog {0}", "อัปเดตเป็น Anarlog {0} แล้ว"),
             ("What's new", "มีอะไรใหม่"),
             ("Later", "ภายหลัง"),
@@ -4446,10 +4370,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} इंस्टॉल करने के लिए तैयार है",
-            ),
-            (
-                "It installs the next time you open Anarlog.",
-                "अगली बार Anarlog खोलने पर यह इंस्टॉल हो जाएगा।",
             ),
             ("Updated to Anarlog {0}", "Anarlog {0} में अपडेट किया गया"),
             ("What's new", "नया क्या है"),

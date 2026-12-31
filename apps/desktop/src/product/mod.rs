@@ -1419,7 +1419,6 @@ impl ProductPane {
             .when_some(
                 navigation::AiPage::of(self.active).filter(|_| self.service.is_none()),
                 |view, page| {
-                    let subtitle = crate::i18n::t_resolved(page.subtitle(), cx);
                     let local_models = self
                         .local_models
                         .as_ref()
@@ -1449,10 +1448,7 @@ impl ProductPane {
                             .children(self.providers.get(1).cloned())
                             .children(local_models),
                     };
-                    view.child(
-                        controls::description(subtitle.text, colors).a11y_language(subtitle.locale),
-                    )
-                    .child(content)
+                    view.child(content)
                 },
             )
     }
@@ -1465,15 +1461,13 @@ impl ProductPane {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let page = navigation::AiPage::of(self.active)
-            .filter(|_| self.add_model && self.service.is_none())?;
+        navigation::AiPage::of(self.active).filter(|_| self.add_model && self.service.is_none())?;
         let models = self
             .local_models
             .as_ref()
             .map(|(view, _)| view.read(cx).addable_models())
             .unwrap_or_default();
         let title = crate::i18n::t_resolved("Add model", cx);
-        let subtitle = crate::i18n::t_resolved(page.subtitle(), cx);
         let cancel = crate::i18n::t_resolved("Cancel", cx);
         let group = |label: &'static str, cx: &mut Context<Self>| {
             div()
@@ -1530,19 +1524,10 @@ impl ProductPane {
             .a11y_dialog_language(title.text, title.locale)
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .line_height(px(20.))
-                            .font(crate::ui::theme::heading_font())
-                            .child(title.text),
-                    )
-                    .child(
-                        controls::description(subtitle.text, colors).a11y_language(subtitle.locale),
-                    ),
+                    .text_size(px(13.))
+                    .line_height(px(20.))
+                    .font(crate::ui::theme::heading_font())
+                    .child(title.text),
             )
             .child(
                 div()

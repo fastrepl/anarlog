@@ -1283,10 +1283,6 @@ msgid "Company"
 msgstr "Empresa"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Compara Free, Pro, Team e Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Comparar plans"
 
@@ -1347,10 +1343,6 @@ msgstr "Conectar un CRM"
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Conecta un CRM para buscar os teus contactos desde Anarlog. As conexións xestiónanse coa túa conta de Anarlog."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2160,10 +2152,6 @@ msgstr "Introduce a chave de recuperación gardada cando non haxa outro disposit
 msgid "Event notifications"
 msgstr "Notificacións de eventos"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Cada conversa suma á túa historia."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Cada nota que se resuma despois de activar esta automatización gárdase aquí como un só ficheiro, co seu resumo e a súa transcrición no formato seleccionado. Anarlog ten que estar aberto."
@@ -2610,10 +2598,6 @@ msgstr "Incluír"
 msgid "Include meeting ID"
 msgstr "Incluír o ID da reunión"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Inclúe as transcricións importadas. As conversas eliminadas non se inclúen."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Código en liña"
@@ -2753,10 +2737,6 @@ msgid "Keep forever"
 msgstr "Conservar para sempre"
 
 #: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Mantén as notas ao día automaticamente."
-
-#: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
 msgstr "Mantén as notas cifradas e sincronizadas en todos os teus dispositivos."
 
@@ -2885,10 +2865,6 @@ msgstr "Enumerar as tarefas pendentes."
 msgid "Listening…"
 msgstr "Escoitando…"
 
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Pequenos pasos que paga a pena gardar. Colecciónaos ao teu ritmo."
-
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Live transcript preview"
@@ -2990,10 +2966,6 @@ msgstr "Facer o resumo máis curto."
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage billing"
 msgstr "Xestionar a facturación"
-
-#: src/settings/general/billing.tsx
-msgid "Manage or cancel your subscription in the billing portal."
-msgstr "Xestiona ou cancela a túa subscrición no portal de facturación."
 
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4025,10 +3997,6 @@ msgstr "recibida"
 msgid "Recent"
 msgstr "Recentes"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Entradas recentes de CloudSync do rexistro da aplicación."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -4642,10 +4610,6 @@ msgstr "Comparte un elemento cun convidado ou engádeo a un equipo para comparti
 msgid "Share usage data"
 msgstr "Compartir datos de uso"
 
-#: src/settings/general/billing.tsx
-msgid "Shared across cloud sync and your workspaces."
-msgstr "Compartidos entre a sincronización na nube e os teus espazos de traballo."
-
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Ligazón compartida · Só lectura"
@@ -5202,10 +5166,6 @@ msgstr "Usar a nota mellorada con decisións e seguimentos."
 msgid "Talk to sales"
 msgstr "Falar co equipo de vendas"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Ensina os axentes de programación cando e como usar a CLI e o MCP de Anarlog"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Equipo"
@@ -5276,10 +5236,6 @@ msgstr "Fallou a descarga da actualización"
 msgid "Theme"
 msgstr "Tema"
 
-#: src/settings/team/index.tsx
-msgid "These rules apply to every member. Sharing changes fail closed on the server."
-msgstr "Estas regras aplícanse a todos os membros. Se o servidor non pode comprobar un cambio de uso compartido, bloquéao."
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
 msgstr "Xa ten outro elemento compartido. Convida esta persoa ao teu equipo para compartir cartafoles, modelos de resumo e automatizacións."
@@ -5337,10 +5293,6 @@ msgstr "Tícket"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Fuso horario"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Consello: engade nomes de compañeiros, siglas, xerga da empresa e termos de produtos."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5670,10 +5622,6 @@ msgstr "Usar as tarefas pendentes da reunión e as do resumo."
 #: src/session/components/note-conflict-banner.tsx
 msgid "Use the other version"
 msgstr "Usar a outra versión"
-
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Usa este dominio nas ligazóns compartidas desde este espazo de traballo."
 
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
@@ -8463,10 +8411,6 @@ msgid "Domains"
 msgstr "Dominios"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Engade cada dominio de correo que usa o teu equipo e verifícao cun rexistro TXT de DNS."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Engade cada dominio de correo que usa o teu equipo e verifícao cun rexistro TXT de DNS. En Enterprise, as persoas que se rexistren cun dominio verificado tamén se unen a este equipo e aplícaselles Esixir SSO."
 
@@ -8915,14 +8859,6 @@ msgid "Todo"
 msgstr "Tarefas pendentes"
 
 #: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Úsase para o ditado e as reunións."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Úsase para os resumos e o chat."
-
-#: src/product/navigation.rs
 msgid "Voice"
 msgstr "Voz"
 
@@ -9057,10 +8993,6 @@ msgstr "Idiomas"
 #: src/product/pages.rs
 msgid "Other languages in your meetings"
 msgstr "Outros idiomas das túas reunións"
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Instálase a próxima vez que abras Anarlog."
 
 #: src/product/pages.rs
 msgid "Allow notifications"
@@ -9455,10 +9387,6 @@ msgid "API keys"
 msgstr "Chaves de API"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "As chaves quedan no chaveiro do sistema e envíanse directamente ao provedor. Os modelos dunha chave gardada aparecen no selector de modelos."
-
-#: src/product/providers.rs
 msgid "Subscriptions"
 msgstr "Subscricións"
 
@@ -9466,17 +9394,9 @@ msgstr "Subscricións"
 msgid "Transcription stopped"
 msgstr "A transcrición detívose"
 
-#: src/product/providers.rs
-msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
-msgstr "Inicia sesión cun plan que xa pagas. As solicitudes contan para os límites dese plan."
-
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "É posible que parte do audio xa se enviase ao teu provedor de transcrición, así que Anarlog non a volverá enviar a menos que o tentes de novo."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Estende o contido das notas a toda a largura da xanela no canto de axustalo á largura da barra “Pregunta o que queiras”."
 
 #: src/product/settings.rs
 msgid "This device preference also has a synced row. Resolve its ownership before saving."

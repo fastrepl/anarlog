@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Sleutel opgeslagen"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Sleutels blijven in de sleutelopslag van het systeem en gaan rechtstreeks naar de provider. Modellen van een opgeslagen sleutel verschijnen in de modelkiezer."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Geen modellen gevonden."
 
@@ -129,17 +125,9 @@ msgstr "Instellen"
 msgid "Share this folder"
 msgstr "Deze map delen"
 
-#: src/product/providers.rs
-msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
-msgstr "Log in met een abonnement waarvoor je al betaalt. Aanroepen tellen mee voor de limieten van dat abonnement."
-
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Er is mogelijk al audio naar je transcriptieprovider verzonden, dus Anarlog verzendt die audio niet opnieuw, tenzij je het opnieuw probeert."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Rekt de inhoud van notities uit over de volledige breedte van het venster in plaats van de breedte van de balk ‘Vraag wat je wilt’ aan te houden."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1463,10 +1451,6 @@ msgid "Company"
 msgstr "Bedrijf"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Vergelijk Free, Pro, Team en Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Abonnementen vergelijken"
 
@@ -1531,10 +1515,6 @@ msgstr "Verbind een CRM via Instellingen › Integraties › CRM om contacten aa
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Verbind een CRM om je contacten vanuit Anarlog op te zoeken. Verbindingen worden beheerd via je Anarlog-account."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2356,10 +2336,6 @@ msgstr "Voer je opgeslagen herstelsleutel in als er geen ander goedgekeurd appar
 msgid "Event notifications"
 msgstr "Afspraakmeldingen"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Elk gesprek voegt iets toe aan je verhaal."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Elke notitie die na het inschakelen van deze automatisering wordt samengevat, wordt hier opgeslagen als één bestand met de samenvatting en het transcript in de geselecteerde indeling. Anarlog moet geopend zijn."
@@ -2818,10 +2794,6 @@ msgstr "Inclusief"
 msgid "Include meeting ID"
 msgstr "Inclusief vergader-ID"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Inclusief geïmporteerde transcripten. Verwijderde gesprekken tellen niet mee."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Inlinecode"
@@ -2963,10 +2935,6 @@ msgstr "Desktopwijzigingen behouden"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Altijd bewaren"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Houd notities automatisch up-to-date."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3123,10 +3091,6 @@ msgstr "Geef de actiepunten."
 msgid "Listening…"
 msgstr "Luisteren…"
 
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Kleine stappen die het bewaren waard zijn. Verzamel ze in je eigen tempo."
-
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Live transcript preview"
@@ -3228,10 +3192,6 @@ msgstr "Maak de samenvatting korter."
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage billing"
 msgstr "Facturering beheren"
-
-#: src/settings/general/billing.tsx
-msgid "Manage or cancel your subscription in the billing portal."
-msgstr "Beheer je abonnement of zeg het op in het factureringsportaal."
 
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4268,10 +4228,6 @@ msgstr "ontvangen"
 msgid "Recent"
 msgstr "Recent"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Recente CloudSync-vermeldingen uit het applogboek."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -4909,10 +4865,6 @@ msgstr "Deel één item met een gast of voeg het toe aan een team voor iedereen.
 msgid "Share usage data"
 msgstr "Gebruiksgegevens delen"
 
-#: src/settings/general/billing.tsx
-msgid "Shared across cloud sync and your workspaces."
-msgstr "Gedeeld tussen cloudsynchronisatie en je werkruimtes."
-
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Gedeelde link · Alleen bekijken"
@@ -5520,10 +5472,6 @@ msgstr "Gebruikt de verrijkte notitie met beslissingen en vervolgacties."
 msgid "Talk to sales"
 msgstr "Contact met sales"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Leer coding agents wanneer en hoe ze de Anarlog CLI en MCP gebruiken"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Team"
@@ -5594,10 +5542,6 @@ msgstr "Downloaden van de update is mislukt"
 msgid "Theme"
 msgstr "Thema"
 
-#: src/settings/team/index.tsx
-msgid "These rules apply to every member. Sharing changes fail closed on the server."
-msgstr "Deze regels gelden voor elk lid. Bij fouten worden wijzigingen in het delen door de server geweigerd."
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
 msgstr "Deze gast heeft al een ander gedeeld item. Nodig de gast uit voor je team voor mappen, sjablonen en automatiseringen."
@@ -5655,10 +5599,6 @@ msgstr "Ticket"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Tijdzone"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Tip: voeg namen van teamleden, afkortingen, bedrijfsjargon en producttermen toe."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5989,10 +5929,6 @@ msgstr "Gebruikt de actiepunten van de vergadering en de taken uit de samenvatti
 msgid "Use the other version"
 msgstr "De andere versie gebruiken"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Gebruik dit domein voor links die vanuit deze werkruimte worden gedeeld."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Deze titel gebruiken"
@@ -6008,14 +5944,6 @@ msgstr "Gebruik gezichtsherkenning van Windows Hello, je pincode of je wachtwoor
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Werkmailadres gebruiken"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Gebruikt voor dicteren en vergaderingen."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Gebruikt voor samenvattingen en chat."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -7383,10 +7311,6 @@ msgid "Domains"
 msgstr "Domeinen"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Voeg elk e-maildomein toe dat je team gebruikt en verifieer het met een DNS-TXT-record."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Voeg elk e-maildomein toe dat je team gebruikt en verifieer het met een DNS-TXT-record. Met Enterprise worden mensen die zich voor het eerst aanmelden op een geverifieerd domein ook lid van dit team en geldt ‘SSO verplichten’ voor hen."
 
@@ -8088,10 +8012,6 @@ msgid "Languages"
 msgstr "Talen"
 
 #: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Wordt geïnstalleerd wanneer je Anarlog de volgende keer opent."
-
-#: src/product/pages.rs
 msgid "Select sound"
 msgstr "Geluid selecteren"
 
@@ -8531,10 +8451,6 @@ msgstr "Modelproviders"
 #: src/product/providers.rs
 msgid "Reasoning effort saved."
 msgstr "Redeneerniveau opgeslagen."
-
-#: src/product/providers.rs
-msgid "Picking a model downloads it. Downloaded models are listed under On-device models."
-msgstr "Als je een model kiest, wordt het gedownload. Gedownloade modellen staan bij Modellen op het apparaat."
 
 #: src/product/providers/antigravity.rs
 msgid "Uses the Gemini models in your Google AI plan through Google's own Antigravity agent, signed in with your Google account. Summaries and chat send the note's transcript and your messages to Google. Google's Antigravity terms let Google use what you send to improve its products, with human reviewers, and ask you not to send confidential information."

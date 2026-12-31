@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "გასაღები შენახულია"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "გასაღებები სისტემის გასაღებების საცავში ინახება და პირდაპირ პროვაიდერს ეგზავნება. შენახული გასაღების მოდელები მოდელების სიაში გამოჩნდება."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "მოდელები ვერ მოიძებნა."
 
@@ -129,17 +125,9 @@ msgstr "დაყენება"
 msgid "Share this folder"
 msgstr "ამ საქაღალდის გაზიარება"
 
-#: src/product/providers.rs
-msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
-msgstr "შედით გეგმით, რომელშიც უკვე იხდით. გამოძახებები ამ გეგმის ლიმიტებში ითვლება."
-
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "აუდიოს ნაწილი შესაძლოა უკვე გაგზავნილი იყოს თქვენს ტრანსკრიფციის პროვაიდერთან, ამიტომ Anarlog მას ხელახლა არ გაგზავნის, თუ თქვენ ხელახლა არ სცდით."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "ჩანიშვნების შინაარსს ფანჯრის მთელ სიგანეზე შლის და არა „იკითხეთ ნებისმიერი რამ“ ზოლის სიგანეზე."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1455,10 +1443,6 @@ msgid "Company"
 msgstr "კომპანია"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "შეადარეთ Free, Pro, Team და Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "გეგმების შედარება"
 
@@ -1523,10 +1507,6 @@ msgstr "კონტაქტების შესავსებად და�
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "დააკავშირეთ CRM, რომ კონტაქტები Anarlog-იდან მოძებნოთ. კავშირები თქვენი Anarlog ანგარიშით იმართება."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2344,10 +2324,6 @@ msgstr "შეიყვანეთ შენახული აღდგენ�
 msgid "Event notifications"
 msgstr "ღონისძიებების შეტყობინებები"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "ყოველი საუბარი თქვენს ისტორიას ემატება."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "ამ ავტომატიზაციის ჩართვის შემდეგ შეჯამებული ყველა ჩანიშვნა აქ ინახება ერთ ფაილად, შეჯამებითა და ტრანსკრიპტით, არჩეულ ფორმატში. Anarlog გახსნილი უნდა იყოს."
@@ -2794,10 +2770,6 @@ msgstr "რა დაერთოს"
 msgid "Include meeting ID"
 msgstr "შეხვედრის ID-ის დართვა"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "მოიცავს იმპორტირებულ ტრანსკრიპტებს. წაშლილი საუბრები არ ითვლება."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "კოდი სტრიქონში"
@@ -2939,10 +2911,6 @@ msgstr "დესკტოპის ცვლილებების შენ�
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "სამუდამოდ შენახვა"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "ჩანიშვნები ავტომატურად განახლდება."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3095,10 +3063,6 @@ msgstr "სამოქმედო პუნქტების ჩამონ�
 msgid "Listening…"
 msgstr "ისმენს…"
 
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "პატარა ნაბიჯები, რომელთა შენახვაც ღირს. შეაგროვეთ თქვენი ტემპით."
-
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Live transcript preview"
@@ -3200,10 +3164,6 @@ msgstr "შეჯამების შემოკლება."
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage billing"
 msgstr "გადახდების მართვა"
-
-#: src/settings/general/billing.tsx
-msgid "Manage or cancel your subscription in the billing portal."
-msgstr "მართეთ ან გააუქმეთ გამოწერა გადახდების პორტალში."
 
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4284,10 +4244,6 @@ msgstr "მიღებული"
 msgid "Recent"
 msgstr "ბოლო"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "CloudSync-ის ბოლო ჩანაწერები აპის ჟურნალიდან."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -4925,10 +4881,6 @@ msgstr "გაუზიარეთ ერთი ელემენტი სტ
 msgid "Share usage data"
 msgstr "გამოყენების მონაცემების გაზიარება"
 
-#: src/settings/general/billing.tsx
-msgid "Shared across cloud sync and your workspaces."
-msgstr "საერთოა ღრუბლოვანი სინქრონიზაციისა და თქვენი სამუშაო სივრცეებისთვის."
-
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "გაზიარების ბმული · მხოლოდ ნახვა"
@@ -5529,10 +5481,6 @@ msgstr "გადაწყვეტილებებითა და შემ�
 msgid "Talk to sales"
 msgstr "გაყიდვების გუნდთან დაკავშირება"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "ასწავლეთ კოდირების აგენტებს, როდის და როგორ გამოიყენონ Anarlog-ის CLI და MCP"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "გუნდი"
@@ -5603,10 +5551,6 @@ msgstr "განახლება ვერ ჩამოიტვირთა"
 msgid "Theme"
 msgstr "თემა"
 
-#: src/settings/team/index.tsx
-msgid "These rules apply to every member. Sharing changes fail closed on the server."
-msgstr "ეს წესები ყველა წევრზე ვრცელდება. თუ სერვერი წესებს ვერ შეამოწმებს, გაზიარების ცვლილებები იბლოკება."
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
 msgstr "მას უკვე სხვა გაზიარებული ელემენტი აქვს. საქაღალდეებისთვის, შაბლონებისა და ავტომატიზაციებისთვის მოიწვიეთ თქვენს გუნდში."
@@ -5664,10 +5608,6 @@ msgstr "თიქეთი"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "სასაათო სარტყელი"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "რჩევა: დაამატეთ თანაგუნდელების სახელები, აბრევიატურები, კომპანიის ჟარგონი და პროდუქტის ტერმინები."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -6006,10 +5946,6 @@ msgstr "შეხვედრის სამოქმედო პუნქტ�
 msgid "Use the other version"
 msgstr "მეორე ვერსიის გამოყენება"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "გამოიყენეთ ეს დომენი ამ სამუშაო სივრციდან გაზიარებული ბმულებისთვის."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "ამ სათაურის გამოყენება"
@@ -6025,14 +5961,6 @@ msgstr "სანახავად გამოიყენეთ Windows Hello
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "სამსახურის ელფოსტის გამოყენება"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "გამოიყენება კარნახისა და შეხვედრებისთვის."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "გამოიყენება შეჯამებებისა და ჩატისთვის."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6520,10 +6448,6 @@ msgstr "რეალური ზომა"
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "დომენის დამატება"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "დაამატეთ თქვენი გუნდის ელფოსტის ყველა დომენი და დაადასტურეთ DNS-ის TXT ჩანაწერით."
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
@@ -8879,10 +8803,6 @@ msgstr "ინსტრუმენტის არასწორი არგ�
 #: src/meeting/model.rs
 msgid "Invalid transcript word; original data preserved."
 msgstr "ტრანსკრიპტის არასწორი სიტყვა; თავდაპირველი მონაცემები შენარჩუნებულია."
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "ის Anarlog-ის შემდეგ გახსნაზე დაინსტალირდება."
 
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."

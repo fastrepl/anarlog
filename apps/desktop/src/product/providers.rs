@@ -7036,21 +7036,6 @@ impl Render for ProviderView {
             Vec::new()
         };
         let no_match = !query.is_empty() && key_rows.is_empty() && subscription_rows.is_empty();
-        let section = |title: &'static str,
-                       detail: Option<&'static str>,
-                       cx: &mut Context<Self>| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(heading(crate::i18n::t_resolved(title, cx)))
-                .when_some(detail, |view, detail| {
-                    let detail = crate::i18n::t_resolved(detail, cx);
-                    view.child(
-                        controls::description(detail.text, &colors).a11y_language(detail.locale),
-                    )
-                })
-        };
         div()
             .flex()
             .flex_col()
@@ -7072,7 +7057,7 @@ impl Render for ProviderView {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(section("Model", None, cx))
+                    .child(heading(crate::i18n::t_resolved("Model", cx)))
                     .child(
                         group(&colors).child(
                             div()
@@ -7118,17 +7103,7 @@ impl Render for ProviderView {
                     })
                     .when_some(standalone_flow, |view, flow| {
                         view.child(self.render_connect_flow(flow, &colors, cx))
-                    })
-                    .when(
-                        self.kind == ProviderKind::Stt
-                            && matches!(provider.as_str(), "soniqo" | "apple_speech" | "local_file"),
-                        |view| {
-                            view.child(controls::description(
-                                "Picking a model downloads it. Downloaded models are listed under On-device models.",
-                                &colors,
-                            ))
-                        },
-                    ),
+                    }),
             )
             .child(
                 div()
@@ -7139,14 +7114,10 @@ impl Render for ProviderView {
                         div()
                             .flex()
                             .flex_wrap()
-                            .items_start()
+                            .items_center()
                             .justify_between()
                             .gap_4()
-                            .child(div().flex_1().min_w(px(160.)).child(section(
-                                "API keys",
-                                Some("Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."),
-                                cx,
-                            )))
+                            .child(heading(crate::i18n::t_resolved("API keys", cx)))
                             .child(
                                 controls::search_field(
                                     self.search.focus_handle(cx).is_focused(window),
@@ -7181,11 +7152,7 @@ impl Render for ProviderView {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(section(
-                            "Subscriptions",
-                            Some("Sign in with a plan you already pay for. Calls count against that plan's limits."),
-                            cx,
-                        ))
+                        .child(heading(crate::i18n::t_resolved("Subscriptions", cx)))
                         .child(group(&colors).children(divided(subscription_rows, &colors))),
                 )
             })
