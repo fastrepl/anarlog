@@ -442,6 +442,11 @@ fn surviving_words(old: &str, new: &[String], blocks: Range<usize>) -> HashMap<u
     survived
 }
 
+fn slice<'a>(text: &'a str, range: &Range<usize>) -> Option<&'a str> {
+    let (start, end) = (utf8(text, range.start).ok()?, utf8(text, range.end).ok()?);
+    Some(text[start..end].trim())
+}
+
 fn letters(text: &str) -> usize {
     text.graphemes(true)
         .filter(|part| part.contains(char::is_alphanumeric))
@@ -701,6 +706,16 @@ pub fn carry_selection(
                     return false;
                 }
                 let part = part.start - range.start..part.end - range.start;
+                let offset = new_ranges[from].start;
+                if from == to
+                    && let Some(was) = slice(&old[index], &part)
+                    && let Some(now) = slice(&new[from], &(start - offset..end - offset))
+                    && was != now
+                    && (index == last && now.starts_with(was)
+                        || index == first && now.ends_with(was))
+                {
+                    return false;
+                }
                 let mut blocks = vec![from, to];
                 blocks.dedup();
                 let mut kept = 0;
@@ -1566,6 +1581,12 @@ mod tests {
             (
                 "Pay the [rent and invoice]",
                 vec!["Pay", "the [rent and invoice] before we hire"],
+            ),
+            ("ประชุม[วันนี้]", vec!["ประชุม", "วันนี้และพรุ่งนี้|"]),
+            ("ประชุม]วันนี้[", vec!["ประชุม|", "วันนี้และพรุ่งนี้"]),
+            (
+                "[the team] meets today",
+                vec!["the new staff and the team|", "meets today"],
             ),
         ] {
             let merged: Vec<_> = after
