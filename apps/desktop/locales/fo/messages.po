@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Lykilin er goymdur"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Lyklar verða verandi í lyklaringinum hjá kervinum og fara beinleiðis til veitaran. Modell frá einum goymdum lykli síggjast í modellveljaranum."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Eingi modell funnin."
 
@@ -136,10 +132,6 @@ msgstr "Rita inn við einum haldi, tú longu rindar fyri. Fyrispurningar telja v
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Nakað av ljóðinum er møguliga longu sent til avskrivingarveitaran hjá tær, so Anarlog sendir tað ikki umaftur, uttan at tú roynir aftur."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Víðkar innihaldið í notatunum yvir alla breiddina á vindeyganum í staðin fyri at fylgja breiddini á stongini „Spyr um hvat sum helst“."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1455,10 +1447,6 @@ msgid "Company"
 msgstr "Fyritøka"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Samanber Free, Pro, Team og Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Samanber hald"
 
@@ -1523,10 +1511,6 @@ msgstr "Sambind eitt CRM í Innstillingar › Samanbindingar › CRM fyri at út
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Sambind eitt CRM fyri at sláa kontaktpersónar upp úr Anarlog. Sambondini verða umsitin gjøgnum Anarlog-kontuna."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2344,10 +2328,6 @@ msgstr "Skriva goymda endurheintanarlykilin, tá eingin onnur góðkend eind er 
 msgid "Event notifications"
 msgstr "Fráboðanir um hendingar"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Hvør samrøða leggur nakað afturat søguni hjá tær."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Hvørt notat, sum fær ein samandrátt, eftir at henda sjálvvirkingin er sligin til, verður goymt her sum ein fíla við samandrátti og avskrift í valda sniðinum. Anarlog má vera opið."
@@ -2794,10 +2774,6 @@ msgstr "Tak við"
 msgid "Include meeting ID"
 msgstr "Tak fundar-ID við"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Innfluttar avskriftir eru við. Strikaðar samrøður eru ikki við."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Kota í tekstinum"
@@ -2939,10 +2915,6 @@ msgstr "Varðveit rættingar úr skriviborðsforritinum"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Goym altíð"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Halt notatunum dagførdum sjálvvirkandi."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3094,10 +3066,6 @@ msgstr "Vís uppgávurnar."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Lurtar…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Smá stig, sum eru verd at goyma. Savna tey í tínari egnu ferð."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4235,10 +4203,6 @@ msgstr "móttikið"
 #: src/shared/open-note-dialog.tsx
 msgid "Recent"
 msgstr "Nýligt"
-
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Nýligar CloudSync-skrásetingar úr skránni hjá forritinum."
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
@@ -5481,10 +5445,6 @@ msgstr "Tak betraða notatið við avgerðum og eftirfylgjandi uppgávum."
 msgid "Talk to sales"
 msgstr "Tosa við søludeildina"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Lær kotingaragentar, nær og hvussu teir skulu brúka Anarlog CLI og MCP"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Toymi"
@@ -5616,10 +5576,6 @@ msgstr "Uppgávuseðil"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Tíðarsona"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Gott ráð: Legg nøvn á toymisfeløgum, stytningar, fakorð hjá fyritøkuni og vøruheiti til."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5958,10 +5914,6 @@ msgstr "Brúka uppgávurnar frá fundinum og uppgávurnar í samandráttinum."
 msgid "Use the other version"
 msgstr "Brúka hina útgávuna"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Brúka hetta økisnavnið til leinkjur, sum verða deildar úr hesum arbeiðsøkinum."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Brúka hetta heitið"
@@ -5977,14 +5929,6 @@ msgstr "Brúka andlit, PIN ella loyniorð í Windows Hello fyri at síggja."
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Brúka arbeiðsteldupost"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Verður brúkt til diktering og fundir."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Verður brúkt til samandrættir og kjak."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6472,10 +6416,6 @@ msgstr "Verulig stødd"
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "Legg økisnavn til"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Legg øll økisnøvnini til, sum toymið brúkar til teldupost, og vátta tey síðan við einum DNS TXT-posti."
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
@@ -8836,10 +8776,6 @@ msgstr "Ógildug virði til amboðið."
 #: src/meeting/model.rs
 msgid "Invalid transcript word; original data preserved."
 msgstr "Ógildugt orð í avskriftini; upprunaligu dáturnar eru varðveittar."
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Hon verður løgd inn, næstu ferð tú letur Anarlog upp."
 
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."

@@ -1048,18 +1048,7 @@ impl ProductPane {
             let plans_title = crate::i18n::t_resolved("Plans", cx);
             return body().child(
                 div()
-                    .child(
-                        div()
-                            .mb_4()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(controls::section_title(plans_title))
-                            .child(text_sm(colors, true).child(crate::i18n::t(
-                                "Compare Free, Pro, Team, and Enterprise.",
-                                cx,
-                            ))),
-                    )
+                    .child(controls::section_title(plans_title).mb_4())
                     .child(self.plan_tiers(account, Some(Tier::Free), false, narrow, colors, cx)),
             );
         }
@@ -1107,6 +1096,7 @@ impl ProductPane {
         };
         let pro = tier == Some(Tier::Pro);
         let needs_payment = pro && trialing && !billing.has_payment_method;
+        let manages_billing = pro && paid && !needs_payment && !paused && !workspace_plan;
         let price = match tier {
             Some(Tier::Pro) if trialing => {
                 let monthly = PRO_MONTHLY.to_string();
@@ -1259,7 +1249,7 @@ impl ProductPane {
                 })
             })
             .into_any_element(),
-            Some(Tier::Pro) if paid => pill(
+            Some(_) if manages_billing => pill(
                 "billing-manage",
                 crate::i18n::t_resolved("Manage billing", cx),
                 false,
@@ -1298,14 +1288,16 @@ impl ProductPane {
         div()
             .child(section(
                 crate::i18n::t_resolved("Your plan", cx),
-                Some(crate::i18n::t_resolved(
-                    if workspace_plan {
-                        "Your workspace provides this plan. Its owners and admins manage billing in Team."
-                    } else {
-                        "Manage or cancel your subscription in the billing portal."
-                    },
-                    cx,
-                )),
+                (workspace_plan || manages_billing).then(|| {
+                    crate::i18n::t_resolved(
+                        if workspace_plan {
+                            "Your workspace provides this plan. Its owners and admins manage billing in Team."
+                        } else {
+                            "Manage or cancel your subscription in the billing portal."
+                        },
+                        cx,
+                    )
+                }),
                 colors,
             ))
             .child(
@@ -2344,32 +2336,12 @@ fn sync_preview(colors: &Theme, cx: &gpui::App) -> Div {
                         .aria_label(cloud_sync.text),
                 )),
         )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap_4()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(128.))
-                        .text_xs()
-                        .line_height(px(16.))
-                        .text_color(colors.muted_foreground)
-                        .child(wrapped_text(crate::i18n::t(
-                            "Keep notes current automatically.",
-                            cx,
-                        ))),
-                )
-                .child(small_outline(
-                    "sync-preview-now",
-                    Some("product/RefreshIcon.svg"),
-                    crate::i18n::t_resolved("Sync now", cx),
-                    colors,
-                )),
-        )
+        .child(div().flex().justify_end().child(small_outline(
+            "sync-preview-now",
+            Some("product/RefreshIcon.svg"),
+            crate::i18n::t_resolved("Sync now", cx),
+            colors,
+        )))
         .child(
             div()
                 .child(controls::section_title(devices_title).mb_4())

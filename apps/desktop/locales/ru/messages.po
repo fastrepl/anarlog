@@ -1345,10 +1345,6 @@ msgid "Company"
 msgstr "Компания"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Сравните Free, Pro, Team и Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Сравнить тарифы"
 
@@ -1409,10 +1405,6 @@ msgstr "Подключить CRM"
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › Integrations › CRM to enrich contacts."
 msgstr "Подключите CRM в «Настройки» › «Интеграции» › «CRM», чтобы дополнять контакты."
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Подключите CRM для поиска контактов из Anarlog. Подключения управляются через вашу учётную запись Anarlog."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2230,10 +2222,6 @@ msgstr "Введите сохранённый ключ восстановлен�
 msgid "Event notifications"
 msgstr "Уведомления о событиях"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Каждый разговор — часть вашей истории."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Каждая встреча, для которой создан конспект после включения этого сценария, сохраняется здесь одним файлом с конспектом и транскрипцией в выбранном формате. Anarlog должен быть открыт."
@@ -2692,10 +2680,6 @@ msgstr "Включить в экспорт"
 msgid "Include meeting ID"
 msgstr "Включить ID встречи"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Импортированные транскрипции учитываются. Удалённые разговоры не учитываются."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Встроенный код"
@@ -2837,10 +2821,6 @@ msgstr "Сохранить изменения из приложения"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Хранить бессрочно"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Поддерживайте заметки в актуальном состоянии автоматически."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -2996,10 +2976,6 @@ msgstr "Перечислить задачи."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Слушаем…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Небольшие достижения, которые стоит сохранить. Получайте их в своём темпе."
 
 #: src/settings/ai/stt/select.tsx
 msgid "Live"
@@ -4149,10 +4125,6 @@ msgstr "получено"
 #: src/shared/open-note-dialog.tsx
 msgid "Recent"
 msgstr "Недавние"
-
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Последние записи CloudSync из журнала приложения."
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
@@ -5394,10 +5366,6 @@ msgstr "Использовать ИИ-конспект с решениями и 
 msgid "Talk to sales"
 msgstr "Связаться с отделом продаж"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Научите агентов для разработки использовать Anarlog CLI и MCP"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Команда"
@@ -5533,10 +5501,6 @@ msgstr "Задача"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Часовой пояс"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Совет: добавьте имена коллег, сокращения, профессиональную лексику и названия продуктов."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5863,10 +5827,6 @@ msgstr "Использовать задачи и дальнейшие дейст
 msgid "Use the other version"
 msgstr "Использовать другую версию"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Используйте этот домен для ссылок из рабочего пространства."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Использовать это название"
@@ -5882,14 +5842,6 @@ msgstr "Используйте Windows Hello, PIN-код или пароль д�
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Использовать рабочую почту"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Используется для диктовки и встреч."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Используется для конспектов и чата."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6339,10 +6291,6 @@ msgstr "Оставить в «Личном»"
 msgid "Key saved"
 msgstr "Ключ сохранён"
 
-#: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Ключи хранятся в системной связке ключей и передаются напрямую провайдеру. Модели, доступные по сохранённому ключу, появятся в списке выбора модели."
-
 #: src/product/cloud/note_homes_view.rs
 msgid "Meetings from Apple Calendar"
 msgstr "Встречи из Календаря Apple"
@@ -6458,10 +6406,6 @@ msgstr "Войдите с подпиской, за которую вы уже п
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Часть аудио, возможно, уже отправлена вашему провайдеру распознавания речи, поэтому Anarlog не отправит её снова, если вы сами не повторите попытку."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Растягивает содержимое заметок на всю ширину окна, а не подгоняет его под ширину панели «Спросите о чём угодно»."
 
 #: src/workspace/open_note/home.rs
 msgid "Stop sharing this note first."

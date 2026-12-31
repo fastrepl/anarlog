@@ -15297,7 +15297,7 @@ fn a_press_on_a_covered_settings_control_never_reaches_what_covers_it() {
     assert_eq!(open.2, Some(true));
     let base_url = (0..40)
         .find_map(|step| {
-            resize(&app, 910., 500. + step as f32 * 10.);
+            resize(&app, 910. - step as f32 * 10., 600.);
             covered("Base URL", Role::ListBoxOption, None)
         })
         .expect("Base URL behind the open model menu");

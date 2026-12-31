@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Ključ je sačuvan"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Ključevi ostaju u sistemskom spremištu ključeva i šalju se direktno pružaocu. Modeli za sačuvani ključ prikazuju se u biraču modela."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Nema pronađenih modela."
 
@@ -136,10 +132,6 @@ msgstr "Prijavite se s planom koji već plaćate. Pozivi se računaju u ogranič
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Dio zvuka je možda već poslan vašem pružaocu transkripcije, pa ga Anarlog neće ponovo slati osim ako vi ne pokušate ponovo."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Širi sadržaj bilješki preko cijele širine prozora umjesto da ga usklađuje sa širinom trake „Pitajte bilo šta”."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1455,10 +1447,6 @@ msgid "Company"
 msgstr "Kompanija"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Uporedite Free, Pro, Team i Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Uporedi planove"
 
@@ -1523,10 +1511,6 @@ msgstr "Povežite CRM u Postavkama › Integracije › CRM da dopunite kontakte.
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Povežite CRM da tražite svoje kontakte iz Anarloga. Vezama se upravlja putem vašeg Anarlog računa."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2344,10 +2328,6 @@ msgstr "Unesite sačuvani ključ za oporavak kada drugi odobreni uređaj nije do
 msgid "Event notifications"
 msgstr "Obavještenja o događajima"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Svaki razgovor dopunjava vašu priču."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Svaka bilješka sažeta nakon omogućavanja ove automatizacije čuva se ovdje kao jedna datoteka sa sažetkom i transkriptom u odabranom formatu. Anarlog mora biti otvoren."
@@ -2794,10 +2774,6 @@ msgstr "Uključi"
 msgid "Include meeting ID"
 msgstr "Uključi ID sastanka"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Uključuje uvezene transkripte. Izbrisani razgovori su isključeni."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Kod u redu"
@@ -2939,10 +2915,6 @@ msgstr "Zadrži izmjene s računara"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Čuvaj zauvijek"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Automatski održava bilješke ažurnim."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3094,10 +3066,6 @@ msgstr "Navedi zadatke."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Slušanje…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Mali koraci vrijedni čuvanja. Skupljajte ih svojim tempom."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4283,10 +4251,6 @@ msgstr "primljeno"
 #: src/shared/open-note-dialog.tsx
 msgid "Recent"
 msgstr "Nedavno"
-
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Nedavni CloudSync unosi iz zapisnika aplikacije."
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
@@ -5529,10 +5493,6 @@ msgstr "Uzmi poboljšanu bilješku s odlukama i narednim koracima."
 msgid "Talk to sales"
 msgstr "Razgovarajte s prodajom"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Naučite agente za programiranje kada i kako da koriste Anarlog CLI i MCP"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Tim"
@@ -5664,10 +5624,6 @@ msgstr "Tiket"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Vremenska zona"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Savjet: Dodajte imena članova tima, akronime, žargon kompanije i nazive proizvoda."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -6006,10 +5962,6 @@ msgstr "Koristi zadatke sa sastanka i zadatke iz sažetka."
 msgid "Use the other version"
 msgstr "Koristi drugu verziju"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Koristi ovu domenu za linkove dijeljene iz ovog radnog prostora."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Koristi ovaj naslov"
@@ -6025,14 +5977,6 @@ msgstr "Koristite lice u usluzi Windows Hello, PIN ili lozinku za prikaz."
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Koristi poslovnu e-poštu"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Koristi se za diktiranje i sastanke."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Koristi se za sažetke i razgovor."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6862,10 +6806,6 @@ msgid "Domains"
 msgstr "Domene"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Dodajte svaku domenu e-pošte koju vaš tim koristi, a zatim je potvrdite DNS TXT zapisom."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Dodajte svaku domenu e-pošte koju vaš tim koristi, a zatim je potvrdite DNS TXT zapisom. U planu Enterprise ovom timu se pridružuju i novi korisnici registrirani na potvrđenoj domeni i na njih se primjenjuje „Zahtijevaj SSO”."
 
@@ -7061,10 +7001,6 @@ msgstr "Zatvori Anarlog"
 #: src/product/pages.rs
 msgid "Languages"
 msgstr "Jezici"
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Instalira se kada sljedeći put otvorite Anarlog."
 
 #: src/product/pages.rs
 msgid "Select sound"

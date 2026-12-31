@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "키 저장됨"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "키는 시스템 키링에 보관되고 제공업체로 바로 전송돼요. 저장한 키로 사용할 수 있는 모델은 모델 선택 목록에 표시돼요."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "모델을 찾을 수 없어요."
 
@@ -136,10 +132,6 @@ msgstr "이미 결제 중인 플랜으로 로그인하세요. 요청은 해당 �
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "오디오 일부가 사용 중인 전사 제공업체로 이미 전송됐을 수 있어요. 그래서 직접 다시 시도하지 않는 한 Anarlog가 그 오디오를 다시 보내지 않아요."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "노트 내용을 \"무엇이든 물어보세요\" 바의 너비에 맞추지 않고 창 전체 너비로 표시해요."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1473,10 +1465,6 @@ msgid "Company"
 msgstr "회사"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Free, Pro, Team, Enterprise 플랜을 비교해 보세요."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "플랜 비교"
 
@@ -1537,10 +1525,6 @@ msgstr "CRM 연결"
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › Integrations › CRM to enrich contacts."
 msgstr "연락처 정보를 보강하려면 설정 › 연동 › CRM에서 CRM을 연결하세요."
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "CRM을 연결하면 Anarlog에서 연락처를 조회할 수 있어요. 연결은 Anarlog 계정에서 관리돼요."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2362,10 +2346,6 @@ msgstr "승인된 다른 기기를 사용할 수 없을 때 저장해 둔 복구
 msgid "Event notifications"
 msgstr "일정 알림"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "대화 하나하나가 나의 이야기로 쌓여요."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "이 자동화를 활성화한 뒤 요약되는 모든 노트는 요약과 전사본이 담긴 파일 하나로, 선택한 형식에 맞춰 여기에 저장돼요. Anarlog가 열려 있어야 해요."
@@ -2824,10 +2804,6 @@ msgstr "포함 항목"
 msgid "Include meeting ID"
 msgstr "회의 ID 포함"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "가져온 전사본이 포함되며, 삭제한 대화는 제외돼요."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "인라인 코드"
@@ -2969,10 +2945,6 @@ msgstr "데스크톱 편집 내용 유지"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "영구 보관"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "노트를 자동으로 최신 상태로 유지해요."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3128,10 +3100,6 @@ msgstr "할 일을 정리해 주세요."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "듣는 중…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "간직할 만한 작은 걸음들. 내 속도에 맞춰 모아 보세요."
 
 #: src/settings/ai/stt/select.tsx
 msgid "Live"
@@ -4285,10 +4253,6 @@ msgstr "받음"
 #: src/shared/open-note-dialog.tsx
 msgid "Recent"
 msgstr "최근"
-
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "앱 로그의 최근 CloudSync 항목이에요."
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
@@ -5538,10 +5502,6 @@ msgstr "결정 사항과 후속 조치가 담긴 정리된 노트를 사용해�
 msgid "Talk to sales"
 msgstr "영업팀 문의"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "코딩 에이전트에게 Anarlog CLI와 MCP를 언제, 어떻게 사용할지 알려 줘요"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "팀"
@@ -5677,10 +5637,6 @@ msgstr "티켓"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "시간대"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "팁: 팀원 이름, 약어, 사내 용어, 제품 용어를 추가해 보세요."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -6011,10 +5967,6 @@ msgstr "회의의 할 일과 요약에 있는 작업을 사용해요."
 msgid "Use the other version"
 msgstr "다른 버전 사용"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "이 워크스페이스에서 공유하는 링크에 이 도메인을 사용해요."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "이 제목 사용"
@@ -6030,14 +5982,6 @@ msgstr "보려면 Windows Hello 얼굴 인식, PIN 또는 암호를 사용하세
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "회사 이메일 사용"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "받아쓰기와 회의에 사용돼요."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "요약과 채팅에 사용돼요."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6487,10 +6431,6 @@ msgstr "계정 정보를 업데이트했어요."
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "도메인 추가"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "팀에서 사용하는 이메일 도메인을 각각 추가한 다음 DNS TXT 레코드로 인증하세요."
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
@@ -8817,10 +8757,6 @@ msgstr "제공업체 이벤트가 올바른 UTF-8이 아니에요."
 #: src
 msgid "Invitee Time Zone:"
 msgstr "참석자 시간대:"
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "다음에 Anarlog를 열 때 설치돼요."
 
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."

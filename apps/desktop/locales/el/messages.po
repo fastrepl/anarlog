@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Το κλειδί αποθηκεύτηκε"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Τα κλειδιά παραμένουν στην κλειδοθήκη του συστήματος και στέλνονται απευθείας στον πάροχο. Τα μοντέλα ενός αποθηκευμένου κλειδιού εμφανίζονται στην επιλογή μοντέλου."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Δεν βρέθηκαν μοντέλα."
 
@@ -136,10 +132,6 @@ msgstr "Συνδεθείτε με ένα πρόγραμμα που ήδη πλη
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Μέρος του ήχου ίσως έχει ήδη σταλεί στον πάροχο μεταγραφής σας, οπότε το Anarlog δεν θα το στείλει ξανά, εκτός αν επαναλάβετε την προσπάθεια."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Επεκτείνει το περιεχόμενο των σημειώσεων σε όλο το πλάτος του παραθύρου αντί να το προσαρμόζει στο πλάτος της γραμμής «Ρωτήστε οτιδήποτε»."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1463,10 +1455,6 @@ msgid "Company"
 msgstr "Εταιρεία"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Συγκρίνετε τα Free, Pro, Team και Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Σύγκριση προγραμμάτων"
 
@@ -1531,10 +1519,6 @@ msgstr "Συνδέστε ένα CRM στις Ρυθμίσεις › Ενσωμα
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Συνδέστε ένα CRM για να αναζητάτε τις επαφές σας από το Anarlog. Η διαχείριση των συνδέσεων γίνεται μέσω του λογαριασμού σας στο Anarlog."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2352,10 +2336,6 @@ msgstr "Εισαγάγετε το αποθηκευμένο κλειδί ανάκ
 msgid "Event notifications"
 msgstr "Ειδοποιήσεις συμβάντων"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Κάθε συζήτηση προσθέτει κάτι στην ιστορία σας."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Κάθε σημείωση για την οποία δημιουργείται σύνοψη μετά την ενεργοποίηση αυτού του αυτοματισμού αποθηκεύεται εδώ ως ένα αρχείο με τη σύνοψη και τη μεταγραφή της στην επιλεγμένη μορφή. Το Anarlog πρέπει να είναι ανοιχτό."
@@ -2802,10 +2782,6 @@ msgstr "Να περιλαμβάνονται"
 msgid "Include meeting ID"
 msgstr "Να περιλαμβάνεται το αναγνωριστικό σύσκεψης"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Περιλαμβάνει τις εισαγμένες μεταγραφές. Οι διαγραμμένες συζητήσεις εξαιρούνται."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Ενσωματωμένος κώδικας"
@@ -2947,10 +2923,6 @@ msgstr "Διατήρηση αλλαγών της εφαρμογής υπολογ
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Διατήρηση για πάντα"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Διατηρήστε τις σημειώσεις σας ενημερωμένες αυτόματα."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3102,10 +3074,6 @@ msgstr "Παράθεσε τις εκκρεμότητες."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Ακρόαση…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Μικρά βήματα που αξίζει να κρατήσετε. Συλλέξτε τα με τον δικό σας ρυθμό."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4291,10 +4259,6 @@ msgstr "ελήφθη"
 #: src/shared/open-note-dialog.tsx
 msgid "Recent"
 msgstr "Πρόσφατα"
-
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Πρόσφατες καταχωρίσεις CloudSync από το αρχείο καταγραφής της εφαρμογής."
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
@@ -5537,10 +5501,6 @@ msgstr "Παίρνει τη βελτιωμένη σημείωση με αποφ�
 msgid "Talk to sales"
 msgstr "Επικοινωνία με το τμήμα πωλήσεων"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Μάθετε στους πράκτορες προγραμματισμού πότε και πώς να χρησιμοποιούν το CLI και το MCP του Anarlog"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Ομάδα"
@@ -5672,10 +5632,6 @@ msgstr "Ζήτημα"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Ζώνη ώρας"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Συμβουλή: Προσθέστε ονόματα συναδέλφων, ακρωνύμια, εταιρική ορολογία και όρους προϊόντων."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -6014,10 +5970,6 @@ msgstr "Χρησιμοποιεί τις εκκρεμότητες της σύσκ
 msgid "Use the other version"
 msgstr "Χρήση της άλλης έκδοσης"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Χρήση αυτού του τομέα για συνδέσμους που κοινοποιούνται από αυτόν τον χώρο εργασίας."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Χρήση αυτού του τίτλου"
@@ -6033,14 +5985,6 @@ msgstr "Χρησιμοποιήστε πρόσωπο, PIN ή κωδικό πρό�
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Χρήση email εργασίας"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Χρησιμοποιείται για υπαγόρευση και συσκέψεις."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Χρησιμοποιείται για συνόψεις και συνομιλία."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -8913,10 +8857,6 @@ msgid "Domains"
 msgstr "Τομείς"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Προσθέστε κάθε τομέα email που χρησιμοποιεί η ομάδα σας και επαληθεύστε τον με μια εγγραφή DNS TXT."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Προσθέστε κάθε τομέα email που χρησιμοποιεί η ομάδα σας και επαληθεύστε τον με μια εγγραφή DNS TXT. Στο Enterprise, όσοι εγγράφονται για πρώτη φορά με email σε επαληθευμένο τομέα γίνονται επίσης μέλη αυτής της ομάδας και ισχύει για αυτούς το «Υποχρεωτικό SSO»."
 
@@ -9112,10 +9052,6 @@ msgstr "Έξοδος από το Anarlog"
 #: src/product/pages.rs
 msgid "Languages"
 msgstr "Γλώσσες"
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Εγκαθίσταται την επόμενη φορά που θα ανοίξετε το Anarlog."
 
 #: src/product/pages.rs
 msgid "Select sound"

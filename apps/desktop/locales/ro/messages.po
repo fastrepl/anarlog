@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Cheie salvată"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Cheile rămân în depozitul de chei al sistemului și ajung direct la furnizor. Modelele unei chei salvate apar în selectorul de modele."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Nu s-a găsit niciun model."
 
@@ -136,10 +132,6 @@ msgstr "Intrați în cont cu un plan pe care îl plătiți deja. Solicitările s
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Este posibil ca o parte din sunet să fi fost deja trimisă furnizorului dvs. de transcriere, așa că Anarlog nu o va trimite din nou decât dacă reîncercați."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Extinde conținutul notelor pe toată lățimea ferestrei în loc să îl potrivească cu lățimea barei „Întrebați orice”."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1463,10 +1455,6 @@ msgid "Company"
 msgstr "Companie"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Comparați Free, Pro, Team și Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Comparați planurile"
 
@@ -1531,10 +1519,6 @@ msgstr "Conectați un CRM în Setări › Integrări › CRM pentru a îmbogăț
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Conectați un CRM pentru a căuta contactele din Anarlog. Conexiunile sunt gestionate prin contul dvs. Anarlog."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2352,10 +2336,6 @@ msgstr "Introduceți cheia de recuperare salvată când nu este disponibil alt d
 msgid "Event notifications"
 msgstr "Notificări de evenimente"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Fiecare conversație vă completează povestea."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Fiecare notă rezumată după activarea acestei automatizări este salvată aici ca un singur fișier, cu rezumatul și transcrierea, în formatul selectat. Anarlog trebuie să fie deschis."
@@ -2802,10 +2782,6 @@ msgstr "Includeți"
 msgid "Include meeting ID"
 msgstr "Includeți ID-ul întâlnirii"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Include transcrierile importate. Conversațiile șterse sunt excluse."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Cod inline"
@@ -2947,10 +2923,6 @@ msgstr "Păstrați editările de pe desktop"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Păstrați pentru totdeauna"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Mențineți notele actualizate automat."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3102,10 +3074,6 @@ msgstr "Enumeră acțiunile de urmat."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Se ascultă…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Pași mici care merită păstrați. Colecționați-le în ritmul dvs."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4291,10 +4259,6 @@ msgstr "primit"
 #: src/shared/open-note-dialog.tsx
 msgid "Recent"
 msgstr "Recente"
-
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Intrări CloudSync recente din jurnalul aplicației."
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
@@ -5537,10 +5501,6 @@ msgstr "Folosiți nota îmbunătățită, cu decizii și pași următori."
 msgid "Talk to sales"
 msgstr "Contactați echipa de vânzări"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Învățați agenții de programare când și cum să folosească CLI-ul și MCP-ul Anarlog"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Echipă"
@@ -5672,10 +5632,6 @@ msgstr "Tichet"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Fus orar"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Sfat: adăugați nume de colegi, acronime, jargonul companiei și termeni de produs."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -6014,10 +5970,6 @@ msgstr "Folosiți acțiunile de urmat ale întâlnirii și sarcinile din rezumat
 msgid "Use the other version"
 msgstr "Folosiți cealaltă versiune"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Folosiți acest domeniu pentru linkurile partajate din acest spațiu de lucru."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Folosiți acest titlu"
@@ -6033,14 +5985,6 @@ msgstr "Utilizați recunoașterea facială Windows Hello, codul PIN sau parola p
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Folosiți e-mailul de serviciu"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Folosit pentru dictare și întâlniri."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Folosit pentru rezumate și chat."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6868,10 +6812,6 @@ msgid "Domains"
 msgstr "Domenii"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Adăugați fiecare domeniu de e-mail folosit de echipa dvs., apoi verificați-l cu o înregistrare DNS TXT."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Adăugați fiecare domeniu de e-mail folosit de echipa dvs., apoi verificați-l cu o înregistrare DNS TXT. În Enterprise, și persoanele care se înscriu de acum pe un domeniu verificat se alătură acestei echipe, iar opțiunea „Impuneți SSO” li se aplică și lor."
 
@@ -7067,10 +7007,6 @@ msgstr "Ieșiți din Anarlog"
 #: src/product/pages.rs
 msgid "Languages"
 msgstr "Limbi"
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Se instalează la următoarea deschidere a aplicației Anarlog."
 
 #: src/product/pages.rs
 msgid "Select sound"

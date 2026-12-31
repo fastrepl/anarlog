@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Cadwyd yr allwedd"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Mae allweddi'n aros yng nghylch allweddi'r system ac yn mynd yn syth at y darparwr. Mae modelau o allwedd a gadwyd yn ymddangos yn y dewisydd modelau."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Ni chanfuwyd unrhyw fodelau."
 
@@ -136,10 +132,6 @@ msgstr "Mewngofnodwch gyda chynllun rydych eisoes yn talu amdano. Mae ceisiadau'
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Efallai fod peth sain eisoes wedi'i hanfon at eich darparwr trawsgrifio, felly ni fydd Anarlog yn ei hanfon eto oni bai eich bod yn ceisio eto."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Yn ymestyn cynnwys nodiadau ar draws lled llawn y ffenestr yn lle dilyn lled y bar “Gofynnwch unrhyw beth”."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1455,10 +1447,6 @@ msgid "Company"
 msgstr "Cwmni"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Cymharwch y cynlluniau am ddim, Pro, Team ac Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Cymharu cynlluniau"
 
@@ -1523,10 +1511,6 @@ msgstr "Cysylltwch CRM yn Gosodiadau › Integreiddiadau › CRM i gyfoethogi cy
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Cysylltwch CRM i chwilio am eich cysylltiadau o Anarlog. Rheolir cysylltiadau CRM drwy eich cyfrif Anarlog."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2344,10 +2328,6 @@ msgstr "Rhowch yr allwedd adfer rydych wedi'i chadw pan nad oes dyfais arall wed
 msgid "Event notifications"
 msgstr "Hysbysiadau digwyddiadau"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Mae pob sgwrs yn ychwanegu at eich stori."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Mae pob nodyn sy'n cael ei grynhoi ar ôl galluogi'r awtomeiddiad hwn yn cael ei gadw yma fel un ffeil, gyda'i grynodeb a'i drawsgrifiad yn y fformat a ddewiswyd. Rhaid i Anarlog fod ar agor."
@@ -2794,10 +2774,6 @@ msgstr "Cynnwys"
 msgid "Include meeting ID"
 msgstr "Cynnwys ID y cyfarfod"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Yn cynnwys trawsgrifiadau wedi'u mewnforio. Ni chynhwysir sgyrsiau a ddilëwyd."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Cod mewnlin"
@@ -2939,10 +2915,6 @@ msgstr "Cadw golygiadau'r bwrdd gwaith"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Cadw am byth"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Cadwch nodiadau'n gyfredol yn awtomatig."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3094,10 +3066,6 @@ msgstr "Rhestru'r pwyntiau gweithredu."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Yn gwrando…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Camau bach gwerth eu cadw. Casglwch nhw wrth eich pwysau."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4283,10 +4251,6 @@ msgstr "derbyniwyd"
 #: src/shared/open-note-dialog.tsx
 msgid "Recent"
 msgstr "Diweddar"
-
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Cofnodion CloudSync diweddar o log yr ap."
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
@@ -5529,10 +5493,6 @@ msgstr "Cymryd y nodyn wedi'i wella gyda phenderfyniadau a chamau dilynol."
 msgid "Talk to sales"
 msgstr "Siarad â'r tîm gwerthu"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Dysgwch asiantau codio pryd a sut i ddefnyddio CLI ac MCP Anarlog"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Tîm"
@@ -5664,10 +5624,6 @@ msgstr "Tocyn"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Cylchfa amser"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Awgrym: Ychwanegwch enwau cydweithwyr, acronymau, jargon cwmni a thermau cynnyrch."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -6006,10 +5962,6 @@ msgstr "Defnyddio pwyntiau gweithredu'r cyfarfod a thasgau'r crynodeb."
 msgid "Use the other version"
 msgstr "Defnyddio'r fersiwn arall"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Defnyddio'r parth hwn ar gyfer dolenni a rennir o'r man gwaith hwn."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Defnyddio'r teitl hwn"
@@ -6025,14 +5977,6 @@ msgstr "Defnyddiwch wyneb Windows Hello, PIN neu gyfrinair i'w weld."
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Defnyddio e-bost gwaith"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Ar gyfer arddweud a chyfarfodydd."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Ar gyfer crynodebau a sgwrs."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -8351,10 +8295,6 @@ msgid "Add each email domain your team uses, then verify it with a DNS TXT recor
 msgstr "Ychwanegwch bob parth e-bost y mae eich tîm yn ei ddefnyddio, yna dilyswch ef gyda chofnod DNS TXT. Ar Enterprise, mae cofrestriadau newydd ar barth wedi'i ddilysu hefyd yn ymuno â'r tîm hwn, ac mae Mynnu SSO yn berthnasol iddynt."
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Ychwanegwch bob parth e-bost y mae eich tîm yn ei ddefnyddio, yna dilyswch ef gyda chofnod DNS TXT."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "Ychwanegu parth"
 
@@ -8872,10 +8812,6 @@ msgstr "Mae diweddariadau a lawrlwythwyd yn cael eu gosod y tro nesaf y byddwch 
 #: src/product/pages.rs
 msgid "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end."
 msgstr "Pan fydd diweddariad yn barod, bydd Anarlog yn ailgychwyn ar ôl cyfri 30 eiliad i lawr, a gallwch ganslo hynny. Bydd yn aros i gyfarfodydd ddod i ben."
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Bydd yn cael ei osod y tro nesaf y byddwch yn agor Anarlog."
 
 #: src/product/pages.rs
 msgid "Inactive because automatic recording is disabled."

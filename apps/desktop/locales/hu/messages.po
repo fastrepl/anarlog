@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Kulcs mentve"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "A kulcsok a rendszer kulcstárában maradnak, és közvetlenül a szolgáltatóhoz kerülnek. A mentett kulcshoz tartozó modellek megjelennek a modellválasztóban."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Nem található modell."
 
@@ -136,10 +132,6 @@ msgstr "Jelentkezzen be egy olyan csomaggal, amelyért már fizet. A kérések b
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Előfordulhat, hogy a hang egy része már el lett küldve az átírási szolgáltatójának, ezért az Anarlog nem küldi el újra, hacsak Ön nem próbálja újra."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "A jegyzetek tartalmát az ablak teljes szélességére nyújtja, ahelyett hogy a „Kérdezzen bármit” sáv szélességéhez igazítaná."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1463,10 +1455,6 @@ msgid "Company"
 msgstr "Cég"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "A Free, Pro, Team és Enterprise összehasonlítása."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Csomagok összehasonlítása"
 
@@ -1531,10 +1519,6 @@ msgstr "A kontaktok bővítéséhez csatlakoztasson CRM-et itt: Beállítások �
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Csatlakoztasson egy CRM-et, hogy az Anarlogból kereshesse kontaktjait. A kapcsolatokat az Anarlog-fiókjában kezelheti."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2352,10 +2336,6 @@ msgstr "Adja meg a mentett helyreállítási kulcsot, ha nincs elérhető másik
 msgid "Event notifications"
 msgstr "Eseményértesítések"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Minden beszélgetéssel bővül a története."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Az automatizálás engedélyezése után összefoglalt minden jegyzet ide kerül mentésre egyetlen fájlként, az összefoglalóval és az átirattal együtt, a kiválasztott formátumban. Az Anarlognak nyitva kell lennie."
@@ -2802,10 +2782,6 @@ msgstr "Tartalom"
 msgid "Include meeting ID"
 msgstr "Megbeszélésazonosító"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Az importált átiratokat is tartalmazza. A törölt beszélgetések nem számítanak bele."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Soron belüli kód"
@@ -2947,10 +2923,6 @@ msgstr "Asztali módosítások megtartása"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Megőrzés örökre"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "A jegyzetek automatikus naprakészen tartása."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3102,10 +3074,6 @@ msgstr "Sorold fel a teendőket."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Figyelés…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Megőrzésre érdemes kis lépések. Gyűjtse őket a saját tempójában."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4291,10 +4259,6 @@ msgstr "fogadva"
 #: src/shared/open-note-dialog.tsx
 msgid "Recent"
 msgstr "Legutóbbiak"
-
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "A CloudSync legutóbbi bejegyzései az alkalmazásnaplóból."
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
@@ -5537,10 +5501,6 @@ msgstr "A bővített jegyzet felhasználása a döntésekkel és további lépé
 msgid "Talk to sales"
 msgstr "Kapcsolatfelvétel az értékesítéssel"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Tanítsa meg a kódoló ügynököknek, mikor és hogyan használják az Anarlog CLI-t és MCP-t"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Csapat"
@@ -5672,10 +5632,6 @@ msgstr "Feladatok"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Időzóna"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Tipp: Adja hozzá a csapattársai nevét, a rövidítéseket, a céges szakszavakat és a termékekkel kapcsolatos kifejezéseket."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -6014,10 +5970,6 @@ msgstr "A megbeszélés teendőinek és az összefoglaló feladatainak használa
 msgid "Use the other version"
 msgstr "A másik verzió használata"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Ennek a domainnek a használata a munkaterületről megosztott hivatkozásokhoz."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Ennek a címnek a használata"
@@ -6033,14 +5985,6 @@ msgstr "A megtekintéshez használja a Windows Hello arcfelismerést, PIN-kódot
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Munkahelyi e-mail használata"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Diktáláshoz és megbeszélésekhez."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Összefoglalókhoz és csevegéshez."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6868,10 +6812,6 @@ msgid "Domains"
 msgstr "Domainek"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Adja hozzá a csapata által használt e-mail-domaineket, majd ellenőrizze őket DNS TXT-rekorddal."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Adja hozzá a csapata által használt e-mail-domaineket, majd ellenőrizze őket DNS TXT-rekorddal. Az Enterprise csomagban az ellenőrzött domainről újonnan regisztrálók is ehhez a csapathoz csatlakoznak, és rájuk is vonatkozik az SSO megkövetelése."
 
@@ -7067,10 +7007,6 @@ msgstr "Kilépés az Anarlogból"
 #: src/product/pages.rs
 msgid "Languages"
 msgstr "Nyelvek"
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Az Anarlog következő megnyitásakor települ."
 
 #: src/product/pages.rs
 msgid "Select sound"

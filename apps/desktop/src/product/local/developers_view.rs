@@ -1034,12 +1034,7 @@ impl DevelopersView {
                 }))
             });
         row(
-            div()
-                .child(label(i18n::t("Agent skills", cx)))
-                .child(small(colors).mt_1().child(i18n::t(
-                    "Teach coding agents when and how to use the Anarlog CLI and MCP",
-                    cx,
-                ))),
+            label(i18n::t("Agent skills", cx)),
             div().relative().child(trigger).child(controls::dropdown(
                 "add-skill-menu",
                 self.skill_menu.then(|| self.skill_menu(colors, cx)),

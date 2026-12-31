@@ -66,10 +66,6 @@ msgid "Key saved"
 msgstr "Nøglen er gemt"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Nøglerne bliver i systemets nøglering og sendes direkte til udbyderen. Modeller fra en gemt nøgle vises i modelvælgeren."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Ingen modeller fundet."
 
@@ -104,10 +100,6 @@ msgstr "Log ind med en plan, du allerede betaler for. Kald tæller med i planens
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Noget af lyden er muligvis allerede sendt til din transskriptionsudbyder, så Anarlog sender den ikke igen, medmindre du prøver igen."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Strækker noternes indhold ud over hele vinduets bredde i stedet for at følge bredden på bjælken ”Spørg om hvad som helst”."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1419,10 +1411,6 @@ msgid "Company"
 msgstr "Virksomhed"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Sammenlign Free, Pro, Team og Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Sammenlign planer"
 
@@ -1487,10 +1475,6 @@ msgstr "Tilslut et CRM i Indstillinger › Integrationer › CRM for at berige k
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Tilslut et CRM for at slå dine kontakter op fra Anarlog. Forbindelser administreres via din Anarlog-konto."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2308,10 +2292,6 @@ msgstr "Angiv din gemte gendannelsesnøgle, når en anden godkendt enhed ikke er
 msgid "Event notifications"
 msgstr "Underretninger om begivenheder"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Hver samtale føjer noget til din historie."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Alle noter, der opsummeres, efter at denne automatisering er slået til, gemmes her som én fil med opsummering og transskription i det valgte format. Anarlog skal være åben."
@@ -2758,10 +2738,6 @@ msgstr "Medtag"
 msgid "Include meeting ID"
 msgstr "Medtag møde-id"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Inkluderer importerede transskriptioner. Slettede samtaler tælles ikke med."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Kode i tekst"
@@ -2903,10 +2879,6 @@ msgstr "Behold ændringerne fra computeren"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Behold for altid"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Hold noter opdateret automatisk."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3058,10 +3030,6 @@ msgstr "Vis handlingspunkterne."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Lytter…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Små skridt, der er værd at gemme. Saml dem i dit eget tempo."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4195,10 +4163,6 @@ msgstr "modtaget"
 #: src/shared/open-note-dialog.tsx
 msgid "Recent"
 msgstr "Seneste"
-
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "De seneste CloudSync-poster fra appens log."
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
@@ -5437,10 +5401,6 @@ msgstr "Tag den forbedrede note med beslutninger og opfølgninger."
 msgid "Talk to sales"
 msgstr "Tal med salg"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Lær kodeagenter, hvornår og hvordan de skal bruge Anarlogs CLI og MCP"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Team"
@@ -5572,10 +5532,6 @@ msgstr "Sag"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Tidszone"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Tip: Tilføj kollegers navne, forkortelser, firmajargon og produktord."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5910,10 +5866,6 @@ msgstr "Brug mødets handlingspunkter og opgaver fra opsummeringen."
 msgid "Use the other version"
 msgstr "Brug den anden version"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Brug dette domæne til links, der deles fra dette arbejdsområde."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Brug denne titel"
@@ -5929,14 +5881,6 @@ msgstr "Brug ansigt, pinkode eller adgangskode i Windows Hello for at se indhold
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Brug arbejdsmail"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Bruges til diktering og møder."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Bruges til opsummeringer og chat."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6348,10 +6292,6 @@ msgid "Add domain"
 msgstr "Tilføj domæne"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Tilføj hvert e-maildomæne, som dit team bruger, og bekræft det derefter med en TXT-post i DNS."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Tilføj hvert e-maildomæne, som dit team bruger, og bekræft det derefter med en TXT-post i DNS. Med Enterprise bliver nye brugere på et bekræftet domæne også medlem af teamet, og Kræv SSO gælder for dem."
 
@@ -6697,10 +6637,6 @@ msgstr "Inaktiv, fordi automatisk optagelse er slået fra."
 #: src/product/pages.rs
 msgid "Inactive because call detection or recording notifications are off."
 msgstr "Inaktiv, fordi registrering af opkald eller underretninger om optagelse er slået fra."
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Den installeres, næste gang du åbner Anarlog."
 
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."

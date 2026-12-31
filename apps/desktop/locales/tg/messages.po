@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Калид нигоҳ дошта шуд"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Калидҳо дар анбори калидҳои система мемонанд ва бевосита ба провайдер мераванд. Моделҳои калиди нигоҳдошташуда дар интихобгари модел пайдо мешаванд."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Ягон модел ёфт нашуд."
 
@@ -136,10 +132,6 @@ msgstr "Бо тарифе ворид шавед, ки аллакай бароя�
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Шояд як қисми аудио аллакай ба провайдери транскрипсияи шумо фиристода шудааст, бинобар ин Anarlog онро дубора намефиристад, магар ин ки худатон аз нав кӯшиш кунед."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Муҳтавои ёддоштҳоро дар тамоми паҳнои равзана густариш медиҳад, ба ҷойи он ки ба паҳнои лавҳаи «Ҳар чизеро пурсед» мувофиқ кунад."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1455,10 +1447,6 @@ msgid "Company"
 msgstr "Ширкат"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Free, Pro, Team ва Enterprise-ро муқоиса кунед."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Муқоисаи тарифҳо"
 
@@ -1523,10 +1511,6 @@ msgstr "Барои пурра кардани тамосҳо CRM-ро дар Та
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "CRM-ро пайваст кунед, то тамосҳои худро аз Anarlog ҷустуҷӯ кунед. Пайвастҳо тавассути ҳисоби Anarlog-и шумо идора мешаванд."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2344,10 +2328,6 @@ msgstr "Агар дастгоҳи дигари тасдиқшуда дастра
 msgid "Event notifications"
 msgstr "Огоҳиҳои рӯйдодҳо"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Ҳар гуфтугӯ ба қиссаи шумо чизе меафзояд."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Ҳар ёддоште, ки пас аз фаъол кардани ин автоматикунонӣ ҷамъбаст мешавад, дар ин ҷо ҳамчун як файл бо хулоса ва стенограмма дар формати интихобшуда нигоҳ дошта мешавад. Anarlog бояд кушода бошад."
@@ -2794,10 +2774,6 @@ msgstr "Дохил кардан"
 msgid "Include meeting ID"
 msgstr "ID-и вохӯрӣ"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Стенограммаҳои воридшударо дар бар мегирад. Гуфтугӯҳои нестшуда ба ҳисоб гирифта намешаванд."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Коди дохили сатр"
@@ -2939,10 +2915,6 @@ msgstr "Нигоҳ доштани таҳрирҳои барномаи компю
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Ҳамеша нигоҳ доштан"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Ёддоштҳо ба таври худкор навсозӣ мешаванд."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3094,10 +3066,6 @@ msgstr "Вазифаҳои амалиро номбар кун."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Гӯш мекунад…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Қадамҳои хурде, ки ба нигоҳ доштан меарзанд. Онҳоро бо суръати худ ҷамъ кунед."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4283,10 +4251,6 @@ msgstr "гирифта шуд"
 #: src/shared/open-note-dialog.tsx
 msgid "Recent"
 msgstr "Охиринҳо"
-
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Навиштаҷоти охирини CloudSync аз журнали барнома."
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
@@ -5529,10 +5493,6 @@ msgstr "Ёддошти такмилёфтаро бо қарорҳо ва кор�
 msgid "Talk to sales"
 msgstr "Тамос бо шуъбаи фурӯш"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Ба агентҳои барномасозӣ ёд диҳед, ки CLI ва MCP-и Anarlog-ро кай ва чӣ тавр истифода баранд"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Даста"
@@ -5664,10 +5624,6 @@ msgstr "Вазифа"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Минтақаи вақт"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Маслиҳат: Номи ҳамкорон, ихтисораҳо, истилоҳоти ширкат ва маҳсулотро илова кунед."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -6006,10 +5962,6 @@ msgstr "Вазифаҳои вохӯрӣ ва корҳои хулосаро ис�
 msgid "Use the other version"
 msgstr "Истифодаи версияи дигар"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Ин доменро барои пайвандҳое истифода баред, ки аз ин фазои корӣ мубодила мешаванд."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Истифодаи ин сарлавҳа"
@@ -6025,14 +5977,6 @@ msgstr "Барои дидан чеҳра ё PIN-и Windows Hello ё паролр
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Истифодаи почтаи корӣ"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Барои диктовка ва вохӯриҳо истифода мешавад."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Барои хулосаҳо ва чат истифода мешавад."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -8962,10 +8906,6 @@ msgid "Add domain"
 msgstr "Иловаи домен"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Ҳар як домени почтаи дастаатонро илова кунед, пас онро бо сабти DNS TXT тасдиқ намоед."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Ҳар як домени почтаи дастаатонро илова кунед, пас онро бо сабти DNS TXT тасдиқ намоед. Дар Enterprise корбарони наве, ки бо домени тасдиқшуда ба қайд гирифта мешаванд, низ ба ин даста ҳамроҳ мешаванд ва «Талаб кардани SSO» ба онҳо дахл дорад."
 
@@ -9742,10 +9682,6 @@ msgstr "Ғайрифаъол, зеро сабти худкор хомӯш аст
 #: src/product/pages.rs
 msgid "Inactive because call detection or recording notifications are off."
 msgstr "Ғайрифаъол, зеро ошкорсозии занг ё огоҳиҳои сабт хомӯшанд."
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Он ҳангоми кушодани навбатии Anarlog насб мешавад."
 
 #: src/product/pages.rs
 msgid "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation."

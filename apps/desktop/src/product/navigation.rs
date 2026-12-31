@@ -519,13 +519,6 @@ impl AiPage {
             Self::Intelligence => "intelligence",
         }
     }
-
-    pub fn subtitle(self) -> &'static str {
-        match self {
-            Self::Voice => "Used for dictation and meetings.",
-            Self::Intelligence => "Used for summaries and chat.",
-        }
-    }
 }
 
 pub fn in_sidebar(page: Page) -> bool {

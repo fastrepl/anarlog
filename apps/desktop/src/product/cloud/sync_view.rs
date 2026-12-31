@@ -933,70 +933,56 @@ impl SyncView {
                 )
             })
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_4()
-                    .child(
-                        small_text(
-                            i18n::t("Keep notes current automatically.", cx),
-                            colors.muted_foreground,
-                        )
-                        .flex_1()
-                        .min_w(px(128.)),
+                div().flex().justify_end().child(
+                    controls::wrapping_label(
+                        Button::new("sync-now", ButtonVariant::Outline, colors)
+                            .icon("product/RefreshIcon.svg", 14.)
+                            .disabled(!sync_now_enabled),
+                        sync_now.text,
                     )
-                    .child(
-                        controls::wrapping_label(
-                            Button::new("sync-now", ButtonVariant::Outline, colors)
-                                .icon("product/RefreshIcon.svg", 14.)
-                                .disabled(!sync_now_enabled),
-                            sync_now.text,
-                        )
-                        .a11y_disabled_language(!sync_now_enabled, sync_now.locale)
-                        .when(sync_now_enabled, |view| {
-                            view.on_click(cx.listener(|this, _, _, cx| {
-                                this.run(
-                                    Pending::SyncNow,
-                                    SyncCommand::SyncNow,
-                                    |this, result, cx| match result {
-                                        Ok(_) => {}
-                                        Err(error) => {
-                                            let [failure_stage, error_code, retryable, attempt] =
-                                                crate::telemetry::failure_properties_text(
-                                                    &error, "sync",
-                                                );
-                                            crate::telemetry::track(
-                                                "cloud_sync_failed",
-                                                &[
-                                                    ("trigger", serde_json::json!("manual")),
-                                                    failure_stage,
-                                                    error_code,
-                                                    retryable,
-                                                    attempt,
-                                                ],
+                    .a11y_disabled_language(!sync_now_enabled, sync_now.locale)
+                    .when(sync_now_enabled, |view| {
+                        view.on_click(cx.listener(|this, _, _, cx| {
+                            this.run(
+                                Pending::SyncNow,
+                                SyncCommand::SyncNow,
+                                |this, result, cx| match result {
+                                    Ok(_) => {}
+                                    Err(error) => {
+                                        let [failure_stage, error_code, retryable, attempt] =
+                                            crate::telemetry::failure_properties_text(
+                                                &error, "sync",
                                             );
-                                            crate::telemetry::capture_operational_error(
-                                                "cloud_sync_manual",
-                                                Some("sync"),
-                                                &error,
-                                                None,
-                                                None,
-                                            );
-                                            this.keychain_error = error
-                                                .contains("could not access your recovery key");
-                                            toasts::localized_error(
-                                                crate::i18n::message_resolved(&error, cx),
-                                                cx,
-                                            );
-                                        }
-                                    },
-                                    cx,
-                                )
-                            }))
-                        }),
-                    ),
+                                        crate::telemetry::track(
+                                            "cloud_sync_failed",
+                                            &[
+                                                ("trigger", serde_json::json!("manual")),
+                                                failure_stage,
+                                                error_code,
+                                                retryable,
+                                                attempt,
+                                            ],
+                                        );
+                                        crate::telemetry::capture_operational_error(
+                                            "cloud_sync_manual",
+                                            Some("sync"),
+                                            &error,
+                                            None,
+                                            None,
+                                        );
+                                        this.keychain_error =
+                                            error.contains("could not access your recovery key");
+                                        toasts::localized_error(
+                                            crate::i18n::message_resolved(&error, cx),
+                                            cx,
+                                        );
+                                    }
+                                },
+                                cx,
+                            )
+                        }))
+                    }),
+                ),
             )
             .children(state.and_then(|state| health(state, i18n::current_locale(cx), colors)))
             .child(self.log(colors, cx))
@@ -1030,24 +1016,10 @@ impl SyncView {
                     .child(
                         div()
                             .min_w_0()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .line_height(px(16.))
-                                    .font(crate::ui::theme::heading_font())
-                                    .child(wrapped_text(i18n::t("Sync log", cx))),
-                            )
-                            .child(
-                                div()
-                                    .mt(px(2.))
-                                    .text_size(px(11.))
-                                    .line_height(px(16.))
-                                    .text_color(colors.muted_foreground)
-                                    .child(wrapped_text(i18n::t(
-                                        "Recent CloudSync entries from the app log.",
-                                        cx,
-                                    ))),
-                            ),
+                            .text_xs()
+                            .line_height(px(16.))
+                            .font(crate::ui::theme::heading_font())
+                            .child(wrapped_text(i18n::t("Sync log", cx))),
                     )
                     .child(
                         controls::icon("product/ArrowDown01Icon.svg", 14., colors.muted_foreground)

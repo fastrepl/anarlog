@@ -66,10 +66,6 @@ msgid "Key saved"
 msgstr "कुंजी सेव हो गई"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "कुंजियाँ सिस्टम कीरिंग में रहती हैं और सीधे प्रदाता के पास जाती हैं। सेव की गई कुंजी के मॉडल, मॉडल पिकर में दिखते हैं।"
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "कोई मॉडल नहीं मिला।"
 
@@ -104,10 +100,6 @@ msgstr "जिस प्लान के लिए आप पहले से �
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "हो सकता है कि कुछ ऑडियो आपके ट्रांसक्रिप्शन प्रदाता को पहले ही भेजा जा चुका हो, इसलिए जब तक आप फिर से कोशिश नहीं करते, Anarlog उसे दोबारा नहीं भेजेगा।"
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "नोट के कॉन्टेंट को \"कुछ भी पूछें\" बार की चौड़ाई के बराबर रखने के बजाय विंडो की पूरी चौड़ाई में फैलाता है।"
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1427,10 +1419,6 @@ msgid "Company"
 msgstr "कंपनी"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "मुफ़्त, Pro, Team और Enterprise की तुलना करें।"
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "प्लान की तुलना करें"
 
@@ -1495,10 +1483,6 @@ msgstr "संपर्कों की जानकारी बढ़ाने
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Anarlog से अपने संपर्क खोजने के लिए कोई CRM कनेक्ट करें। कनेक्शन आपके Anarlog खाते से प्रबंधित होते हैं।"
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2316,10 +2300,6 @@ msgstr "मंज़ूरी पाया हुआ दूसरा डिव�
 msgid "Event notifications"
 msgstr "इवेंट की सूचनाएँ"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "हर बातचीत आपकी कहानी में कुछ जोड़ती है।"
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "यह ऑटोमेशन चालू करने के बाद जिस भी नोट का सारांश बनता है, वह यहाँ चुने गए फ़ॉर्मैट में एक फ़ाइल के रूप में सेव होता है, जिसमें उसका सारांश और ट्रांसक्रिप्ट होता है। Anarlog खुला होना चाहिए।"
@@ -2766,10 +2746,6 @@ msgstr "शामिल करें"
 msgid "Include meeting ID"
 msgstr "मीटिंग ID शामिल करें"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "इंपोर्ट किए गए ट्रांसक्रिप्ट शामिल हैं। डिलीट की गई बातचीत शामिल नहीं हैं।"
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "इनलाइन कोड"
@@ -2911,10 +2887,6 @@ msgstr "डेस्कटॉप के बदलाव रखें"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "हमेशा के लिए रखें"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "नोट को अपने आप अप-टू-डेट रखें।"
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3066,10 +3038,6 @@ msgstr "ऐक्शन आइटम की सूची बनाएँ।"
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "सुन रहा है…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "सहेजने लायक छोटे-छोटे कदम। इन्हें अपनी रफ़्तार से इकट्ठा करें।"
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4255,10 +4223,6 @@ msgstr "प्राप्त"
 #: src/shared/open-note-dialog.tsx
 msgid "Recent"
 msgstr "हाल के"
-
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "ऐप लॉग से हाल की CloudSync एंट्री।"
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
@@ -5501,10 +5465,6 @@ msgstr "फ़ैसलों और फ़ॉलो-अप वाला बे�
 msgid "Talk to sales"
 msgstr "सेल्स टीम से बात करें"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "कोडिंग एजेंट को सिखाएँ कि Anarlog CLI और MCP कब और कैसे इस्तेमाल करने हैं"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "टीम"
@@ -5636,10 +5596,6 @@ msgstr "टिकट"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "टाइमज़ोन"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "सुझाव: टीम के साथियों के नाम, संक्षिप्त रूप, कंपनी की खास शब्दावली और प्रॉडक्ट से जुड़े शब्द जोड़ें।"
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5978,10 +5934,6 @@ msgstr "मीटिंग के ऐक्शन आइटम और सार�
 msgid "Use the other version"
 msgstr "दूसरा वर्शन इस्तेमाल करें"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "इस वर्कस्पेस से साझा किए गए लिंक के लिए यह डोमेन इस्तेमाल करें।"
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "यह शीर्षक इस्तेमाल करें"
@@ -5997,14 +5949,6 @@ msgstr "देखने के लिए Windows Hello चेहरा, PIN य�
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "ऑफ़िस का ईमेल इस्तेमाल करें"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "डिक्टेशन और मीटिंग के लिए इस्तेमाल होता है।"
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "सारांश और चैट के लिए इस्तेमाल होता है।"
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6381,10 +6325,6 @@ msgstr "एक रिकॉर्डिंग चल रही है"
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "डोमेन जोड़ें"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "अपनी टीम के हर ईमेल डोमेन को जोड़ें, फिर DNS TXT रिकॉर्ड से उसकी पुष्टि करें।"
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
@@ -6964,10 +6904,6 @@ msgstr "Anarlog बंद करें"
 #: src/product/pages.rs
 msgid "Languages"
 msgstr "भाषाएँ"
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "अगली बार Anarlog खोलने पर यह इंस्टॉल हो जाएगा।"
 
 #: src/product/pages.rs
 msgid "Select sound"

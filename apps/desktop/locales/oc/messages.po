@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Clau salvada"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Las claus demòran dins lo pòrtaclaus del sistèma e van dirèctament al provesidor. Los modèls d'una clau salvada apareisson dins lo selector de modèls."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Cap de modèl pas trobat."
 
@@ -136,10 +132,6 @@ msgstr "Connectatz-vos amb un abonament que pagatz ja. Las requèstas comptan di
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Benlèu qu'una partida de l'àudio es ja estada mandada a vòstre provesidor de transcripcion, doncas Anarlog la tornarà pas mandar levat se tornatz ensajar."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Espandís lo contengut de las nòtas sus tota la largor de la fenèstra al luòc de l'ajustar a la largor de la barra \"Demandatz çò que volètz\"."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1455,10 +1447,6 @@ msgid "Company"
 msgstr "Entrepresa"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Comparatz Free, Pro, Team e Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Comparar las fòrmulas"
 
@@ -1523,10 +1511,6 @@ msgstr "Connectatz un CRM dins Paramètres › Integracions › CRM per completa
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Connectatz un CRM per cercar vòstres contactes dempuèi Anarlog. Las connexions se gerisson amb vòstre compte Anarlog."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2344,10 +2328,6 @@ msgstr "Picatz vòstra clau de recuperacion salvada quand cap d'autre aparelh ap
 msgid "Event notifications"
 msgstr "Notificacions d'eveniments"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Cada conversacion s'apond a vòstra istòria."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Cada nòta resumida aprèp l'activacion d'aquesta automatizacion es salvada aicí dins un fichièr amb son resumit e sa transcripcion al format causit. Anarlog deu èsser dobèrt."
@@ -2794,10 +2774,6 @@ msgstr "Inclure"
 msgid "Include meeting ID"
 msgstr "Inclure l'ID de la reünion"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Inclutz las transcripcions importadas. Las conversacions suprimidas son exclusas."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Còdi en linha"
@@ -2939,10 +2915,6 @@ msgstr "Gardar las modificacions de l'ordenador"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Gardar per totjorn"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Manténer las nòtas a jorn automaticament."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3094,10 +3066,6 @@ msgstr "Fai la lista de las accions de far."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Escota…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "De pichons passes que meritan d'èsser gardats. Collectatz-los a vòstre ritme."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4283,10 +4251,6 @@ msgstr "recebut"
 #: src/shared/open-note-dialog.tsx
 msgid "Recent"
 msgstr "Recent"
-
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Entradas CloudSync recentas del jornal de l'aplicacion."
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
@@ -5529,10 +5493,6 @@ msgstr "Prene la nòta melhorada amb las decisions e lo seguit."
 msgid "Talk to sales"
 msgstr "Contactar l'equipa comerciala"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Ensenhatz als agents de programacion quand e cossí utilizar la CLI e lo MCP d'Anarlog"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Equipa"
@@ -5664,10 +5624,6 @@ msgstr "Tiquet"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Fus orari"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Conselh : apondètz los noms dels collègas, d'acronims, lo vocabulari de l'entrepresa e de tèrmes de produches."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -6006,10 +5962,6 @@ msgstr "Utilizar las accions de far de la reünion e las tascas del resumit."
 msgid "Use the other version"
 msgstr "Utilizar l'autra version"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Utilizar aqueste domeni pels ligams partejats dempuèi aqueste espaci de trabalh."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Utilizar aqueste títol"
@@ -6025,14 +5977,6 @@ msgstr "Utilizatz lo reconeissement facial de Windows Hello, lo PIN o lo senhal 
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Utilizar un corrièl professional"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Utilizat per la dictada e las reünions."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Utilizat pels resumits e lo chat."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6520,10 +6464,6 @@ msgstr "Talha reala"
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "Apondre un domeni"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Apondètz cada domeni de corrièl qu'utiliza vòstra equipa, puèi verificatz-lo amb un enregistrament DNS TXT."
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
@@ -8879,10 +8819,6 @@ msgstr "Arguments d'aisina invalids."
 #: src/meeting/model.rs
 msgid "Invalid transcript word; original data preserved."
 msgstr "Mot de transcripcion invalid ; las donadas originalas son conservadas."
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "S'installarà al còp seguent que dobriretz Anarlog."
 
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."

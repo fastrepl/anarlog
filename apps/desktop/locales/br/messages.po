@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Gwaredet eo an alc'hwez"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Chom a ra an alc'hwezioù e doug-alc'hwezioù ar reizhiad ha mont a reont war-eeun d'ar pourchaser. Modeloù un alc'hwez gwaredet a zeu war wel e dibaber ar modeloù."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "N'eus bet kavet model ebet."
 
@@ -136,10 +132,6 @@ msgstr "Kevreit gant ur steuñv a baeit dija. Kontet e vez ar rekedoù e bevenno
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Marteze ez eus bet kaset un tamm eus ar son d'ho pourchaser treuzskrivañ dija, setu ne gaso ket Anarlog anezhañ ur wech ouzhpenn ma ne esaeit ket adarre."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Astenn a ra danvez an notennoù war led ar prenestr a-bezh e-lec'h heuliañ led ar varrenn \"Goulennit n'eus forzh petra\"."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1463,10 +1455,6 @@ msgid "Company"
 msgstr "Embregerezh"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Keñveriañ Digoust, Pro, Team hag Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Keñveriañ ar steuñvoù"
 
@@ -1531,10 +1519,6 @@ msgstr "Kennaskit ur CRM en Arventennoù › Enframmadurioù › CRM evit klokaa
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Kennaskit ur CRM evit klask ho tarempredoù adalek Anarlog. Meret e vez ar c'hennaskoù gant ho kont Anarlog."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2352,10 +2336,6 @@ msgstr "Roit hoc'h alc'hwez adtapout gwaredet pa n'eo ket hegerz un trevnad apro
 msgid "Event notifications"
 msgstr "Kemennadennoù darvoudoù"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Pep kaozeadenn a ouzhpenn un dra bennak d'hoc'h istor."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Gwaredet e vez amañ pep notenn diverret goude gweredekaat an aotomatekadur-mañ, en ur restr hepken gant he diverradenn hag he zreuzskrivadenn, er furmad diuzet. Ret eo da Anarlog bezañ digor."
@@ -2802,10 +2782,6 @@ msgstr "Lakaat e-barzh"
 msgid "Include meeting ID"
 msgstr "Lakaat ID an emvod e-barzh"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Kontet e vez an treuzskrivadennoù enporzhiet. Ne vez ket kontet ar c'haozeadennoù diverket."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Kod enlinenn"
@@ -2947,10 +2923,6 @@ msgstr "Mirout kemmoù ar burev"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Mirout da viken"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Derc'hel an notennoù hizivaet ent emgefre."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3102,10 +3074,6 @@ msgstr "Rollañ an traoù d'ober."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "O selaou…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Pazioù bihan a dalvez ar boan mirout. Dastumit anezho d'ho lusk."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4291,10 +4259,6 @@ msgstr "degemeret"
 #: src/shared/open-note-dialog.tsx
 msgid "Recent"
 msgstr "Nevez zo"
-
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Enmonedoù CloudSync diwezhañ eus kerzhlevr an arload."
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
@@ -5537,10 +5501,6 @@ msgstr "Kemer an notenn wellaet gant an divizoù hag an traoù da heuliañ."
 msgid "Talk to sales"
 msgstr "Kaozeal gant ar skipailh gwerzhañ"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Deskiñ d'an ajanted kodañ pegoulz ha penaos implijout Anarlog CLI ha MCP"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Skipailh"
@@ -5672,10 +5632,6 @@ msgstr "Tiked"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Gwerzhid-eur"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Ali: ouzhpennit anvioù kenseurted, berradurioù, gerioù an embregerezh hag anvioù produioù."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -6014,10 +5970,6 @@ msgstr "Implijout traoù d'ober an emvod ha kefridioù an diverradenn."
 msgid "Use the other version"
 msgstr "Implijout ar stumm all"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Implijout an domani-mañ evit an ereoù rannet eus an takad labour-mañ."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Implijout an titl-mañ"
@@ -6033,14 +5985,6 @@ msgstr "Implijit dremm, PIN pe c'her-tremen Windows Hello evit gwelet."
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Implijout ar postel labour"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Implijet evit an diktañ hag an emvodoù."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Implijet evit an diverradennoù hag ar flap."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -8277,10 +8221,6 @@ msgid "Add each email domain your team uses, then verify it with a DNS TXT recor
 msgstr "Ouzhpennit pep domani postel implijet gant ho skipailh, ha gwiriit anezhañ goude gant un enrolladenn DNS TXT. Gant Enterprise, an enskrivadurioù nevez war un domani gwiriet a zeu ivez er skipailh-mañ, ha talvezout a ra Rediañ an SSO evito."
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Ouzhpennit pep domani postel implijet gant ho skipailh, ha gwiriit anezhañ goude gant un enrolladenn DNS TXT."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "Ouzhpennañ un domani"
 
@@ -8796,10 +8736,6 @@ msgstr "Staliet e vez an hizivadennoù pellgarget ar wech a zeu ma tigorit Anarl
 #: src/product/pages.rs
 msgid "When an update is ready, Anarlog restarts after a 30-second countdown you can cancel. It waits for meetings to end."
 msgstr "Pa vez prest un hizivadenn ec'h adloc'h Anarlog goude un niveradur war-gil a 30 eilenn a c'hallit nullañ. Gortoz a ra dibenn an emvodoù."
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Staliet e vo ar wech a zeu ma tigorit Anarlog."
 
 #: src/product/pages.rs
 msgid "Inactive because automatic recording is disabled."

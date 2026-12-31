@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "キーを保存済み"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "キーはシステムのキーリングに保存され、プロバイダーに直接送信されます。保存したキーで使えるモデルは、モデル選択に表示されます。"
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "モデルが見つかりません。"
 
@@ -136,10 +132,6 @@ msgstr "すでに契約しているプランでサインインします。利用
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "一部の音声が、ご利用の文字起こしプロバイダーにすでに送信されている可能性があるため、ご自身で再試行しない限り、Anarlogがその音声を再送信することはありません。"
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "ノートの内容を「何でも聞いてください」バーの幅に合わせず、ウインドウの幅いっぱいに表示します。"
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1473,10 +1465,6 @@ msgid "Company"
 msgstr "会社"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Free、Pro、Team、Enterpriseの各プランを比較できます。"
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "プランを比較"
 
@@ -1537,10 +1525,6 @@ msgstr "CRMを接続"
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › Integrations › CRM to enrich contacts."
 msgstr "連絡先の情報を補完するには、「設定」›「連携」›「CRM」でCRMを接続してください。"
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "CRMを接続すると、Anarlogから連絡先を検索できます。接続はAnarlogアカウントで管理されます。"
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -2362,10 +2346,6 @@ msgstr "承認済みの別のデバイスが使えない場合は、保存した
 msgid "Event notifications"
 msgstr "予定の通知"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "会話のひとつひとつが、あなたのストーリーになります。"
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "この自動化を有効にした後に要約されたノートは、それぞれ要約と文字起こしを含む1つのファイルとして、選択した形式でここに保存されます。Anarlogを開いておく必要があります。"
@@ -2824,10 +2804,6 @@ msgstr "含める内容"
 msgid "Include meeting ID"
 msgstr "会議IDを含める"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "インポートした文字起こしを含みます。削除した会話は含まれません。"
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "インラインコード"
@@ -2969,10 +2945,6 @@ msgstr "デスクトップの編集内容を保持"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "無期限に保持"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "ノートを自動的に最新の状態に保ちます。"
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3128,10 +3100,6 @@ msgstr "アクションアイテムを一覧にする"
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "聞き取り中…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "残しておきたい小さな一歩。自分のペースで集めましょう。"
 
 #: src/settings/ai/stt/select.tsx
 msgid "Live"
@@ -4285,10 +4253,6 @@ msgstr "受信"
 #: src/shared/open-note-dialog.tsx
 msgid "Recent"
 msgstr "最近の項目"
-
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "アプリログ内の最近のCloudSyncエントリ。"
 
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
@@ -5538,10 +5502,6 @@ msgstr "決定事項とフォローアップを含む、AIで強化されたノ�
 msgid "Talk to sales"
 msgstr "営業担当に問い合わせ"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Anarlog CLIとMCPをいつ、どのように使うかをコーディングエージェントに教えます"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "チーム"
@@ -5677,10 +5637,6 @@ msgstr "チケット"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "タイムゾーン"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "ヒント：チームメンバーの名前、略語、社内用語、製品用語を追加しましょう。"
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -6011,10 +5967,6 @@ msgstr "会議のアクションアイテムと要約内のタスクを使用し
 msgid "Use the other version"
 msgstr "もう一方のバージョンを使用"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "このワークスペースから共有するリンクにこのドメインを使用します。"
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "このタイトルを使用"
@@ -6030,14 +5982,6 @@ msgstr "表示するには、Windows Helloの顔認証、PIN、またはパス�
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "仕事用メールアドレスを使用"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "音声入力と会議に使用します。"
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "要約とチャットに使用します。"
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6487,10 +6431,6 @@ msgstr "アカウント情報を更新しました。"
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "ドメインを追加"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "チームで使用している各メールドメインを追加し、DNSのTXTレコードで認証してください。"
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."

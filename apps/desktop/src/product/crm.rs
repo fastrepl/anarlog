@@ -819,30 +819,22 @@ impl Render for CrmView {
                 .text_color(colors.muted_foreground)
                 .child(text)
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
-            .child(muted(crate::i18n::t(
-                "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account.",
-                cx,
-            )))
-            .map(|view| {
-                if !self.signed_in {
-                    return view.child(muted(crate::i18n::t("Sign in to connect a CRM.", cx)));
-                }
-                view.child(
-                    div()
-                        .rounded(radius::LG)
-                        .border_1()
-                        .border_color(colors.border)
-                        .bg(colors.card)
-                        .overflow_hidden()
-                        .children(PROVIDERS.iter().enumerate().map(|(index, provider)| {
-                            self.provider_row(provider, index == 0, &colors, window, cx)
-                        })),
-                )
-            })
+        div().flex().flex_col().gap_6().map(|view| {
+            if !self.signed_in {
+                return view.child(muted(crate::i18n::t("Sign in to connect a CRM.", cx)));
+            }
+            view.child(
+                div()
+                    .rounded(radius::LG)
+                    .border_1()
+                    .border_color(colors.border)
+                    .bg(colors.card)
+                    .overflow_hidden()
+                    .children(PROVIDERS.iter().enumerate().map(|(index, provider)| {
+                        self.provider_row(provider, index == 0, &colors, window, cx)
+                    })),
+            )
+        })
     }
 }
 
