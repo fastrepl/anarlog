@@ -49,16 +49,18 @@ pub fn carry_manual_names(
         .filter(|words| words.iter().any(|word| !word.text.is_empty()))
         .count()
         == 1;
-    for (source, previous) in sources.iter().zip(read) {
+    let mut placed = false;
+    for (at, (source, previous)) in sources.iter().zip(read).enumerate() {
         let (assignments, unreadable) = read_assignments(&source.speaker_hints, &previous);
         if unreadable {
             lose(&mut unmatched, "");
         }
         let mut owners = manual_owners(&assignments, &previous);
-        let anywhere = same_audio(previous.iter(), &next, &heard, |_, _| true)
-            && !(lone
-                && (fits_later(&previous, &next, &heard, lone)
-                    || rests_on_one_word(&previous, &next, &heard)));
+        let doubtful = lone || (at > 0 && !placed);
+        let unclear = doubtful
+            && (fits_later(&previous, &next, &heard, true)
+                || rests_on_one_word(&previous, &next, &heard));
+        let anywhere = same_audio(previous.iter(), &next, &heard, |_, _| true);
         let whole = same_audio(previous.iter(), &next, &heard, compatible);
         let aligned = [MIC_CHANNEL, REMOTE_CHANNEL, MIXED_CHANNEL].map(|channel| {
             let said = previous.iter().filter(|word| word.channel == channel);
@@ -68,10 +70,11 @@ pub fn carry_manual_names(
         let after_the_others = spoken().all(|word| word.start >= placed_until);
         if aligned.contains(&true) {
             placed_until = spoken().fold(placed_until, |until, word| until.max(word.end));
+            placed |= after_the_others && !unclear;
         }
         let named = owners.clone();
         for (word, owner) in previous.iter().zip(&mut owners) {
-            if !(after_the_others && aligned[word.channel as usize] && word.usable)
+            if (unclear || !(after_the_others && aligned[word.channel as usize] && word.usable))
                 && let Some(owner) = owner.take()
             {
                 lose(&mut unmatched, &assignments[owner].human_id);
@@ -2662,6 +2665,31 @@ mod tests {
                 assert_eq!(shown, "- - -");
                 assert_eq!(unmatched, ["ana"]);
             }
+        }
+    }
+
+    #[test]
+    fn a_later_part_is_looked_for_later_while_no_earlier_part_has_been_found() {
+        let said = |text, start| (text, start, start + 400, REMOTE, Some(0));
+        let reworded = transcript("o", &[said("welcome", 0)]);
+        let mut untimed = reworded.clone();
+        (untimed.words[0].start_ms, untimed.words[0].end_ms) = (None, None);
+        for first in [reworded, untimed] {
+            for name in [voice("ana", REMOTE, Some(0)), turn("ana", &["p0"])] {
+                let second = named(transcript("p", &[said("hello", 0)]), &[name]);
+                let next = [said("hello", 0), said("thanks", 1_000)];
+                let again = [&next[..], &[said("hello", 60_000)]].concat();
+                let (shown, unmatched, _) =
+                    carry(&[first.clone(), second], &transcript("n", &again));
+                assert_eq!(shown, "- - -");
+                assert_eq!(unmatched, ["ana"]);
+            }
+
+            let clear = [said("we", 0), said("launch", 500), said("today", 1_000)];
+            let second = named(transcript("p", &clear), &[voice("ana", REMOTE, Some(0))]);
+            let next = [&clear[..], &[said("hello", 60_000)]].concat();
+            let (shown, unmatched, _) = carry(&[first, second], &transcript("n", &next));
+            assert_eq!((shown.as_str(), unmatched.len()), ("ana ana ana -", 0));
         }
     }
 
