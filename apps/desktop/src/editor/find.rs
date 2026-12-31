@@ -711,8 +711,19 @@ pub fn carry_selection(
                     && let Some(was) = slice(&old[index], &part)
                     && let Some(now) = slice(&new[from], &(start - offset..end - offset))
                     && was != now
+                    && let Some(old_left) = slice(&old[index], &(0..part.start))
+                    && let Some(old_right) =
+                        slice(&old[index], &(part.end..range.end - range.start))
+                    && let Some(left) = slice(&new[from], &(0..start - offset))
+                    && let Some(right) =
+                        slice(&new[from], &(end - offset..new_ranges[from].end - offset))
                     && (index == last && now.starts_with(was)
-                        || index == first && now.ends_with(was))
+                        || index == first && now.ends_with(was)
+                        || old[index].matches(was).nth(1).is_none()
+                            && (left.contains(was)
+                                && (old_left.is_empty() || !left.ends_with(old_left))
+                                || right.contains(was)
+                                    && (old_right.is_empty() || !right.starts_with(old_right))))
                 {
                     return false;
                 }
@@ -1587,6 +1598,12 @@ mod tests {
             (
                 "[the team] meets today",
                 vec!["the new staff and the team|", "meets today"],
+            ),
+            ("[วันนี้]ประชุม", vec!["วันพรุ่งนี้|และวันนี้", "ประชุม"]),
+            ("]วันนี้[ประชุม", vec!["|วันพรุ่งนี้และวันนี้", "ประชุม"]),
+            (
+                "Status: [!OK!] today",
+                vec!["Status: [!👍!] today, was !OK!"],
             ),
         ] {
             let merged: Vec<_> = after
