@@ -4023,6 +4023,49 @@ fn text_command_lifts_one_list_or_quote_row_and_keeps_its_neighbors() {
 }
 
 #[test]
+fn text_command_takes_a_quoted_heading_out_of_the_quote_in_one_step() {
+    let paragraph = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let heading =
+        json!({"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Title"}]});
+    let quote = |content: Vec<Value>| json!({"type":"blockquote","content":content});
+    let before = json!({"type":"doc","content":[quote(vec![paragraph("one"), heading, paragraph("three")])]});
+    let mut editor = fixture(before.clone());
+    editor.select(Selection {
+        anchor: caret_at(&editor, &[0, 1], 4),
+        head: caret_at(&editor, &[0, 1], 1),
+    });
+    editor.set_text().unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"],
+        json!([
+            quote(vec![paragraph("one")]),
+            paragraph("Title"),
+            quote(vec![paragraph("three")])
+        ])
+    );
+    assert_eq!(
+        editor.selection,
+        Selection {
+            anchor: caret_at(&editor, &[1], 4),
+            head: caret_at(&editor, &[1], 1),
+        }
+    );
+    editor.undo().unwrap();
+    assert_eq!(editor.document.root.value(), before);
+
+    editor.select(Selection::caret(caret_at(&editor, &[0, 1], 0)));
+    editor.backspace_smart(false).unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"],
+        json!([quote(vec![
+            paragraph("one"),
+            paragraph("Title"),
+            paragraph("three")
+        ])])
+    );
+}
+
+#[test]
 fn list_command_on_one_item_keeps_the_other_rows_and_their_numbers() {
     let paragraph = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
     let item = |content: Vec<Value>| json!({"type":"listItem","content":content});

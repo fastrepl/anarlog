@@ -2004,23 +2004,46 @@ impl EditorModel {
         self.transaction(|model| model.set_block_inner(kind, level))
     }
 
+    pub fn set_text(&mut self) -> EditResult<()> {
+        let quoted = match self.rows_to_set("paragraph")?.as_slice() {
+            [row] => {
+                row.node.kind() != "paragraph"
+                    && self
+                        .document
+                        .node(&row.path[..row.path.len() - 1])
+                        .is_some_and(|parent| parent.kind() == "blockquote")
+            }
+            _ => false,
+        };
+        self.transaction(|model| {
+            model.set_block("paragraph", None)?;
+            if quoted {
+                model.set_block("paragraph", None)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn rows_to_set(&self, kind: &str) -> EditResult<Vec<Resolved>> {
+        let range = self.selection.range();
+        if kind == "codeBlock" || !self.spans_blocks(range.clone()) {
+            let head = self.normalize_endpoint(self.selection.head, false);
+            return Ok(vec![self.document.resolve(head)?]);
+        }
+        let mut rows = super::transform::selected_blocks(&self.document, range.clone())?;
+        rows.retain(|row| {
+            let end = row.start + row.node.children.units();
+            range.end > row.start && range.start < end
+        });
+        Ok(rows)
+    }
+
     fn set_block_inner(&mut self, kind: &str, level: Option<u8>) -> EditResult<()> {
         self.ensure_editable()?;
-        let range = self.selection.range();
-        let mut rows = if kind != "codeBlock" && self.spans_blocks(range.clone()) {
-            let mut blocks = super::transform::selected_blocks(&self.document, range.clone())?;
-            blocks.retain(|block| {
-                let end = block.start + block.node.children.units();
-                range.end > block.start && range.start < end
-            });
-            if blocks.is_empty() {
-                return Ok(());
-            }
-            blocks
-        } else {
-            let head = self.normalize_endpoint(self.selection.head, false);
-            vec![self.document.resolve(head)?]
-        };
+        let mut rows = self.rows_to_set(kind)?;
+        if rows.is_empty() {
+            return Ok(());
+        }
         if kind == "heading" {
             rows.retain(|row| !self.leads_list_item(&row.path));
             if rows.is_empty() {

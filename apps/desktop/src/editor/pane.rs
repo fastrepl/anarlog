@@ -3496,7 +3496,7 @@ impl EditorPane {
 
     fn apply_command(model: &mut EditorModel, command: BlockCommand) -> EditResult<()> {
         match command {
-            BlockCommand::Paragraph => model.set_block("paragraph", None),
+            BlockCommand::Paragraph => model.set_text(),
             BlockCommand::Heading(level) => model.set_block("heading", Some(level)),
             BlockCommand::BulletList => model.set_list("bulletList"),
             BlockCommand::OrderedList => model.set_list("orderedList"),

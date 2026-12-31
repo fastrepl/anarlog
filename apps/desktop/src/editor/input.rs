@@ -454,7 +454,7 @@ impl EditorPane {
             "b" if modifiers.secondary(cx) && modifiers.shift && !modifiers.alt => {
                 model.toggle_blockquote()
             }
-            "0" if modifiers.secondary(cx) && modifiers.alt => model.set_block("paragraph", None),
+            "0" if modifiers.secondary(cx) && modifiers.alt => model.set_text(),
             "1" if modifiers.secondary(cx) && modifiers.alt => model.set_block("heading", Some(1)),
             "2" if modifiers.secondary(cx) && modifiers.alt => model.set_block("heading", Some(2)),
             "3" if modifiers.secondary(cx) && modifiers.alt => model.set_block("heading", Some(3)),
