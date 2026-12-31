@@ -98,7 +98,8 @@ pub fn carry_manual_names(
     let evidence: Vec<_> = (0..next.len())
         .map(|index| gather(index, &next, &heard, &turns, &spoken, &known, &names))
         .collect();
-    let carried = resolve(&next, &evidence, &names);
+    let mut carried = resolve(&next, &evidence, &names);
+    known.unname_rival_copies(&next, &heard, &names, &mut carried);
 
     for (evidence, carried) in evidence.iter().zip(&carried) {
         if carried.is_none() {
@@ -190,6 +191,7 @@ struct Speech<'a> {
     provider_channel: Option<i64>,
     speaker: Option<i64>,
     interpolated: bool,
+    restored: bool,
     timed: bool,
     usable: bool,
 }
@@ -230,6 +232,7 @@ struct Known {
     gone: Vec<bool>,
     disputed: Vec<bool>,
     follows: Vec<bool>,
+    separate: [bool; 3],
 }
 
 impl Known {
@@ -400,6 +403,68 @@ impl Known {
             gone,
             disputed,
             follows,
+            separate: [MIC_CHANNEL, REMOTE_CHANNEL, MIXED_CHANNEL].map(|channel| {
+                next.iter()
+                    .any(|word| word.timed && !word.restored && word.channel == channel)
+            }),
+        }
+    }
+
+    fn unname_rival_copies(
+        &self,
+        next: &[Speech<'_>],
+        heard: &Timeline,
+        names: &[Name],
+        carried: &mut [Option<Carried<'_>>],
+    ) {
+        let at_once = |left: (f64, f64), right: (f64, f64)| {
+            substantial(
+                left.1.min(right.1) - left.0.max(right.0),
+                left.1 - left.0,
+                right.1 - right.0,
+            )
+        };
+        for (index, old) in self.same.iter().enumerate() {
+            let Some(old) = old.map(|old| &self.words[old]) else {
+                continue;
+            };
+            let Some(owner) = old.owner else {
+                continue;
+            };
+            let word = &next[index];
+            let said = (old.start, old.end);
+            if !word.usable || !at_once((word.start, word.end), said) {
+                continue;
+            }
+            for (at, overlap) in heard.over(word.start, word.end) {
+                let copy = &next[at];
+                let time = (copy.start, copy.end);
+                if self.same[at].is_none()
+                    && copy.usable
+                    && repeats(copy, old)
+                    && substantial(overlap, word.end - word.start, copy.end - copy.start)
+                    && at_once(time, said)
+                    && self.times.over(copy.start, copy.end).any(|(other, _)| {
+                        let other = &self.words[other];
+                        let theirs = (other.start, other.end);
+                        other.channel != MIXED_CHANNEL
+                            && !self.separate[other.channel as usize]
+                            && !(compatible(word.channel, other.channel)
+                                && compatible(copy.channel, other.channel))
+                            && at_once(time, theirs)
+                            && !heard.over(other.start, other.end).any(|(index, _)| {
+                                let word = &next[index];
+                                word.text != old.text
+                                    && compatible(word.channel, other.channel)
+                                    && at_once((word.start, word.end), theirs)
+                            })
+                    })
+                {
+                    for copy in [index, at] {
+                        carried[copy].take_if(|name| name.human_id == names[owner].human_id);
+                    }
+                }
+            }
         }
     }
 
@@ -545,11 +610,12 @@ fn read_speech<'a>(
                 .map(profile);
             let start = word.start_ms.unwrap_or(f64::NAN);
             let end = word.end_ms.unwrap_or(f64::NAN);
-            let source = word
+            let metadata = word
                 .metadata
                 .as_ref()
                 .and_then(parse_hint_value_for_render)
-                .and_then(|metadata| metadata["timing"]["source"].as_str().map(str::to_owned));
+                .unwrap_or_default();
+            let source = metadata["timing"]["source"].as_str();
             let timed = start.is_finite() && end.is_finite() && end >= start;
             Speech {
                 id: &word.id,
@@ -559,10 +625,11 @@ fn read_speech<'a>(
                 channel,
                 provider_channel,
                 speaker: provider.and_then(|value| value["speaker_index"].as_i64()),
-                interpolated: source.as_deref() == Some("provider_segment_interpolated"),
+                interpolated: source == Some("provider_segment_interpolated"),
+                restored: metadata["source_channel_restored"] == true,
                 timed,
                 usable: timed
-                    && source.as_deref() != Some("synthetic_text")
+                    && source != Some("synthetic_text")
                     && provider_channel.is_none_or(|provider| provider == channel),
             }
         })
@@ -2188,6 +2255,61 @@ mod tests {
         let (shown, unmatched, _) = carry(&[old], &transcript("n", &next));
         assert_eq!(shown, "- - - me");
         assert_eq!(unmatched, ["me"]);
+    }
+
+    #[test]
+    fn two_copies_at_once_from_two_channels_leave_the_name_off() {
+        let far = |text, start, end| (text, start, end, REMOTE, Some(0));
+        let mic = |text, start, end| (text, start, end, MIC, None);
+        let me = [voice("me", MIC, None)];
+        let said = [
+            mic("plan", 0, 206),
+            mic("launch", 3_000, 3_400),
+            far("yes", 0, 223),
+            far("review", 6_000, 6_400),
+        ];
+        let old = [named(transcript("o", &said), &me)];
+        let rest = [mic("launch", 3_000, 3_400), mic("review", 6_000, 6_400)];
+        let again = |copies: [Said; 2]| {
+            let next: Vec<Said> = copies.into_iter().chain(rest).collect();
+            let (shown, unmatched, _) = carry(&old, &transcript("n", &next));
+            (shown, unmatched)
+        };
+        assert_eq!(
+            again([mic("plan", 26, 249), mic("plan", 49, 255)]),
+            ("- - me -".to_owned(), vec!["me".to_owned()])
+        );
+        assert_eq!(
+            again([mic("plan", 20, 220), mic("plan", 400, 600)]),
+            ("me - me -".to_owned(), Vec::new())
+        );
+
+        let plan = [mic("plan", 26, 249), mic("plan", 49, 255)];
+        let numbered = |text, start, end, channel, extra: &[Said]| {
+            let mut next: Vec<Said> = plan.into_iter().chain([rest[0]]).collect();
+            next.push((text, start, end, channel, Some(1)));
+            next.extend(extra);
+            let mut next = transcript("n", &next);
+            if channel == REMOTE {
+                next.words[3].metadata = Some(json!({"source_channel_restored": true}));
+            }
+            let (shown, unmatched, _) = carry(&old, &next);
+            (shown, unmatched)
+        };
+        for channel in [REMOTE, MIXED] {
+            assert_eq!(
+                numbered("review", 6_000, 6_400, channel, &[]),
+                ("- - me -".to_owned(), vec!["me".to_owned()])
+            );
+        }
+        assert_eq!(
+            numbered("yes", 10, 230, REMOTE, &[rest[1]]),
+            ("me - me - -".to_owned(), Vec::new())
+        );
+        assert_eq!(
+            again([mic("plan", 26, 249), far("plan", 49, 255)]),
+            ("me - me -".to_owned(), Vec::new())
+        );
     }
 
     #[test]
