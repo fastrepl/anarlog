@@ -3404,7 +3404,7 @@ impl EditorPane {
                 };
                 let recalled = self.comment_history.recall(new, &self.comment_anchors);
                 self.comment_anchors = if let Some(mapping) = mapping.filter(complete) {
-                    remap_anchors_through_mapping(&self.comment_anchors, &mapping)
+                    remap_anchors_through_mapping(&self.comment_anchors, new, &mapping)
                 } else if let Some(mut recalled) = recalled {
                     let mut inserted = 0..0;
                     if recalled.has_new_comments || !recalled.moving.is_empty() {

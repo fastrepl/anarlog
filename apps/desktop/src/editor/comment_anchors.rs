@@ -88,7 +88,31 @@ impl DocumentTextProjection {
         Self::of(&document.root.children)
     }
 
+    fn around(root: &NodeRef, range: &Range<usize>) -> (usize, Self) {
+        let mut blocks = &root.children;
+        let mut start = 0;
+        while let Some((first, _, node)) = blocks.locate(range.start - start) {
+            let from = start + blocks.prefix(first);
+            let is_leaf = node.text.is_some() || node.is_atom();
+            if !is_leaf && from < range.start && range.end < from + node.units() {
+                blocks = &node.children;
+                start = from + 1;
+                continue;
+            }
+            let last = blocks
+                .locate(range.end - 1 - start)
+                .map_or(first, |(last, ..)| last);
+            let edited = blocks.split(last + 1).0.split(first).1;
+            return (from, Self::project(&edited, false));
+        }
+        (start, Self::default())
+    }
+
     fn of(blocks: &Sequence<NodeRef>) -> Self {
+        Self::project(blocks, true)
+    }
+
+    fn project(blocks: &Sequence<NodeRef>, mut first: bool) -> Self {
         fn is_inline_leaf(node: &NodeRef) -> bool {
             matches!(
                 node.kind(),
@@ -178,7 +202,6 @@ impl DocumentTextProjection {
         let mut text = String::new();
         let mut utf16_len = 0usize;
         let mut segments = Vec::new();
-        let mut first = true;
         let mut pos = 0usize;
         blocks.visit(&mut |child| {
             visit(
@@ -780,8 +803,20 @@ fn comment_ids(anchors: &[ResolvedCommentAnchor]) -> HashSet<Arc<str>> {
 
 pub fn remap_anchors_through_mapping(
     anchors: &[ResolvedCommentAnchor],
+    new: &NodeRef,
     mapping: &Mapping,
 ) -> Vec<ResolvedCommentAnchor> {
+    let inserted = mapping.old.start..mapping.old.start + mapping.inserted;
+    let text = LazyCell::new(|| DocumentTextProjection::around(new, &inserted));
+    let units_inserted_within = |range: &Range<usize>| {
+        let [from, to] =
+            [range.start, range.end].map(|position| position.clamp(inserted.start, inserted.end));
+        if from == to {
+            return 0;
+        }
+        let (start, text) = &*text;
+        text.unit_at(to - start) - text.unit_at(from - start)
+    };
     let mut remapped: Vec<_> = anchors
         .iter()
         .filter_map(|anchor| {
@@ -792,7 +827,7 @@ pub fn remap_anchors_through_mapping(
                 to: range.end,
                 added: anchor
                     .added
-                    .map(|added| added + inserted_within(mapping, &range)),
+                    .map(|added| added + units_inserted_within(&range)),
             })
         })
         .collect();
@@ -1277,13 +1312,14 @@ mod tests {
         model.select(Selection::caret(1));
         model.replace(1..1, "very ").unwrap();
         let mapping = model.last_mapping.clone().unwrap();
-        let shifted = remap_anchors_through_mapping(&anchors, &mapping);
+        let shifted = remap_anchors_through_mapping(&anchors, &model.document.root, &mapping);
         assert_eq!(shifted.len(), 1);
         assert_eq!((shifted[0].from, shifted[0].to), (12, 17));
 
         model.replace(11..18, "").unwrap();
         let delete_mapping = model.last_mapping.clone().unwrap();
-        let deleted = remap_anchors_through_mapping(&shifted, &delete_mapping);
+        let deleted =
+            remap_anchors_through_mapping(&shifted, &model.document.root, &delete_mapping);
         assert!(deleted.is_empty());
     }
 
@@ -1306,7 +1342,8 @@ mod tests {
             let comments = || [(Arc::from("beta"), anchor, Some(1))];
             let held = resolve_comment_anchors(&before, Some(2), comments(), &[]);
             model.replace(replaced, text).unwrap();
-            let held = remap_anchors_through_mapping(&held, model.last_mapping.as_ref().unwrap());
+            let mapping = model.last_mapping.as_ref().unwrap();
+            let held = remap_anchors_through_mapping(&held, &model.document.root, mapping);
             let saved = resolve_comment_anchors(&model.document, Some(3), comments(), &held);
             let places: Vec<_> = saved.iter().map(|a| (a.from, a.to)).collect();
             assert_eq!(places, [expected], "{text:?}");

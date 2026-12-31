@@ -1883,6 +1883,25 @@ mod tests {
             "after replacing all text"
         );
 
+        editor.update(cx, |editor, cx| {
+            editor.replace_external_document(document("beta and beta"), false, cx)
+        });
+        controller.update(cx, |controller, cx| {
+            controller.update_access(true, true, Some(7), cx)
+        });
+        cx.simulate_keystrokes("end left left enter");
+        for (step, expected) in [
+            ("enter", at((1, 5), (10, 16))),
+            ("secondary-z", at((1, 5), (10, 14))),
+            ("secondary-shift-z", at((1, 5), (10, 16))),
+        ] {
+            if step != "enter" {
+                cx.simulate_keystrokes(step);
+            }
+            controller.update(cx, |controller, cx| controller.sync_editor_anchors(cx));
+            assert_eq!(highlighted(cx), expected, "after saving {step}");
+        }
+
         drop(controller);
         block_on(runtime.shutdown()).unwrap();
     }
