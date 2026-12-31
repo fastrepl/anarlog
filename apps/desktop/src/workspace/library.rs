@@ -1612,17 +1612,26 @@ fn section_label(label: Arc<str>, colors: Theme) -> gpui::Div {
 }
 
 fn upcoming_date(date: chrono::NaiveDate, today: chrono::NaiveDate) -> (String, Vec<String>) {
-    let name = date.format("%A, %B %-d").to_string();
+    let next_year = date >= today + chrono::Months::new(12);
+    let name = date
+        .format(if next_year {
+            "%A, %B %-d, %Y"
+        } else {
+            "%A, %B %-d"
+        })
+        .to_string();
     let name = if date == today {
         format!("Today, {name}")
     } else {
         name
     };
-    let other_month = (date.year(), date.month()) != (today.year(), today.month());
-    let caption = other_month
+    let names_month = (date.year(), date.month()) != (today.year(), today.month())
+        || date >= today + chrono::Days::new(timeline::UPCOMING_DAYS);
+    let caption = names_month
         .then(|| date.format("%b").to_string())
         .into_iter()
         .chain([date.format("%a").to_string()])
+        .chain(next_year.then(|| date.format("%Y").to_string()))
         .collect();
     (name, caption)
 }
@@ -2256,6 +2265,23 @@ mod tests {
         assert_eq!(
             upcoming_date(date(2027, 1, 2), today),
             ("Saturday, January 2".into(), words(&["Jan", "Sat"]))
+        );
+    }
+
+    #[test]
+    fn a_date_past_the_usual_days_names_its_month_and_a_distant_one_its_year() {
+        let date = |year, month, day| chrono::NaiveDate::from_ymd_opt(year, month, day).unwrap();
+        let today = date(2026, 12, 1);
+        let caption = |date| upcoming_date(date, today).1.join(" ");
+        assert_eq!(caption(date(2026, 12, 4)), "Fri");
+        assert_eq!(caption(date(2026, 12, 5)), "Dec Sat");
+        assert_eq!(caption(date(2027, 11, 30)), "Nov Tue");
+        assert_eq!(
+            upcoming_date(date(2027, 12, 1), today),
+            (
+                "Wednesday, December 1, 2027".into(),
+                vec!["Dec".into(), "Wed".into(), "2027".into()]
+            )
         );
     }
 
