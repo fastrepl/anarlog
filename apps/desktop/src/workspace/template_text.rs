@@ -512,6 +512,50 @@ mod tests {
     }
 
     #[test]
+    fn converting_a_row_keeps_the_saved_indent_of_the_lists_beside_it() {
+        use crate::editor::model::{EditorModel, Selection};
+
+        for (kind, source, expected) in [
+            (
+                "taskList",
+                "- Top\n  - Row\n   - [x] Done",
+                "- Top\n  - [ ] Row\n   - [x] Done",
+            ),
+            (
+                "taskList",
+                "- Top\n    - Row\n   - [ ] Keep",
+                "- Top\n    - [ ] Row\n   - [ ] Keep",
+            ),
+            (
+                "bulletList",
+                "- Top\n    - First\n   1. Row\n  - Third",
+                "- Top\n    - First\n   - Row\n  - Third",
+            ),
+            (
+                "orderedList",
+                "- Top\n  1. First\n   - Row\n    3. Third",
+                "- Top\n  1. First\n   2. Row\n    3. Third",
+            ),
+            (
+                "orderedList",
+                "- Top\n    1. First\n    - Row\n    3. Third",
+                "- Top\n    1. First\n    2. Row\n    3. Third",
+            ),
+        ] {
+            let mut editor = EditorModel::new(document(source).unwrap());
+            let row = (0..editor.document.units())
+                .filter_map(|position| editor.document.resolve(position).ok())
+                .find(|row| crate::editor::document::inline_text(&row.node.children) == "Row")
+                .unwrap();
+            editor.select(Selection::caret(row.start));
+            editor.set_list(kind).unwrap();
+            let saved = text(&editor.document.root.value());
+            assert_eq!(saved, expected);
+            assert_eq!(text(&value(&saved)), expected);
+        }
+    }
+
+    #[test]
     fn a_typed_highlight_saves_as_typed_and_reopens_highlighted() {
         let mut editor =
             crate::editor::model::EditorModel::new(document("Ask for ==note=").unwrap());

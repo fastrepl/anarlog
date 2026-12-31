@@ -917,19 +917,25 @@ impl EditorModel {
         let leading = list.children.split(item_index).0;
         let has_trailing = item_index + 1 < list.children.len();
         let kind = empty_list.kind();
-        let previous = (leading.len() == 0 && list_index > 0)
+        let same_indent = |other: &NodeRef| other.attr("indent") == list.attr("indent");
+        let above = (leading.len() == 0 && list_index > 0)
             .then(|| container.children.get(list_index - 1).cloned())
             .flatten()
-            .filter(|previous| {
-                previous.kind() == kind
-                    && (kind != "orderedList" || number_after(previous).is_some())
-            });
-        let target = previous.clone().unwrap_or_else(|| empty_list.clone());
+            .filter(|above| above.kind() == kind);
+        let number = above.as_ref().and_then(number_after);
+        let previous =
+            above.filter(|above| same_indent(above) && (kind != "orderedList" || number.is_some()));
+        let target = match (&previous, number) {
+            (Some(previous), _) => previous.clone(),
+            (None, Some(number)) if kind == "orderedList" => starting_at(&empty_list, number),
+            _ => empty_list.clone(),
+        };
         let next = (!has_trailing)
             .then(|| container.children.get(list_index + 1).cloned())
             .flatten()
             .filter(|next| {
                 next.kind() == kind
+                    && same_indent(next)
                     && (kind != "orderedList"
                         || number_after(&target).and_then(|number| number.checked_add(1))
                             == Some(first_number(next)))
@@ -3886,18 +3892,18 @@ fn rows_after(list: &NodeRef, index: usize) -> NodeRef {
     if list.kind() != "orderedList" {
         return rows;
     }
+    let start = first_number(list)
+        .saturating_add(index as u64)
+        .saturating_add(1);
+    starting_at(&rows, start)
+}
+
+fn starting_at(list: &NodeRef, start: u64) -> NodeRef {
     let mut attrs = list.attrs().cloned().unwrap_or_default();
-    attrs.insert(
-        "start".into(),
-        json!(
-            first_number(list)
-                .saturating_add(index as u64)
-                .saturating_add(1)
-        ),
-    );
+    attrs.insert("start".into(), json!(start));
     let mut fields = (*list.fields).clone();
     fields.insert("attrs".into(), attrs.into());
-    rows.with_fields(fields)
+    list.with_fields(fields)
 }
 
 fn task_nodes(node: &NodeRef, tasks: &mut HashSet<NodeId>) {
