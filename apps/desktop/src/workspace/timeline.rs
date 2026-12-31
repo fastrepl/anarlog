@@ -141,7 +141,7 @@ pub fn load_events(
             if !connected || meeting.is_some() {
                 break;
             }
-            let mut first = true;
+            let mut near = None;
             let mut after = Some([Value::from(start), Value::from("")]);
             while let Some(cursor) = after.take() {
                 let mut params = bounds.to_vec();
@@ -171,8 +171,17 @@ pub fn load_events(
                         .get(limit - 1)
                         .map(|last| [last["started_at"].clone(), last["id"].clone()]);
                 }
-                events.extend(page.into_iter().filter(|event| first || event.meeting));
-                first = false;
+                let near = *near.get_or_insert_with(|| {
+                    let first = page
+                        .first()
+                        .map_or(horizon, |event| event.start.max(horizon));
+                    first + TimeDelta::days(2)
+                });
+                let room = events.len() < WINDOW_PAGE;
+                events.extend(
+                    page.into_iter()
+                        .filter(|event| event.meeting || (room && event.start < near)),
+                );
             }
         }
         Ok(EventWindow {
@@ -1360,7 +1369,7 @@ mod tests {
                     ('ignored_recurring_series', '[{"id":"weekly"}]')"#,
             ],
         );
-        assert!(events.events.len() < 40);
+        assert!(events.events.len() < 60);
         assert_eq!(shown(&events, true), ["Weekly review"]);
         assert_eq!(shown(&events, false), ["Gym 1"]);
     }
@@ -1391,6 +1400,25 @@ mod tests {
         assert_eq!(next(&[near, far]), ["Near"]);
         assert_eq!(next(&[near]), ["Near"]);
         assert_eq!(next(&[far]), ["Far"]);
+    }
+
+    #[test]
+    fn a_personal_event_after_many_all_day_ones_can_still_be_next() {
+        let titles = events_on(
+            Utc::now().date_naive(),
+            &[
+                "INSERT INTO calendars (id, enabled) VALUES ('cal', 1)",
+                "INSERT INTO events (id, calendar_id, title, started_at, ended_at, is_all_day)
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20)
+                 SELECT 'day-' || i, 'cal', 'Holiday', date('now', '+7 days'), date('now', '+8 days'), 1
+                 FROM n",
+                "INSERT INTO events (id, calendar_id, title, started_at, ended_at)
+                 VALUES ('errand', 'cal', 'Errand',
+                    strftime('%Y-%m-%dT01:00:00Z', 'now', '+7 days'),
+                    strftime('%Y-%m-%dT02:00:00Z', 'now', '+7 days'))",
+            ],
+        );
+        assert!(titles.iter().any(|title| title == "Errand"));
     }
 
     #[test]

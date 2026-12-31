@@ -1578,7 +1578,7 @@ impl WorkspaceView {
                 let Ok(delay) = this.update(cx, |this, cx| {
                     this.follow_events_date(cx);
                     if this.events_loaded.is_some_and(|loaded| {
-                        chrono::Utc::now() - loaded > chrono::TimeDelta::minutes(30)
+                        (chrono::Utc::now() - loaded).abs() > chrono::TimeDelta::minutes(30)
                     }) {
                         this.reload_events(cx).detach();
                     }
