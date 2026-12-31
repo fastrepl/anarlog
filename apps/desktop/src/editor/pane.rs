@@ -2741,14 +2741,19 @@ impl EditorPane {
                 ..origin.end.saturating_sub(removed).max(first);
         }
         self.drop_cursor = None;
-        if let Some(mapping) = model.last_mapping.take() {
-            self.comment_anchors = remap_anchors_through_mapping(&self.comment_anchors, &mapping);
-        }
+        let comments = model
+            .last_mapping
+            .take()
+            .filter(|_| self.comment_root.is_some())
+            .map(|mapping| remap_anchors_through_mapping(&self.comment_anchors, &mapping));
         let before = model.revision;
         model.revision += u64::from(dirty);
         model.document.original = self.init.document.body.clone();
         self.set_title(title);
         self.install_displayed_model_clean(model, cx);
+        if let Some(comments) = comments {
+            self.set_comment_anchors(comments, cx);
+        }
         let reveal = self.pending_reveal;
         if dirty {
             self.apply_edit(before, Ok(()), cx);
