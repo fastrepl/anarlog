@@ -453,8 +453,15 @@ impl Entries {
 #[derive(Debug, Default)]
 pub struct EntryRows {
     stored: HashMap<u64, String>,
-    saving: Option<(HashMap<u64, String>, EntryChange)>,
+    dropped: Option<DroppedRows>,
+    saving: Option<(HashMap<u64, String>, Option<DroppedRows>, EntryChange)>,
     saved: Vec<EntryChange>,
+}
+
+#[derive(Debug)]
+struct DroppedRows {
+    left: Entries,
+    labels: HashMap<u64, Option<String>>,
 }
 
 #[derive(Debug)]
@@ -501,6 +508,9 @@ impl EntryRows {
         value: &str,
         label: Option<String>,
     ) -> Result<Entries> {
+        let dropped_by_last_save = self.dropped.take().is_some_and(|dropped| {
+            dropped.left == entries && dropped.labels.get(&row) == Some(&label)
+        });
         self.clear_gone(&entries.additional);
         let held = |stored: &str| {
             self.stored
@@ -509,6 +519,7 @@ impl EntryRows {
         };
         let mut left_unlabelled = None;
         let replaced = match self.stored.get(&row) {
+            _ if dropped_by_last_save => None,
             Some(stored) if stored.is_empty() => {
                 if !value.is_empty() && !entries.additional.iter().any(|stored| stored == value) {
                     return Err(ServiceError::Conflict);
@@ -544,7 +555,19 @@ impl EntryRows {
             value: value.to_owned(),
             label,
         };
+        let labels = entries.labels.clone();
         let entries = entries.change(&change);
+        let dropped = DroppedRows {
+            left: entries.clone(),
+            labels: self
+                .stored
+                .iter()
+                .filter(|(other, stored)| {
+                    **other != row && !stored.is_empty() && !entries.has_additional(stored)
+                })
+                .map(|(other, stored)| (*other, labels.additional(stored).map(str::to_owned)))
+                .collect(),
+        };
         let mut rows = self.stored.clone();
         match entries
             .additional
@@ -561,7 +584,7 @@ impl EntryRows {
                 rows.remove(&row);
             }
         }
-        self.saving = Some((rows, change));
+        self.saving = Some((rows, Some(dropped), change));
         Ok(entries)
     }
 
@@ -588,7 +611,7 @@ impl EntryRows {
             },
         };
         let entries = entries.change(&change);
-        self.saving = Some((self.stored.clone(), change));
+        self.saving = Some((self.stored.clone(), None, change));
         Ok(entries)
     }
 
@@ -601,8 +624,9 @@ impl EntryRows {
     }
 
     fn committed(&mut self) {
-        if let Some((rows, change)) = self.saving.take() {
+        if let Some((rows, dropped, change)) = self.saving.take() {
             self.stored = rows;
+            self.dropped = dropped;
             self.saved.push(change);
         }
     }
@@ -1568,6 +1592,79 @@ mod tests {
                     sql(
                         &runtime,
                         "SELECT json_extract(metadata_json, '$.emailLabels.additional') AS value FROM humans"
+                    )
+                    .await,
+                    saved
+                );
+            }
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn only_an_extra_our_own_save_dropped_as_a_duplicate_can_still_be_edited() {
+        const PROMOTED: &str = r#"UPDATE humans SET phone = '300', metadata_json = '{"additionalPhones":["200"],"phoneLabels":{"additional":{"200":"mobile"}}}'"#;
+        const REMOVED: &str = r#"UPDATE humans SET metadata_json = json_set(metadata_json, '$.additionalPhones', json('["200"]'))"#;
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            sql(&runtime, "INSERT INTO humans (id) VALUES ('h')").await;
+            for (main, elsewhere, edits, accepted, saved) in [
+                (
+                    "UPDATE humans SET phone = '300'",
+                    "SELECT 1",
+                    &[(1, "300"), (2, "200")][..],
+                    true,
+                    r#"300 ["200"] {"200":"home","300":"home"}"#,
+                ),
+                (
+                    "UPDATE humans SET phone = '100'",
+                    PROMOTED,
+                    &[(2, "100")],
+                    false,
+                    r#"300 ["200"] {"200":"mobile"}"#,
+                ),
+                (
+                    "UPDATE humans SET phone = '300'",
+                    REMOVED,
+                    &[(1, "300"), (2, "200")],
+                    false,
+                    r#"300 [] {"300":"home"}"#,
+                ),
+            ] {
+                sql(&runtime, main).await;
+                sql(
+                    &runtime,
+                    r#"UPDATE humans SET metadata_json = '{"additionalPhones":["200","300"],"phoneLabels":{"additional":{"200":"mobile","300":"home"}}}'"#,
+                )
+                .await;
+                let rows = Arc::new(Mutex::new(EntryRows::new([
+                    (1, "200".into()),
+                    (2, "300".into()),
+                ])));
+                sql(&runtime, elsewhere).await;
+                let mut last = Ok(());
+                for (row, value) in edits {
+                    last = submit(
+                        &runtime,
+                        Write::Entry {
+                            id: "h".into(),
+                            channel: Channel::Phone,
+                            row: *row,
+                            value: (*value).into(),
+                            label: Some(if *row == 1 { "mobile" } else { "home" }.into()),
+                            wanted: vec![("300".into(), Some("home".into()))],
+                            rows: rows.clone(),
+                        },
+                    )
+                    .unwrap()
+                    .receive()
+                    .await;
+                }
+                assert_eq!(last.is_ok(), accepted);
+                assert_eq!(
+                    sql(
+                        &runtime,
+                        "SELECT phone || ' ' || COALESCE(json_extract(metadata_json, '$.additionalPhones'), '[]') || ' ' || json_extract(metadata_json, '$.phoneLabels.additional') AS value FROM humans"
                     )
                     .await,
                     saved
