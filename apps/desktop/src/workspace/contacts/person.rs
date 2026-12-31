@@ -414,7 +414,8 @@ impl Contacts {
                 .find(|row| row.input.entity_id() == input);
             row.is_some_and(|row| {
                 let typed = row.input.read(cx).buffer.text.as_str();
-                row.input.focus_handle(cx).is_focused(window)
+                !typed.trim().is_empty()
+                    && row.input.focus_handle(cx).is_focused(window)
                     && list
                         .rows
                         .iter()

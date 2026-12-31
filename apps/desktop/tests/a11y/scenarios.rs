@@ -15114,6 +15114,30 @@ fn quitting_saves_the_extra_number_being_typed() {
 }
 
 #[test]
+fn clearing_an_extra_number_with_no_main_one_is_saved_on_switching_windows() {
+    let app = Harness::start();
+    folder_rows(
+        &app,
+        r#"UPDATE humans SET phone = '', metadata_json = '{"additionalPhones":["200","300"]}' WHERE id = 'h-maya'"#,
+    );
+    app.open(Route::Human("h-maya".into()));
+    let tree = app.tree();
+    let inputs = tree.root().items(Role::TextInput);
+    let number = inputs.iter().find(|input| input.value() == Some("200"));
+    app.focus(number.unwrap().id);
+    app.set_value(number.unwrap().id, "");
+    app.platform.deactivate(app.window.into());
+    app.settle();
+    assert_eq!(
+        folder_rows(
+            &app,
+            "SELECT json_extract(metadata_json, '$.additionalPhones') AS extra FROM humans WHERE id = 'h-maya'"
+        )[0]["extra"],
+        r#"["300"]"#
+    );
+}
+
+#[test]
 fn a_label_chosen_for_a_primary_email_replaced_elsewhere_is_refused() {
     let app = Harness::start();
     let named = |role| {
