@@ -9018,8 +9018,8 @@ msgid "Enable Screen Recording for Anarlog in System Settings"
 msgstr "System Settings मध्ये Anarlog साठी स्क्रीन रेकॉर्डिंग चालू करा"
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "डिक्टेट करण्यापूर्वी सेटिंग्ज > गोपनीयता आणि डेटा > सिस्टीम परवानग्या मध्ये मायक्रोफोनची परवानगी चालू करा."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "डिक्टेट करण्यापूर्वी सेटिंग्ज > परवानग्या मध्ये मायक्रोफोनची परवानगी चालू करा."
 
 #: src/product/account_view.rs
 msgid "End-to-end encryption (E2EE)"

@@ -9141,8 +9141,8 @@ msgid "Empty selection"
 msgstr "Selección vacía"
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Activa el permiso del micrófono en Ajustes > Privacidad y datos > Permisos del sistema antes de dictar."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Activa el permiso del micrófono en Ajustes > Permisos antes de dictar."
 
 #: src/editor/document.rs
 msgid "Expected a nonempty ProseMirror document; original retained"

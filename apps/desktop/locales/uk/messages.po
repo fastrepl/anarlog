@@ -3925,8 +3925,8 @@ msgid "Enable dictation"
 msgstr "Увімкнути диктування"
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Перш ніж диктувати, увімкніть дозвіл на мікрофон у розділі «Налаштування» > «Приватність і дані» > «Системні дозволи»."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Перш ніж диктувати, увімкніть дозвіл на мікрофон у розділі «Налаштування» > «Дозволи»."
 
 #: src/platform/permissions.rs
 #: src/product/local/view.rs

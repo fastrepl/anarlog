@@ -9060,8 +9060,8 @@ msgid "Enable Screen Recording for Anarlog in System Settings"
 msgstr "Activa la gravació de pantalla per a l'Anarlog a Configuració del Sistema"
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Activa el permís del micròfon a Configuració > Privacitat i dades > Permisos del sistema abans de dictar."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Activa el permís del micròfon a Configuració > Permisos abans de dictar."
 
 #: src/product/account_view.rs
 msgid "End-to-end encryption (E2EE)"

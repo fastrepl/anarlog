@@ -80,7 +80,6 @@ pub struct ProductPane {
     content_scroll: gpui::ScrollHandle,
     _model_focus_subscriptions: Vec<gpui::Subscription>,
     service: Option<Entity<SurfaceView>>,
-    permissions: Option<(Entity<SurfaceView>, Subscription)>,
     local_models: Option<(Entity<local::view::LocalSettingsView>, [Subscription; 2])>,
     add_model: bool,
     active: navigation::Page,
@@ -231,7 +230,6 @@ impl ProductPane {
             preferences_root: None,
             providers,
             service: None,
-            permissions: None,
             local_models: None,
             add_model: false,
             active: navigation::page("app"),
@@ -319,7 +317,7 @@ impl ProductPane {
             ProductRoute::Account => ("profile", None),
             ProductRoute::Billing => ("plan", None),
             ProductRoute::CloudSync => ("sync", Some(Surface::CloudSync)),
-            ProductRoute::Permissions => ("privacy", None),
+            ProductRoute::Permissions => ("permissions", Some(Surface::Permissions)),
             ProductRoute::Share(_) => ("profile", Some(Surface::Sharing)),
             ProductRoute::Export(_) => ("app", Some(Surface::Exports)),
             ProductRoute::Import => ("imports", None),
@@ -403,9 +401,6 @@ impl ProductPane {
         if let Some(previous) = self.service.take() {
             previous.update(cx, |view, cx| view.suspend(cx));
         }
-        if let Some((previous, _)) = self.permissions.take() {
-            previous.update(cx, |view, cx| view.suspend(cx));
-        }
         self.service_subscription = None;
         self.scope_subscription = None;
         if let Some(surface) = surface {
@@ -487,21 +482,6 @@ impl ProductPane {
             }
             if let Some(view) = &self.preferences {
                 view.update(cx, |view, cx| view.select(self.active.id, cx));
-            }
-            if self.active.id == "privacy" {
-                let view = cx.new(|cx| {
-                    SurfaceView::new(
-                        self.services.clone(),
-                        self.cloud.clone(),
-                        Surface::Permissions,
-                        self.scope.clone(),
-                        cx,
-                    )
-                });
-                let subscription = cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
-                    cx.emit(event.clone())
-                });
-                self.permissions = Some((view, subscription));
             }
         }
         self.show_local_models(cx);
@@ -661,9 +641,8 @@ impl ProductPane {
 
     fn surface_busy(&self, cx: &gpui::App) -> bool {
         self.service
-            .iter()
-            .chain(self.permissions.as_ref().map(|(view, _)| view))
-            .any(|view| view.read(cx).has_unsaved(cx))
+            .as_ref()
+            .is_some_and(|view| view.read(cx).has_unsaved(cx))
             || self
                 .local_models
                 .as_ref()
@@ -710,6 +689,7 @@ impl ProductPane {
         self.referrals = None;
         self.referral_copied = false;
         let surface = match page.id {
+            "permissions" => Some(Surface::Permissions),
             "team" => Some(Surface::Teams),
             "sync" => Some(Surface::CloudSync),
             "developers" => Some(Surface::Developers),
@@ -1394,13 +1374,12 @@ impl ProductPane {
                     | "todo"
             );
         if preferences && let Some(view) = self.preferences.clone() {
-            let permissions = self.permissions.as_ref().map(|(view, _)| view.clone());
             let notice = self.notice(colors);
             let page = div().flex().flex_col().gap_8();
             if let Some(localized) = self.preferences_root.clone() {
-                return page.child(localized).children(notice).children(permissions);
+                return page.child(localized).children(notice);
             }
-            return page.child(view).children(notice).children(permissions);
+            return page.child(view).children(notice);
         }
         let surface = self.service.as_ref().map(|view| view.read(cx).surface);
         if matches!(
@@ -1822,10 +1801,13 @@ mod tests {
                 LaneContext {
                     runtime: runtime.clone(),
                 },
-                ProductRoute::Permissions,
+                ProductRoute::Settings,
                 window,
                 cx,
             )
+        });
+        pane.update(cx, |pane, cx| {
+            pane.select_page(navigation::page("privacy"), cx)
         });
         cx.simulate_resize(gpui::size(px(900.), px(1600.)));
         cx.update(|window, cx| window.draw(cx).clear(cx));

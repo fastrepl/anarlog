@@ -371,7 +371,12 @@ fn permission_status_label(detail: &str) -> &'static str {
 }
 
 impl LocalSettingsView {
-    fn permissions(&self, panel: &Panel, colors: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn permissions(
+        &self,
+        panel: &Panel,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let busy = self.gate.busy();
         let row = |id: &'static str, cx: &mut Context<Self>| {
             let found = panel.rows.iter().find(|row| row.id.as_ref() == id)?;
@@ -484,55 +489,25 @@ impl LocalSettingsView {
                     ),
             )
         };
-        let card = |id: &'static str, rows: Vec<gpui::Div>| {
-            (!rows.is_empty()).then(|| {
-                controls::settings_group(
-                    id,
-                    rows.into_iter().map(|row| (row.into_any_element(), None)),
-                    colors,
-                )
-            })
+        let shown: &[&'static str] = if cfg!(target_os = "macos") {
+            &[
+                "microphone",
+                "system_audio",
+                "accessibility",
+                "calendar",
+                "screen_recording",
+            ]
+        } else {
+            &["microphone", "system_audio"]
         };
-        let group = |id: &'static str, title: &'static str, rows: Vec<gpui::Div>| {
-            div()
-                .child(
-                    div()
-                        .mb_3()
-                        .text_xs()
-                        .line_height(px(16.))
-                        .font(crate::ui::theme::heading_font())
-                        .text_color(colors.muted_foreground)
-                        .child(title),
-                )
-                .children(card(id, rows))
-        };
-        let audio = group(
-            "audio-permissions",
-            "AUDIO",
-            [row("microphone", cx), row("system_audio", cx)]
-                .into_iter()
-                .flatten()
-                .collect(),
-        );
-        div()
-            .flex()
-            .flex_col()
-            .gap_8()
-            .child(audio)
-            .when(cfg!(target_os = "macos"), |view| {
-                view.children(card(
-                    "accessibility-permission",
-                    row("accessibility", cx).into_iter().collect(),
-                ))
-                .child(group(
-                    "other-permissions",
-                    "OTHERS",
-                    [row("calendar", cx), row("screen_recording", cx)]
-                        .into_iter()
-                        .flatten()
-                        .collect(),
-                ))
-            })
+        controls::settings_group(
+            "system-permissions",
+            shown
+                .iter()
+                .filter_map(|id| row(id, cx))
+                .map(|row| (row.into_any_element(), None)),
+            colors,
+        )
     }
 }
 
@@ -541,15 +516,22 @@ impl Render for LocalSettingsView {
         let colors = theme(window);
         let busy = self.gate.busy();
         if self.surface == Surface::Permissions {
+            let loading = (self.panel.is_none() && self.load_state == LoadState::Foreground)
+                .then(|| i18n::t_resolved("Loading...", cx));
             return div()
                 .id("local-settings")
                 .flex()
                 .flex_col()
                 .gap_4()
-                .child(controls::section_title(i18n::t_resolved(
-                    "System permissions",
-                    cx,
-                )))
+                .children(loading.map(|loading| {
+                    div()
+                        .id("permissions-loading")
+                        .a11y_status(loading.text, false)
+                        .a11y_language(loading.locale)
+                        .text_sm()
+                        .text_color(colors.muted_foreground)
+                        .child(loading.text)
+                }))
                 .when(!self.error.is_empty(), |view| {
                     view.child(
                         div()

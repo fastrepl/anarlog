@@ -8048,8 +8048,8 @@ msgid "Enable Apple Intelligence in System Settings."
 msgstr "「システム設定」でApple Intelligenceを有効にしてください。"
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "音声入力の前に、「設定」>「プライバシーとデータ」>「システムのアクセス許可」でマイクへのアクセスを許可してください。"
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "音声入力の前に、「設定」>「アクセス許可」でマイクへのアクセスを許可してください。"
 
 #: src/platform/permissions.rs
 #: src/product/local/view.rs

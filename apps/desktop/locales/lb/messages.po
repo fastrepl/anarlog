@@ -6947,8 +6947,8 @@ msgid "The focused field changed. Copy your last dictation from Settings > Dicta
 msgstr "Dat aktiivt Feld huet gewiesselt. Kopéiert Äert lescht Diktat aus Astellungen > Diktéieren."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Aktivéiert d'Autorisatioun fir de Mikro an Astellungen > Dateschutz an Daten > Systemautorisatiounen, ier Dir diktéiert."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Aktivéiert d'Autorisatioun fir de Mikro an Astellungen > Autorisatiounen, ier Dir diktéiert."
 
 #: src/dictation/overlay.rs
 msgid "Press {key} to finish"

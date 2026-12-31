@@ -6966,8 +6966,8 @@ msgid "The focused field changed. Copy your last dictation from Settings > Dicta
 msgstr "Το εστιασμένο πεδίο άλλαξε. Αντιγράψτε την τελευταία υπαγόρευση από τις Ρυθμίσεις > Υπαγόρευση."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Πριν υπαγορεύσετε, ενεργοποιήστε την άδεια μικροφώνου στις Ρυθμίσεις > Απόρρητο και δεδομένα > Άδειες συστήματος."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Πριν υπαγορεύσετε, ενεργοποιήστε την άδεια μικροφώνου στις Ρυθμίσεις > Δικαιώματα."
 
 #: src/dictation/transcribe.rs
 msgid "Audio path is not valid UTF-8."

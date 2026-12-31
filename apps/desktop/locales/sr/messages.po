@@ -6714,8 +6714,8 @@ msgid "The focused field changed. Copy your last dictation from Settings > Dicta
 msgstr "Поље у фокусу се променило. Копирајте последњи диктат из одељка Подешавања > Диктирање."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Пре диктирања омогућите дозволу за микрофон у одељку Подешавања > Приватност и подаци > Системске дозволе."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Пре диктирања омогућите дозволу за микрофон у одељку Подешавања > Дозволе."
 
 #: src/dictation/overlay.rs
 msgid "Press {key} to finish"

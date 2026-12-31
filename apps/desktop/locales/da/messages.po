@@ -8820,8 +8820,8 @@ msgid "Enable Screen Recording for Anarlog in System Settings"
 msgstr "Slå skærmoptagelse til for Anarlog i Systemindstillinger"
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Slå mikrofontilladelsen til i Indstillinger > Privatliv og data > Systemtilladelser, før du dikterer."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Slå mikrofontilladelsen til i Indstillinger > Tilladelser, før du dikterer."
 
 #: src/product/account_view.rs
 msgid "End-to-end encryption (E2EE)"

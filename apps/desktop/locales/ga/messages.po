@@ -6926,8 +6926,8 @@ msgid "This field can't take dictation right now. Copy your last dictation from 
 msgstr "Ní féidir leis an réimse seo deachtú a ghlacadh faoi láthair. Cóipeáil an deachtú is déanaí uait ó Socruithe > Deachtú."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Cumasaigh cead an mhicreafóin i Socruithe > Príobháideachas > Ceadanna córais sula ndeachtaíonn tú."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Cumasaigh cead an mhicreafóin i Socruithe > Ceadanna sula ndeachtaíonn tú."
 
 #: src/dictation/overlay.rs
 msgid "Finishing…"
