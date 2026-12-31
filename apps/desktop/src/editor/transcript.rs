@@ -98,6 +98,7 @@ pub struct TranscriptView {
     anchor: Option<String>,
     row_press: Option<Point<Pixels>>,
     merge_press: Option<Point<Pixels>>,
+    row_click_sequence: bool,
     order: Vec<String>,
     text_selection: TextSelection,
     word_layouts: HashMap<SharedString, SegmentWords>,
@@ -333,6 +334,7 @@ impl TranscriptView {
             anchor: None,
             row_press: None,
             merge_press: None,
+            row_click_sequence: false,
             order: Vec::new(),
             text_selection: TextSelection::new().with_separator("\n\n"),
             word_layouts: HashMap::new(),
@@ -2275,6 +2277,9 @@ impl TranscriptView {
         let bar = div()
             .id("transcript-selection-bar")
             .occlude()
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| {
+                this.row_click_sequence &= event.click_count > 1;
+            }))
             .flex()
             .items_center()
             .gap_2()
@@ -2342,7 +2347,7 @@ impl TranscriptView {
                                 .cursor_pointer()
                                 .hover(move |style| style.bg(colors.accent))
                                 .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
-                                    if this.merge_press.is_some() {
+                                    if this.merge_press.is_some() || this.row_click_sequence {
                                         cx.stop_propagation();
                                     }
                                 }))
@@ -2369,7 +2374,7 @@ impl TranscriptView {
                                     .cursor_pointer()
                                     .hover(move |style| style.bg(colors.destructive.opacity(0.1)))
                                     .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
-                                        if this.row_press.is_some() {
+                                        if this.row_press.is_some() || this.row_click_sequence {
                                             cx.stop_propagation();
                                         }
                                     }))
@@ -3754,6 +3759,7 @@ impl TranscriptView {
         self.anchor = Some(id.to_owned());
         self.row_press = Some(event.position);
         self.merge_press = Some(event.position);
+        self.row_click_sequence = true;
         cx.stop_propagation();
         cx.notify();
     }
@@ -4757,13 +4763,14 @@ mod tests {
         }
         view.read_with(cx, |view, _| assert_eq!(view.selected, HashSet::from([id])));
 
-        for [first, moved, second] in [[-2., 2., -2.], [2., 2., -2.]] {
+        for (first, moved, second, count) in [(-2., 2., -2., 1), (2., 2., -2., 1), (4., 6., -1., 2)]
+        {
             let at = |x| gpui::point(delete.right() + px(x), blank.y);
             cx.simulate_keystrokes("escape");
             click(at(first), 1, cx);
             cx.simulate_mouse_move(at(moved), None, gpui::Modifiers::none());
             cx.simulate_mouse_move(at(second), None, gpui::Modifiers::none());
-            click(at(second), 2, cx);
+            click(at(second), count, cx);
             assert!(stored_words(&runtime).contains("Hello"));
         }
 
@@ -4831,14 +4838,28 @@ mod tests {
             view.read_with(cx, |view, _| assert_eq!(view.selected.len(), 2));
         }
         let merge = cx.debug_bounds("transcript-selection-merge").unwrap();
-        for [pressed, moved, second] in [[-2., 2., -2.], [2., 2., -2.]] {
+        for (pressed, moved, second, click_count) in
+            [(-2., 2., -2., 1), (2., 2., -2., 1), (4., 6., -1., 2)]
+        {
             let at = |x| gpui::point(merge.right() + px(x), blank.y);
             cx.simulate_keystrokes("escape");
             click(first, none, cx);
             click(first, none, cx);
             click(at(pressed), shift, cx);
             cx.simulate_mouse_move(at(moved), None, shift);
-            click(at(second), shift, cx);
+            cx.simulate_event(MouseDownEvent {
+                position: at(second),
+                modifiers: shift,
+                click_count,
+                ..Default::default()
+            });
+            cx.simulate_event(MouseUpEvent {
+                position: at(second),
+                modifiers: shift,
+                click_count,
+                ..Default::default()
+            });
+            settle(cx, &|_| true);
         }
         futures::executor::block_on(runtime.submit(|_| async { Ok(()) }).unwrap().receive())
             .unwrap();
