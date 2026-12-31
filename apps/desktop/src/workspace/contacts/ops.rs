@@ -550,6 +550,8 @@ impl EntryRows {
                     .iter()
                     .any(|(other, value)| *other != row && same_value(value, stored))
         };
+        let already_listed = !self.stored.contains_key(&row) && entries.has_additional(value);
+        let label = label.filter(|_| !already_listed);
         let mut left_unlabelled = None;
         let replaced = match self.stored.get(&row) {
             Some(stored) if held(stored) => {
@@ -567,9 +569,6 @@ impl EntryRows {
             Some(stored) if stored.is_empty() => {
                 if !value.is_empty() && !entries.additional.iter().any(|stored| stored == value) {
                     return Err(ServiceError::Conflict);
-                }
-                if !value.is_empty() && !held(value) {
-                    self.stored.insert(row, value.to_owned());
                 }
                 return Ok(entries);
             }
@@ -599,7 +598,9 @@ impl EntryRows {
             .find(|stored| same_value(stored, value))
         {
             Some(stored) => {
-                rows.insert(row, stored.clone());
+                if !already_listed || held(value) {
+                    rows.insert(row, stored.clone());
+                }
                 for value in rows.values_mut().filter(|value| same_value(value, stored)) {
                     value.clone_from(stored);
                 }
@@ -1722,6 +1723,93 @@ mod tests {
                     .await,
                     saved
                 );
+            }
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn a_row_saved_again_after_a_refusal_leaves_a_value_added_meanwhile_alone() {
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            for (channel, contact) in [
+                (
+                    Channel::Email,
+                    r#"INSERT INTO humans (id, email, metadata_json) VALUES ('h', 'main', '{"additionalEmails":["work","plain"],"emailLabels":{"additional":{"work":"work"}}}')"#,
+                ),
+                (
+                    Channel::Phone,
+                    r#"INSERT INTO humans (id, phone, metadata_json) VALUES ('h', 'main', '{"additionalPhones":["work","plain"],"phoneLabels":{"additional":{"work":"work"}}}')"#,
+                ),
+            ] {
+                for (removed, values, accepted, additional, labels) in [
+                    (
+                        None,
+                        &["work"][..],
+                        true,
+                        r#"["work","plain"]"#,
+                        r#"{"work":"work"}"#,
+                    ),
+                    (
+                        None,
+                        &["plain"],
+                        true,
+                        r#"["work","plain"]"#,
+                        r#"{"work":"work"}"#,
+                    ),
+                    (
+                        None,
+                        &["main"],
+                        true,
+                        r#"["work","plain"]"#,
+                        r#"{"work":"work"}"#,
+                    ),
+                    (
+                        None,
+                        &["work", "new"],
+                        true,
+                        r#"["work","plain","new"]"#,
+                        r#"{"new":"personal","work":"work"}"#,
+                    ),
+                    (
+                        Some((1, "gone".into())),
+                        &["work", "new"],
+                        false,
+                        r#"["work","plain"]"#,
+                        r#"{"work":"work"}"#,
+                    ),
+                ] {
+                    sql(&runtime, "DELETE FROM humans").await;
+                    sql(&runtime, contact).await;
+                    let rows = Arc::new(Mutex::new(EntryRows::new(removed)));
+                    let mut last = Ok(());
+                    for value in values {
+                        last = submit(
+                            &runtime,
+                            Write::Entry {
+                                id: "h".into(),
+                                channel,
+                                row: 1,
+                                value: (*value).into(),
+                                label: Some("personal".into()),
+                                wanted: Vec::new(),
+                                rows: rows.clone(),
+                            },
+                        )
+                        .unwrap()
+                        .receive()
+                        .await;
+                    }
+                    assert_eq!(last.is_ok(), accepted);
+                    assert_eq!(
+                        sql(
+                            &runtime,
+                            "SELECT COALESCE(json_extract(metadata_json, '$.additionalEmails'), json_extract(metadata_json, '$.additionalPhones')) || COALESCE(json_extract(metadata_json, '$.emailLabels'), json_extract(metadata_json, '$.phoneLabels')) AS value FROM humans"
+                        )
+                        .await,
+                        format!(r#"{additional}{{"additional":{labels}}}"#)
+                    );
+                }
             }
             runtime.shutdown().await.unwrap();
         });

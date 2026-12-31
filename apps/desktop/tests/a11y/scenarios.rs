@@ -15389,6 +15389,96 @@ fn a_refused_contact_email_is_saved_again_only_when_asked() {
 }
 
 #[test]
+fn a_refused_extra_row_saved_again_shows_the_label_its_value_got_elsewhere() {
+    const PHONES: &str = r#"UPDATE humans SET phone = '300', metadata_json = '{"additionalPhones":["200","300"],"phoneLabels":{"additional":{"200":"mobile","300":"home"}}}' WHERE id = 'h-maya'"#;
+    const EMAILS: &str = r#"UPDATE humans SET email = 'ann@x.co', metadata_json = '{"additionalEmails":["bob@x.co","sam@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}' WHERE id = 'h-maya'"#;
+    for (channel, before, first, retyped, refusing, added, shown) in [
+        (
+            "Phone",
+            PHONES,
+            Some("300"),
+            "2007",
+            r#"UPDATE humans SET metadata_json = '{"phoneLabels":{"primary":{"value":"300","label":"work"}}}' WHERE id = 'h-maya'"#,
+            r#"UPDATE humans SET metadata_json = '{"additionalPhones":["2007"],"phoneLabels":{"additional":{"2007":"work"}}}' WHERE id = 'h-maya'"#,
+            [("300", ""), ("2007", "Work")],
+        ),
+        (
+            "Email",
+            EMAILS,
+            None,
+            "new@x.co",
+            r#"UPDATE humans SET email = 'sam@x.co', metadata_json = '{"additionalEmails":["bob@x.co"]}' WHERE id = 'h-maya'"#,
+            r#"UPDATE humans SET metadata_json = '{"additionalEmails":["new@x.co"]}' WHERE id = 'h-maya'"#,
+            [("sam@x.co", ""), ("new@x.co", "")],
+        ),
+    ] {
+        let app = Harness::start();
+        run_sql(&app, before);
+        app.open(Route::Human("h-maya".into()));
+        let rows = || {
+            let tree = app.tree();
+            let named = |role| {
+                tree.root()
+                    .items(role)
+                    .into_iter()
+                    .filter(|item| item.label() == channel)
+                    .map(|item| (item.id, item.value().unwrap_or_default().to_owned()))
+                    .collect::<Vec<_>>()
+            };
+            (named(Role::TextInput), named(Role::ComboBox))
+        };
+        let shows = || {
+            let (inputs, labels) = rows();
+            assert_eq!(inputs.len(), labels.len());
+            inputs
+                .into_iter()
+                .zip(labels)
+                .map(|((_, value), (_, label))| (value, label))
+                .collect::<Vec<_>>()
+        };
+        let (inputs, _) = rows();
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let waiting = app.runtime.submit(move |services| async move {
+            if first.is_none() {
+                sqlx::raw_sql(refusing)
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+            }
+            let _ = held.await;
+            Ok(())
+        });
+        if let Some(first) = first {
+            app.focus(inputs[1].0);
+            app.set_value(inputs[1].0, first);
+        }
+        app.focus(inputs[2].0);
+        app.set_value(inputs[2].0, retyped);
+        if first.is_none() {
+            app.key_press("enter");
+        }
+        release.send(()).unwrap();
+        futures::executor::block_on(waiting.unwrap().receive()).unwrap();
+        app.settle();
+        if first.is_some() {
+            run_sql(&app, refusing);
+            app.key_press("enter");
+            app.settle();
+        }
+        run_sql(&app, added);
+        app.focus(inputs[2].0);
+        app.key_press("enter");
+        app.settle();
+
+        let shown = shown.map(|(value, label)| (value.to_owned(), label.to_owned()));
+        assert_eq!(shows(), shown);
+        app.open(Route::Templates);
+        app.open(Route::Human("h-maya".into()));
+        assert_eq!(shows(), shown);
+    }
+}
+
+#[test]
 fn a_contact_email_edit_refused_as_outdated_stays_on_the_page() {
     let app = Harness::start();
     let field = |email: &str| {
