@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
 };
 
@@ -96,6 +96,7 @@ pub enum Write {
     FinishEmail {
         id: String,
         value: String,
+        rows: Arc<Mutex<EntryRows>>,
     },
     Entry {
         id: String,
@@ -152,7 +153,9 @@ pub fn submit(runtime: &RuntimeHandle, write: Write) -> Result<Reply<()>> {
 pub async fn apply(pool: &SqlitePool, write: Write) -> Result<()> {
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let rows = match &write {
-        Write::Entry { rows, .. } | Write::EntryLabel { rows, .. } => Some(rows.clone()),
+        Write::Entry { rows, .. }
+        | Write::EntryLabel { rows, .. }
+        | Write::FinishEmail { rows, .. } => Some(rows.clone()),
         _ => None,
     };
     let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await.map_err(failure)?;
@@ -190,12 +193,13 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
         Write::TypeEmail { id, value } => {
             update_human(conn, &id, Field::Email, value, false, now).await?
         }
-        Write::FinishEmail { id, value } => {
+        Write::FinishEmail { id, value, rows } => {
+            rows.lock().unwrap().saving = None;
             if let Some(before) = stored_entries(conn, Channel::Email, &id).await?
                 && before.primary == value
                 && before.has_additional(&value)
             {
-                let after = before.clone().drop_duplicates();
+                let after = rows.lock().unwrap().finish(before.clone());
                 save_entries(conn, Channel::Email, &id, &before, &after, now).await?;
             }
         }
@@ -445,6 +449,10 @@ impl Entries {
                 self.labels.set_primary(value, label.as_deref())
             }
             EntryChange::PrimaryLabel { .. } => {}
+            EntryChange::Finish { primary } => {
+                self.additional =
+                    anlg_db_app::normalize_additional_values(primary, self.additional);
+            }
         }
         self
     }
@@ -454,6 +462,7 @@ impl Entries {
 pub struct EntryRows {
     stored: HashMap<u64, String>,
     dropped: Option<DroppedRows>,
+    dropped_here: HashSet<u64>,
     saving: Option<(HashMap<u64, String>, Option<DroppedRows>, EntryChange)>,
     saved: Vec<EntryChange>,
 }
@@ -480,6 +489,9 @@ enum EntryChange {
         value: String,
         label: Option<String>,
     },
+    Finish {
+        primary: String,
+    },
 }
 
 impl EntryRows {
@@ -492,6 +504,24 @@ impl EntryRows {
 
     pub fn forget(&mut self, row: u64) {
         self.stored.remove(&row);
+    }
+
+    pub fn dropped_here(&self, row: u64) -> bool {
+        self.dropped_here.contains(&row)
+    }
+
+    pub fn refresh(&mut self, rows: impl IntoIterator<Item = (u64, String)>) {
+        let mut refreshed = Self::new(
+            rows.into_iter()
+                .filter(|(row, value)| !value.is_empty() || self.stored.contains_key(row)),
+        );
+        refreshed.dropped = self.dropped.take().filter(|dropped| {
+            dropped
+                .labels
+                .keys()
+                .any(|row| refreshed.stored.get(row).is_some_and(String::is_empty))
+        });
+        *self = refreshed;
     }
 
     pub fn show_saved(&mut self, entries: Entries) -> Entries {
@@ -511,24 +541,17 @@ impl EntryRows {
         let dropped_by_last_save = self.dropped.take().is_some_and(|dropped| {
             dropped.left == entries && dropped.labels.get(&row) == Some(&label)
         });
+        self.dropped_here.remove(&row);
         self.clear_gone(&entries.additional);
         let held = |stored: &str| {
-            self.stored
-                .iter()
-                .any(|(other, value)| *other != row && same_value(value, stored))
+            !stored.is_empty()
+                && self
+                    .stored
+                    .iter()
+                    .any(|(other, value)| *other != row && same_value(value, stored))
         };
         let mut left_unlabelled = None;
         let replaced = match self.stored.get(&row) {
-            _ if dropped_by_last_save => None,
-            Some(stored) if stored.is_empty() => {
-                if !value.is_empty() && !entries.additional.iter().any(|stored| stored == value) {
-                    return Err(ServiceError::Conflict);
-                }
-                if !value.is_empty() && !held(value) {
-                    self.stored.insert(row, value.to_owned());
-                }
-                return Ok(entries);
-            }
             Some(stored) if held(stored) => {
                 let mut labels = wanted
                     .iter()
@@ -539,6 +562,16 @@ impl EntryRows {
                     left_unlabelled = Some(stored.clone());
                 }
                 None
+            }
+            _ if dropped_by_last_save => None,
+            Some(stored) if stored.is_empty() => {
+                if !value.is_empty() && !entries.additional.iter().any(|stored| stored == value) {
+                    return Err(ServiceError::Conflict);
+                }
+                if !value.is_empty() && !held(value) {
+                    self.stored.insert(row, value.to_owned());
+                }
+                return Ok(entries);
             }
             Some(stored) if wanted.iter().any(|(wanted, _)| same_value(wanted, stored)) => {
                 if !value.is_empty() {
@@ -557,17 +590,8 @@ impl EntryRows {
         };
         let labels = entries.labels.clone();
         let entries = entries.change(&change);
-        let dropped = DroppedRows {
-            left: entries.clone(),
-            labels: self
-                .stored
-                .iter()
-                .filter(|(other, stored)| {
-                    **other != row && !stored.is_empty() && !entries.has_additional(stored)
-                })
-                .map(|(other, stored)| (*other, labels.additional(stored).map(str::to_owned)))
-                .collect(),
-        };
+        let mut dropped = self.dropped_rows(&labels, &entries, value);
+        dropped.labels.remove(&row);
         let mut rows = self.stored.clone();
         match entries
             .additional
@@ -615,6 +639,33 @@ impl EntryRows {
         Ok(entries)
     }
 
+    fn finish(&mut self, entries: Entries) -> Entries {
+        self.clear_gone(&entries.additional);
+        let change = EntryChange::Finish {
+            primary: entries.primary.clone(),
+        };
+        let labels = entries.labels.clone();
+        let entries = entries.drop_duplicates();
+        let dropped = self.dropped_rows(&labels, &entries, "");
+        self.saving = Some((self.stored.clone(), Some(dropped), change));
+        entries
+    }
+
+    fn dropped_rows(&self, labels: &Labels, left: &Entries, value: &str) -> DroppedRows {
+        DroppedRows {
+            left: left.clone(),
+            labels: self
+                .stored
+                .iter()
+                .filter(|(_, stored)| {
+                    !stored.is_empty()
+                        && (same_value(stored, value) || !left.has_additional(stored))
+                })
+                .map(|(row, stored)| (*row, labels.additional(stored).map(str::to_owned)))
+                .collect(),
+        }
+    }
+
     fn clear_gone(&mut self, additional: &[String]) {
         for value in self.stored.values_mut() {
             if !additional.contains(value) {
@@ -626,6 +677,8 @@ impl EntryRows {
     fn committed(&mut self) {
         if let Some((rows, dropped, change)) = self.saving.take() {
             self.stored = rows;
+            self.dropped_here
+                .extend(dropped.iter().flat_map(|dropped| dropped.labels.keys()));
             self.dropped = dropped;
             self.saved.push(change);
         }

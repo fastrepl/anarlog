@@ -326,6 +326,9 @@ impl Contacts {
             Write::EntryLabel {
                 id, channel, rows, ..
             } => Some((id.clone(), *channel, None, rows.clone())),
+            Write::FinishEmail { id, rows, .. } => {
+                Some((id.clone(), data::Channel::Email, None, rows.clone()))
+            }
             _ => None,
         };
         self.saving_entries += usize::from(entry.is_some());

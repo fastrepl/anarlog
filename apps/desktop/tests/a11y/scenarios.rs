@@ -15138,6 +15138,93 @@ fn clearing_an_extra_number_with_no_main_one_is_saved_on_switching_windows() {
 }
 
 #[test]
+fn text_being_typed_in_an_extra_row_outlives_our_save_removing_its_duplicate() {
+    const PHONES: &str = r#"UPDATE humans SET phone = '300', metadata_json = '{"additionalPhones":["200","300"],"phoneLabels":{"additional":{"200":"mobile","300":"home"}}}' WHERE id = 'h-maya'"#;
+    const EMAILS: &str = r#"UPDATE humans SET email = 'sam@x.c', metadata_json = '{"additionalEmails":["ann@x.co","sam@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}' WHERE id = 'h-maya'"#;
+    const LABELLED_ELSEWHERE: &str = r#"UPDATE humans SET metadata_json = '{"phoneLabels":{"primary":{"value":"300","label":"work"}}}' WHERE id = 'h-maya'"#;
+    const OTHER_MAIN: &str = r#"UPDATE humans SET phone = '100', metadata_json = '{"additionalPhones":["200","300"],"phoneLabels":{"additional":{"200":"mobile","300":"home"}}}' WHERE id = 'h-maya'"#;
+    for (channel, before, (edited, value), (typing, typed, key, finished), elsewhere, saved) in [
+        (
+            "Phone",
+            PHONES,
+            (1, "300"),
+            (2, "207", "0", "2007"),
+            "SELECT 1",
+            r#"{"phoneLabels":{"additional":{"2007":"home","300":"home"}},"additionalPhones":["2007"]}"#,
+        ),
+        (
+            "Phone",
+            OTHER_MAIN,
+            (2, "200"),
+            (1, "207", "0", "2007"),
+            "SELECT 1",
+            r#"{"additionalPhones":["200","2007"],"phoneLabels":{"additional":{"200":"home","2007":"mobile"}}}"#,
+        ),
+        (
+            "Email",
+            EMAILS,
+            (0, "sam@x.co"),
+            (2, "new@x.o", "c", "new@x.co"),
+            "SELECT 1",
+            r#"{"additionalEmails":["ann@x.co","new@x.co"],"emailLabels":{"additional":{"new@x.co":"work","sam@x.co":"work"}}}"#,
+        ),
+        (
+            "Phone",
+            PHONES,
+            (1, "300"),
+            (2, "207", "0", "2007"),
+            LABELLED_ELSEWHERE,
+            r#"{"phoneLabels":{"primary":{"value":"300","label":"work"}}}"#,
+        ),
+    ] {
+        let app = Harness::start();
+        folder_rows(&app, before);
+        app.open(Route::Human("h-maya".into()));
+        let tree = app.tree();
+        let inputs = tree
+            .root()
+            .items(Role::TextInput)
+            .into_iter()
+            .filter(|input| input.label() == channel)
+            .map(|input| input.id)
+            .collect::<Vec<_>>();
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let waiting = app.runtime.submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        });
+        app.focus(inputs[edited]);
+        app.set_value(inputs[edited], value);
+        app.focus(inputs[typing]);
+        app.set_value(inputs[typing], typed);
+        app.key_press("left");
+        release.send(()).unwrap();
+        futures::executor::block_on(waiting.unwrap().receive()).unwrap();
+        app.settle();
+        run_sql(&app, elsewhere);
+
+        app.keys(&[key]);
+        assert_eq!(app.tree().focused().id, inputs[typing]);
+        app.key_press("enter");
+        app.settle();
+        let stored = folder_rows(
+            &app,
+            "SELECT metadata_json FROM humans WHERE id = 'h-maya'",
+        )[0]["metadata_json"]
+            .clone();
+        let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        assert_eq!(json(stored.as_str().unwrap()), json(saved));
+        let tree = app.tree();
+        assert!(
+            tree.root()
+                .items(Role::TextInput)
+                .iter()
+                .any(|input| input.id == inputs[typing] && input.value() == Some(finished))
+        );
+    }
+}
+
+#[test]
 fn a_label_chosen_for_a_primary_email_replaced_elsewhere_is_refused() {
     let app = Harness::start();
     let named = |role| {

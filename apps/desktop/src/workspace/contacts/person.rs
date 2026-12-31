@@ -234,6 +234,15 @@ impl EntryList {
     }
 
     fn sync(&mut self, human: &Human, window: &mut Window, cx: &mut Context<Contacts>) {
+        let record = self.record.clone();
+        let mut record = record.lock().unwrap();
+        for row in &mut self.rows {
+            if record.dropped_here(row.input.entity_id().as_u64())
+                && row.input.read(cx).buffer.text.trim() != row.committed.as_ref()
+            {
+                row.committed = SharedString::default();
+            }
+        }
         self.match_rows(human.additional(self.channel), window, cx);
         let labels = human.labels(self.channel);
         let label = |label: &str| SharedString::new(label);
@@ -241,10 +250,9 @@ impl EntryList {
         for row in self.rows.iter_mut().filter(|row| !row.committed.is_empty()) {
             row.label = labels.additional(&row.committed).map(label);
         }
-        *self.record.lock().unwrap() = EntryRows::new(
+        record.refresh(
             self.rows
                 .iter()
-                .filter(|row| !row.committed.is_empty())
                 .map(|row| (row.input.entity_id().as_u64(), row.committed.to_string())),
         );
     }
@@ -439,7 +447,8 @@ impl Contacts {
             return;
         };
         let value = input.read(cx).buffer.text.clone();
-        self.write(Write::FinishEmail { id, value }, cx);
+        let rows = page.list(Channel::Email).record.clone();
+        self.write(Write::FinishEmail { id, value, rows }, cx);
     }
 
     fn commit_entry(&mut self, input: EntityId, cx: &mut Context<Self>) {
