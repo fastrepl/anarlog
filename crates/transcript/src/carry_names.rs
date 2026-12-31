@@ -263,6 +263,7 @@ struct Known {
     extra: Vec<bool>,
     gone: Vec<bool>,
     disputed: Vec<bool>,
+    echo: Vec<bool>,
     follows: Vec<bool>,
     separate: [bool; 3],
 }
@@ -399,6 +400,11 @@ impl Known {
             }
             repeated as f64 >= total as f64 * MIN_TEXT_AGREEMENT_RATIO
         });
+        let echo: Vec<_> = words
+            .iter()
+            .zip(&on_both)
+            .map(|(old, on_both)| *on_both && echoes[old.channel as usize])
+            .collect();
         let disputed = next
             .iter()
             .enumerate()
@@ -406,11 +412,10 @@ impl Known {
                 let nearby = times.over(word.start - TEXT_WINDOW_MS, word.end + TEXT_WINDOW_MS);
                 word.usable
                     && nearby
-                        .map(|(at, _)| (&words[at], on_both[at]))
+                        .map(|(at, _)| (&words[at], echo[at]))
                         .filter(|(old, _)| collapsed[old.channel as usize])
-                        .any(|(old, on_both)| {
+                        .any(|(old, echo)| {
                             let repeated = old.text == word.text;
-                            let echo = on_both && echoes[old.channel as usize];
                             let spare = || {
                                 heard
                                     .over(old.start - TEXT_WINDOW_MS, old.end + TEXT_WINDOW_MS)
@@ -438,6 +443,7 @@ impl Known {
             extra,
             gone,
             disputed,
+            echo,
             follows,
             separate,
         }
@@ -454,19 +460,34 @@ impl Known {
         for (index, old) in self.same.iter().enumerate() {
             let word = &next[index];
             let Some(old) = old.map(|old| &self.words[old]) else {
+                let around = || {
+                    self.times
+                        .over(word.start - TEXT_WINDOW_MS, word.end + TEXT_WINDOW_MS)
+                        .map(|(other, _)| (&self.words[other], self.echo[other]))
+                };
+                let repeated = around().any(|(other, _)| other.text == word.text);
+                let could_be = |other: &Old, echo: bool| {
+                    let theirs = (other.start, other.end);
+                    if repeated {
+                        return other.text == word.text;
+                    }
+                    !echo
+                        && at_once((word.start, word.end), theirs)
+                        && !heard.over(other.start, other.end).any(|(at, _)| {
+                            next[at].text == other.text
+                                && self.same[at].is_none()
+                                && at_once((next[at].start, next[at].end), theirs)
+                        })
+                };
                 carried[index].take_if(|name| {
                     word.usable
-                        && self
-                            .times
-                            .over(word.start - TEXT_WINDOW_MS, word.end + TEXT_WINDOW_MS)
-                            .map(|(other, _)| &self.words[other])
-                            .any(|other| {
-                                other.text == word.text
-                                    && other
-                                        .owner
-                                        .is_none_or(|owner| names[owner].human_id != name.human_id)
-                                    && unheard(other, word, next, heard, &self.separate)
-                            })
+                        && around().any(|(other, echo)| {
+                            could_be(other, echo)
+                                && other
+                                    .owner
+                                    .is_none_or(|owner| names[owner].human_id != name.human_id)
+                                && unheard(other, word, next, heard, &self.separate)
+                        })
                 });
                 continue;
             };
@@ -2541,6 +2562,42 @@ mod tests {
     }
 
     #[test]
+    fn a_reworded_word_under_a_missing_voice_keeps_its_name_only_when_that_voice_is_accounted_for()
+    {
+        let far = |text, start, end| (text, start, end, REMOTE, Some(0));
+        let mic = |text, start, end| (text, start, end, MIC, None);
+        let launch = mic("launch", 5_000, 5_400);
+        let mine = [mic("plan", 2_000, 2_206), launch];
+        let review = far("review", 8_000, 8_400);
+        let both = [mine[0], launch, far("yes", 2_000, 2_223), review];
+        let alone = [mine[0], launch, review];
+        let plans = mic("plans", 2_020, 2_230);
+        let yep = mic("yep", 2_010, 2_230);
+        let yes = mic("yes", 2_010, 2_230);
+        let plan = mic("plan", 2_010, 2_210);
+        let later = mic("launches", 5_000, 5_400);
+        for (said, again, restored, shown, asks) in [
+            (&both[..], vec![plans, yep, launch], true, "- - me -", true),
+            (&both, vec![plans, yes, launch], true, "me - me -", true),
+            (&both, vec![plan, yep, launch], true, "me - me -", false),
+            (&both, vec![plan, yes, later], true, "me - me -", false),
+            (&both, vec![plans, launch], false, "me me -", false),
+            (&alone, vec![plans, launch], true, "me me -", false),
+        ] {
+            let old = named(transcript("o", said), &[voice("me", MIC, None)]);
+            let next: Vec<Said> = again
+                .into_iter()
+                .chain([("review", 8_000, 8_400, REMOTE, Some(1))])
+                .collect();
+            let mut next = transcript("n", &next);
+            next.words.last_mut().unwrap().metadata =
+                Some(json!({"source_channel_restored": restored}));
+            let (carried, unmatched, _) = carry(&[old], &next);
+            assert_eq!((carried.as_str(), !unmatched.is_empty()), (shown, asks));
+        }
+    }
+
+    #[test]
     fn a_word_only_the_missing_voice_said_stays_unnamed() {
         let far = |text, start, end| (text, start, end, REMOTE, Some(0));
         let mic = |text, start, end| (text, start, end, MIC, None);
@@ -2565,16 +2622,16 @@ mod tests {
             (shown, unmatched)
         };
         for (channel, restored) in [(REMOTE, true), (MIXED, false)] {
-            assert_eq!(
-                again("yes", channel, restored),
-                ("- me -".to_owned(), vec!["me".to_owned()])
-            );
-            for mine in ["plan", "plans"] {
+            for unclear in ["yes", "yep", "plans"] {
                 assert_eq!(
-                    again(mine, channel, restored),
-                    ("me me -".to_owned(), Vec::new())
+                    again(unclear, channel, restored),
+                    ("- me -".to_owned(), vec!["me".to_owned()])
                 );
             }
+            assert_eq!(
+                again("plan", channel, restored),
+                ("me me -".to_owned(), Vec::new())
+            );
         }
         assert_eq!(
             again("yes", REMOTE, false),
