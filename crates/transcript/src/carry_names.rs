@@ -99,7 +99,7 @@ pub fn carry_manual_names(
         .map(|index| gather(index, &next, &heard, &turns, &spoken, &known, &names))
         .collect();
     let mut carried = resolve(&next, &evidence, &names);
-    known.unname_unclear_words(&next, &heard, &names, &mut carried);
+    let clear = known.unname_unclear_words(&next, &heard, &names, &mut carried);
 
     for (evidence, carried) in evidence.iter().zip(&carried) {
         if carried.is_none() {
@@ -203,6 +203,9 @@ pub fn carry_manual_names(
     for owner in unnamed {
         lose(&mut unmatched, &names[owner].human_id);
     }
+    for (index, name) in clear {
+        carried[index] = Some(name);
+    }
 
     CarriedNames {
         hints: write_hints(&next, &carried),
@@ -248,6 +251,7 @@ struct Old {
     start: f64,
     end: f64,
     channel: i64,
+    interpolated: bool,
     owner: Option<usize>,
 }
 
@@ -439,13 +443,14 @@ impl Known {
         }
     }
 
-    fn unname_unclear_words(
+    fn unname_unclear_words<'a>(
         &self,
         next: &[Speech<'_>],
         heard: &Timeline,
         names: &[Name],
-        carried: &mut [Option<Carried<'_>>],
-    ) {
+        carried: &mut [Option<Carried<'a>>],
+    ) -> Vec<(usize, Carried<'a>)> {
+        let mut clear = Vec::new();
         for (index, old) in self.same.iter().enumerate() {
             let word = &next[index];
             let Some(old) = old.map(|old| &self.words[old]) else {
@@ -472,6 +477,13 @@ impl Known {
             if !word.usable || !at_once((word.start, word.end), said) {
                 continue;
             }
+            let exact = heard
+                .over(old.start, old.end)
+                .map(|(at, _)| at)
+                .filter(|at| next[*at].text == old.text)
+                .filter(|at| (next[*at].start, next[*at].end) == said);
+            let mut only_exact = !old.interpolated && !word.interpolated && exact.eq([index]);
+            let mut unclear = None;
             for (at, overlap) in heard.over(word.start, word.end) {
                 let copy = &next[at];
                 let time = (copy.start, copy.end);
@@ -480,20 +492,27 @@ impl Known {
                     && repeats(copy, old)
                     && substantial(overlap, word.end - word.start, copy.end - copy.start)
                     && at_once(time, said)
-                    && self.times.over(copy.start, copy.end).any(|(other, _)| {
-                        let other = &self.words[other];
-                        at_once(time, (other.start, other.end))
-                            && [word, copy]
-                                .into_iter()
-                                .any(|word| unheard(other, word, next, heard, &self.separate))
-                    })
                 {
-                    for copy in [index, at] {
-                        carried[copy].take_if(|name| name.human_id == names[owner].human_id);
+                    let spoken_over = |span: (f64, f64)| {
+                        self.times.over(span.0, span.1).any(|(other, _)| {
+                            let other = &self.words[other];
+                            at_once(span, (other.start, other.end))
+                                && [word, copy]
+                                    .into_iter()
+                                    .any(|word| unheard(other, word, next, heard, &self.separate))
+                        })
+                    };
+                    if spoken_over(time) {
+                        let same = |name: &mut Carried<'_>| name.human_id == names[owner].human_id;
+                        carried[at].take_if(same);
+                        unclear = unclear.or(carried[index].take_if(same));
+                        only_exact = only_exact && !spoken_over(said);
                     }
                 }
             }
+            clear.extend(unclear.filter(|_| only_exact).map(|name| (index, name)));
         }
+        clear
     }
 
     fn heard_again(&self, next: &[Speech<'_>], heard: &Timeline) -> Vec<Option<usize>> {
@@ -1003,6 +1022,7 @@ fn old_words(
             start: word.start,
             end: word.end,
             channel: word.channel,
+            interpolated: word.interpolated,
             owner: owner.map(|owner| owner + first_name),
         })
 }
@@ -2473,6 +2493,51 @@ mod tests {
             again([mic("plan", 26, 249), far("plan", 49, 255)]),
             ("me - me -".to_owned(), Vec::new())
         );
+    }
+
+    #[test]
+    fn a_disputed_copy_keeps_its_name_only_at_the_exact_saved_time() {
+        let far = |text, start, end| (text, start, end, REMOTE, Some(0));
+        let mic = |text, start, end| (text, start, end, MIC, None);
+        let estimated = json!({"timing": {"source": "provider_segment_interpolated"}});
+        let rest = [mic("launch", 4_000, 4_400), mic("review", 6_000, 6_400)];
+        let exact = (2_000, 2_200);
+        let later = (2_130, 2_360);
+        for (theirs, copies, guess, shown) in [
+            ((2_230, 2_380), vec![exact, later], "", "me - me -"),
+            ((2_230, 2_380), vec![later, exact], "", "- me me -"),
+            ((2_100, 2_380), vec![exact, exact], "", "- - me -"),
+            ((2_230, 2_380), vec![exact, later, exact], "", "- - - me -"),
+            ((2_230, 2_380), vec![(2_001, 2_201), later], "", "- - me -"),
+            ((2_230, 2_380), vec![(2_000, 2_201), later], "", "- - me -"),
+            ((2_230, 2_380), vec![(1_999, 2_200), later], "", "- - me -"),
+            ((2_100, 2_380), vec![exact, later], "", "- - me -"),
+            ((2_230, 2_380), vec![exact, later], "o", "- - me -"),
+            ((2_230, 2_380), vec![exact, later], "n", "- - me -"),
+        ] {
+            let said = [
+                mic("plan", exact.0, exact.1),
+                rest[0],
+                far("yes", theirs.0, theirs.1),
+                far("review", 6_000, 6_400),
+            ];
+            let mut old = named(transcript("o", &said), &[voice("me", MIC, None)]);
+            let plans = copies
+                .into_iter()
+                .map(|(start, end)| mic("plan", start, end));
+            let next: Vec<Said> = plans.chain(rest).collect();
+            let mut next = transcript("n", &next);
+            for source in [&mut old, &mut next] {
+                if source.id == guess {
+                    source.words[0].metadata = Some(estimated.clone());
+                }
+            }
+            let (carried, unmatched, _) = carry(&[old], &next);
+            assert_eq!(
+                (carried.as_str(), unmatched),
+                (shown, vec!["me".to_owned()])
+            );
+        }
     }
 
     #[test]
