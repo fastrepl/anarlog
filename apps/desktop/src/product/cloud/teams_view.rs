@@ -3301,7 +3301,8 @@ impl TeamsView {
                                 None => this.open_dialog(Dialog::Transfer(target.clone()), cx),
                             }
                         }))
-                }),
+                })
+                .into_any_element(),
             );
         };
         if controls.transfer || member_primary {
@@ -3350,7 +3351,7 @@ impl TeamsView {
                         .aria_expanded(open)
                         .a11y_disabled_language(!enabled, role_locale)
                         .when(enabled, Accessible::a11y_press_when_uncovered)
-                        .h(px(32.)),
+                        .when(open, |view| view.opacity(0.)),
                     id,
                     enabled,
                     colors,
@@ -3359,10 +3360,17 @@ impl TeamsView {
                     move |this, cx| this.open_menu(menu.clone(), cx),
                 ),
             )
-            .child(self.select_menu(
+            .child(controls::connected_dropdown(
                 SharedString::from(format!("role-menu-{}", member.user_id)),
-                open.then_some(items),
-                colors,
+                open.then(|| controls::options_height(items.len())),
+                |connection, close, cx| {
+                    let value = controls::select_value(Some(label.into()), "", colors);
+                    controls::connected_panel(connection, value, None, colors, close)
+                        .track_focus(&self.menu_focus)
+                        .child(controls::options_list("role-options", items, colors, cx))
+                },
+                Some(self.menu_focus.clone()),
+                close_menu,
                 window,
                 cx,
             ))
@@ -3427,29 +3435,6 @@ impl TeamsView {
                     .children(items)
             }),
             true,
-            Some(self.menu_focus.clone()),
-            close_menu,
-            window,
-            cx,
-        )
-    }
-
-    fn select_menu(
-        &self,
-        id: SharedString,
-        items: Option<Vec<Stateful<Div>>>,
-        colors: &Theme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        controls::dropdown_focusing(
-            id,
-            items.map(|items| {
-                controls::menu_panel(colors)
-                    .track_focus(&self.menu_focus)
-                    .children(items)
-            }),
-            false,
             Some(self.menu_focus.clone()),
             close_menu,
             window,

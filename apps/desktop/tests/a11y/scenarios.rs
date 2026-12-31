@@ -12783,6 +12783,84 @@ fn the_open_language_list_stays_joined_to_its_selector() {
 }
 
 #[test]
+fn open_lists_stay_joined_to_their_selectors() {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
+
+    let app = Harness::start();
+    let check = |selector: &dyn Fn() -> gpui::accesskit::NodeId, role: Role, height: f32| {
+        resize(&app, 1000., height);
+        app.focus(selector());
+        app.key_press("enter");
+        let tree = app.tree();
+        let bounds = |id| {
+            let nodes = tree.all();
+            let node = nodes.iter().find(|node| node.id == id).unwrap();
+            node.raw().bounds().unwrap()
+        };
+        let list = bounds(tree.root().items(role)[0].id);
+        let control = bounds(selector());
+        assert!(
+            list.x0 <= control.x0 && list.x1 >= control.x1,
+            "{list:?} is narrower than {control:?}"
+        );
+        assert!(list.y0 >= 0. && list.y1 <= f64::from(height), "{list:?}");
+        assert!(
+            list.y0 == control.y0 || list.y1 == control.y1,
+            "{list:?} leaves {control:?}"
+        );
+        app.click(center(control));
+        assert!(app.tree().root().items(role).is_empty());
+        assert_eq!(app.tree().focus, selector());
+    };
+
+    app.open(Route::Automations);
+    let row = app.until("the draft automation", |tree| {
+        let rows = tree.root().items(Role::Button);
+        rows.iter()
+            .find(|row| row.label().starts_with("Archive client calls"))
+            .and_then(|row| row.raw().bounds())
+    });
+    app.click(center(row));
+    let selector = || app.tree().find(Role::ComboBox, "Trigger").id;
+    for height in [800., 320.] {
+        check(&selector, Role::ListBox, height);
+    }
+
+    app.app.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    ..Claims::default()
+                }),
+                ..Account::default()
+            },
+            cx,
+        )
+    });
+    app.open(Route::Folder("f-northwind".into()));
+    app.focus(app.tree().find(Role::Button, "Share").id);
+    app.key_press("enter");
+    let selector = || app.tree().find(Role::ComboBox, "Team library").id;
+    for height in [800., 420.] {
+        check(&selector, Role::Menu, height);
+    }
+
+    app.open(Route::Settings("app".into()));
+    for (name, short) in [("Timezone", 640.), ("Week starts on", 700.)] {
+        let selector = || app.tree().find(Role::Group, name).items(Role::ComboBox)[0].id;
+        for height in [1000., short] {
+            check(&selector, Role::ListBox, height);
+        }
+    }
+}
+
+#[test]
 fn the_language_selector_keeps_focus_when_the_language_changes() {
     use desktop_gpui::{i18n, product::settings};
 
@@ -15235,7 +15313,7 @@ fn a_press_on_a_covered_settings_control_never_reaches_what_covers_it() {
     assert_eq!(open.2, Some(true));
     let advanced = (0..40)
         .find_map(|step| {
-            resize(&app, 500., 700. + step as f32 * 10.);
+            resize(&app, 640., 700. + step as f32 * 10.);
             covered("Advanced", Role::ListBoxOption, None)
         })
         .expect("Advanced behind the open sound menu");

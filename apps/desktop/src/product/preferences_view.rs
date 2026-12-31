@@ -1299,12 +1299,18 @@ impl PreferencesView {
         let languages = id == "ai_language";
         let current = label.clone();
         let menu_id = SharedString::from(format!("{id}-menu"));
-        let connection =
-            (open && languages).then(|| controls::connection(menu_id.clone(), window, cx));
+        let content = open.then(|| {
+            let search = if searchable {
+                controls::SEARCH_HEIGHT
+            } else {
+                px(0.)
+            };
+            search + controls::options_height(options.len())
+        });
         let trigger = controls::select_trigger(id, label, placeholder.text, enabled, &colors)
             .aria_label(placeholder.text)
             .aria_expanded(open)
-            .when(connection.is_some(), |view| view.opacity(0.))
+            .when(open, |view| view.opacity(0.))
             .when(enabled, |view| {
                 let view = view.track_focus(&focus);
                 let open_menu = move |this: &mut Self, cx: &mut Context<Self>| {
@@ -1342,79 +1348,25 @@ impl PreferencesView {
             .iter()
             .find(|option| Some(&option.value) == highlight)
             .map(|option| (option.label.clone(), option.locale));
-        let menu = open.then(|| {
-            let visible = options
-                .into_iter()
-                .filter(|option| !searchable || option.matches(&query))
-                .collect::<Vec<_>>();
-            let empty = visible.is_empty();
-            let above = connection.is_some_and(|connection| connection.above);
-            let panel = match connection {
-                Some(connection) => controls::connected_panel(
-                    connection,
-                    current,
-                    placeholder.text,
-                    &colors,
-                    cx.listener(|this, _, _, cx| {
-                        this.menu = None;
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                ),
-                None => controls::menu_panel(&colors).when(searchable, |view| view.w(px(width))),
-            };
-            panel
-                .debug_selector(move || format!("{id}-menu"))
-                .when(searchable, |view| {
-                    view.child(
-                        div()
-                            .flex_shrink_0()
-                            .h(px(36.))
-                            .px_2()
-                            .when_else(
-                                above,
-                                |view| view.mt_1().border_t_1(),
-                                |view| view.mb_1().border_b_1(),
-                            )
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .border_color(colors.border)
-                            .text_sm()
-                            .child(controls::icon(
-                                "Search01Icon.svg",
-                                16.,
-                                colors.muted_foreground,
-                            ))
-                            .child(div().flex_1().h(px(20.)).child(controls::localized_input(
-                                &self.menu_search,
-                                crate::i18n::t_resolved("Search...", cx).locale,
-                            ))),
-                    )
-                })
-                .child(
+        div()
+            .relative()
+            .w_full()
+            .child(trigger)
+            .when_some(highlighted_option, |view, (label, locale)| {
+                view.child(
                     div()
-                        .id(SharedString::from(format!("{id}-options")))
-                        .when(languages, |view| view.track_scroll(&self.language_scroll))
-                        .max_h(px(250.))
-                        .overflow_y_scroll()
-                        .flex()
-                        .flex_col()
-                        .when(empty, |view| {
-                            let no_results = crate::i18n::t_resolved("No results found.", cx);
-                            view.child(
-                                div()
-                                    .id("no-results")
-                                    .a11y_text(no_results.text)
-                                    .a11y_language(no_results.locale)
-                                    .px_2()
-                                    .py(px(6.))
-                                    .text_sm()
-                                    .text_color(colors.muted_foreground)
-                                    .child(no_results.text),
-                            )
-                        })
-                        .children(visible.into_iter().map(|option| {
+                        .id("language-highlight")
+                        .a11y_status_language(label, false, locale),
+                )
+            })
+            .child(controls::connected_dropdown(
+                menu_id,
+                content,
+                |connection, close, cx| {
+                    let options = options
+                        .into_iter()
+                        .filter(|option| !searchable || option.matches(&query))
+                        .map(|option| {
                             let value = option.value.to_string();
                             let locale = option.locale;
                             let on_select = on_select.clone();
@@ -1438,38 +1390,39 @@ impl PreferencesView {
                                     &colors,
                                 )
                             };
-                            let item = item
-                                .when(languages, |item| item.pl_2().pr(px(6.)))
-                                .when(highlighted, |item| item.bg(colors.accent));
+                            let item = item.when(highlighted, |item| item.bg(colors.accent));
                             let item = item.on_click(cx.listener(move |this, _, _, cx| {
                                 this.menu = None;
                                 on_select(this, value.clone(), cx);
                                 cx.notify();
                             }));
-                            crate::i18n::locale_scope(locale_id, locale, item)
-                        })),
-                )
-        });
-        div()
-            .relative()
-            .w_full()
-            .child(trigger)
-            .when_some(highlighted_option, |view, (label, locale)| {
-                view.child(
-                    div()
-                        .id("language-highlight")
-                        .a11y_status_language(label, false, locale),
-                )
-            })
-            .child(controls::placed_dropdown(
-                menu_id,
-                menu,
-                match connection {
-                    Some(connection) => controls::Placement::Over {
-                        above: connection.above,
-                    },
-                    None if width > controls::CONTROL_WIDTH => controls::Placement::BelowEnd,
-                    None => controls::Placement::BelowStart,
+                            crate::i18n::locale_scope(locale_id, locale, item).into_any_element()
+                        })
+                        .collect();
+                    controls::connected_panel(
+                        connection,
+                        controls::select_value(current, placeholder.text, &colors),
+                        searchable.then(|| {
+                            controls::localized_input(
+                                &self.menu_search,
+                                crate::i18n::t_resolved("Search...", cx).locale,
+                            )
+                            .into_any_element()
+                        }),
+                        &colors,
+                        close,
+                    )
+                    .debug_selector(move || format!("{id}-menu"))
+                    .when(searchable, |view| view.w(px(width)))
+                    .child(
+                        controls::options_list(
+                            SharedString::from(format!("{id}-options")),
+                            options,
+                            &colors,
+                            cx,
+                        )
+                        .when(languages, |view| view.track_scroll(&self.language_scroll)),
+                    )
                 },
                 searchable.then(|| self.menu_search.read(cx).focus_handle(cx)),
                 |this: &mut Self| this.menu = None,
@@ -1943,7 +1896,7 @@ mod tests {
             "{menu:?} is outside the {window:?} window"
         );
         cx.simulate_click(
-            gpui::point(menu.center().x, menu.bottom() - px(20.)),
+            gpui::point(menu.center().x, menu.top() + px(20.)),
             gpui::Modifiers::default(),
         );
         view.read_with(cx, |view, _| {

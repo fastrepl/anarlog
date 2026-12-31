@@ -395,6 +395,7 @@ impl NoteHomesView {
             .filter(move |home| device_allowed || *home != Some(Home::Device));
         let toggle = menu.clone();
         let label = Self::home_label(current, unset.unwrap_or_default(), cx);
+        let options_height = open.then(|| controls::options_height(options.clone().count()));
         div()
             .relative()
             .w(px(controls::CONTROL_WIDTH))
@@ -404,6 +405,7 @@ impl NoteHomesView {
                     .aria_expanded(open)
                     .a11y_language(label.locale)
                     .a11y_press_when_uncovered()
+                    .when(open, |view| view.opacity(0.))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.menu = if this.menu.as_ref() == Some(&toggle) {
                             None
@@ -413,11 +415,13 @@ impl NoteHomesView {
                         cx.notify();
                     })),
             )
-            .child(controls::dropdown(
+            .child(controls::connected_dropdown(
                 SharedString::from(format!("{id}-menu")),
-                open.then(|| {
-                    controls::menu_panel(&colors).children(options.enumerate().map(
-                        |(index, home)| {
+                options_height,
+                |connection, close, cx| {
+                    let options = options
+                        .enumerate()
+                        .map(|(index, home)| {
                             let menu = menu.clone();
                             let label = Self::home_label(home, unset.unwrap_or_default(), cx);
                             controls::menu_item(
@@ -428,13 +432,18 @@ impl NoteHomesView {
                                 &colors,
                             )
                             .a11y_language(label.locale)
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| this.choose(menu.clone(), home, cx),
-                            ))
-                        },
-                    ))
-                }),
-                false,
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.choose(menu.clone(), home, cx)
+                            }))
+                            .into_any_element()
+                        })
+                        .collect();
+                    let value = controls::select_value(Some(label.text.into()), "", &colors);
+                    controls::connected_panel(connection, value, None, &colors, close).child(
+                        controls::options_list("note-home-options", options, &colors, cx),
+                    )
+                },
+                None,
                 |this: &mut Self| this.menu = None,
                 window,
                 cx,

@@ -5806,6 +5806,7 @@ fn destructive_ghost_button(
     )
 }
 
+const PICKER_HEIGHT: gpui::Pixels = px(288.);
 const FIELD_RADIUS: gpui::Pixels = px(10.);
 
 fn field_frame(
@@ -6178,7 +6179,49 @@ impl ProviderView {
             .unwrap_or_else(|| select_model.to_owned())
             .into();
         let default_model = crate::i18n::t_resolved("Default model", cx);
-        let trigger = div()
+        let face = || {
+            div()
+                .px_3()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_sm()
+                .font_weight(crate::ui::theme::MEDIUM)
+                .when_some(info, |view, info| {
+                    view.child(provider_logo(info, 14., colors))
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .when(display.is_none(), |view| {
+                            view.text_color(colors.muted_foreground)
+                        })
+                        .child(value.clone()),
+                )
+                .when_some(effort, |view, effort| {
+                    view.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_xs()
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(colors.muted_foreground)
+                            .child(effort),
+                    )
+                })
+                .children(progress.clone().map(|progress| {
+                    div()
+                        .flex_shrink_0()
+                        .text_xs()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(colors.muted_foreground)
+                        .child(progress)
+                }))
+                .child(
+                    controls::icon("ArrowDown01Icon.svg", 14., colors.muted_foreground).ml_auto(),
+                )
+        };
+        let trigger = face()
             .id("model-select")
             .debug_selector(|| "model-select".into())
             .role(gpui::Role::ComboBox)
@@ -6189,21 +6232,12 @@ impl ProviderView {
             .h(px(32.))
             .max_w(px(340.))
             .min_w_0()
-            .px_3()
-            .flex()
-            .items_center()
-            .gap(px(6.))
             .rounded(radius::FULL)
             .border_1()
             .border_color(colors.input)
-            .bg(if open {
-                colors.accent
-            } else {
-                colors.background
-            })
-            .text_sm()
-            .font_weight(crate::ui::theme::MEDIUM)
+            .bg(colors.background)
             .when(!enabled, |view| view.opacity(0.5))
+            .when(open, |view| view.opacity(0.))
             .when(enabled, |view| {
                 view.track_focus(&self.model_focus)
                     .a11y_press_when_uncovered()
@@ -6219,49 +6253,7 @@ impl ProviderView {
                     .bottom_0()
                     .w_full()
                     .child(scroll_into_view(scroll, move |cx| cx.notify(view)))
-            }))
-            .when_some(info, |view, info| {
-                view.child(provider_logo(info, 14., colors))
-            })
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .when(display.is_none(), |view| {
-                        view.text_color(colors.muted_foreground)
-                    })
-                    .child(value),
-            )
-            .when_some(effort, |view, effort| {
-                view.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_xs()
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(colors.muted_foreground)
-                        .child(effort),
-                )
-            })
-            .children(progress.map(|progress| {
-                div()
-                    .flex_shrink_0()
-                    .text_xs()
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(colors.muted_foreground)
-                    .child(progress)
-            }))
-            .child(controls::icon(
-                "ArrowDown01Icon.svg",
-                14.,
-                colors.muted_foreground,
-            ));
-        let picker = open.then(|| {
-            crate::i18n::locale_scope(
-                "locale:model-picker",
-                crate::i18n::SOURCE_LOCALE,
-                self.model_picker(colors, window, cx),
-            )
-        });
+            }));
         div()
             .min_w_0()
             .max_w_full()
@@ -6275,10 +6267,12 @@ impl ProviderView {
                     .relative()
                     .min_w_0()
                     .child(trigger)
-                    .child(controls::dropdown_focusing(
+                    .child(controls::connected_dropdown(
                         "model-picker-menu",
-                        picker,
-                        true,
+                        open.then(|| controls::SEARCH_HEIGHT + PICKER_HEIGHT),
+                        |connection, close, cx| {
+                            self.model_picker(connection, face(), close, colors, cx)
+                        },
                         Some(self.picker_search.focus_handle(cx)),
                         |this: &mut Self| {
                             this.model_menu = false;
@@ -6471,8 +6465,10 @@ impl ProviderView {
 
     fn model_picker(
         &self,
+        connection: controls::Connection,
+        value: Div,
+        close: controls::PressHandler,
         colors: &Theme,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let current_provider = self.provider();
@@ -6744,27 +6740,8 @@ impl ProviderView {
                         }))
                 }))
         });
-        let search = div()
-            .h(px(36.))
-            .px_3()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap_2()
-            .border_b_1()
-            .border_color(colors.border)
-            .text_sm()
-            .child(controls::icon(
-                "Search01Icon.svg",
-                14.,
-                colors.muted_foreground,
-            ))
-            .child(div().flex_1().min_w_0().child(controls::localized_input(
-                &self.picker_search,
-                crate::i18n::t_resolved("Search models", cx).locale,
-            )));
         let body = match self.effort_for.clone() {
-            Some((provider, model)) => self.effort_panel(provider, model, colors, cx),
+            Some((provider, model)) => self.effort_panel(provider, model, show_rail, colors, cx),
             None => {
                 let empty = items.is_empty();
                 div()
@@ -6777,10 +6754,9 @@ impl ProviderView {
                         this.picker_follow = false;
                     }))
                     .flex_1()
-                    .min_h_0()
-                    .max_h(px(288.))
+                    .min_w_0()
+                    .when(show_rail, |view| view.pl_1())
                     .overflow_y_scroll()
-                    .p(px(6.))
                     .flex()
                     .flex_col()
                     .when(empty, |view| {
@@ -6796,40 +6772,39 @@ impl ProviderView {
                     .children(items)
             }
         };
-        div()
-            .id("model-picker")
-            .debug_selector(|| "model-picker".into())
-            .mt_1()
-            .w(px(if show_rail { 360. } else { 320. }))
-            .max_w(window.viewport_size().width - px(32.))
-            .max_h(px(352.).min(window.viewport_size().height - px(20.)))
-            .flex()
-            .items_stretch()
-            .overflow_hidden()
-            .rounded(radius::XL)
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.popover)
-            .text_color(colors.popover_foreground)
-            .shadow_md()
-            .occlude()
-            .capture_key_down(cx.listener(Self::picker_key))
-            .children(rail)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(search)
-                    .child(body),
-            )
+        let search = controls::localized_input(
+            &self.picker_search,
+            crate::i18n::t_resolved("Search models", cx).locale,
+        );
+        controls::connected_panel(
+            connection,
+            value,
+            Some(search.into_any_element()),
+            colors,
+            close,
+        )
+        .debug_selector(|| "model-picker".into())
+        .role(gpui::Role::Group)
+        .w(px(if show_rail { 360. } else { 320. }))
+        .capture_key_down(cx.listener(Self::picker_key))
+        .child(crate::i18n::locale_scope(
+            "locale:model-picker",
+            crate::i18n::SOURCE_LOCALE,
+            div()
+                .min_h_0()
+                .max_h(PICKER_HEIGHT)
+                .flex()
+                .items_stretch()
+                .children(rail)
+                .child(body),
+        ))
     }
 
     fn effort_panel(
         &self,
         provider: &'static str,
         model: String,
+        show_rail: bool,
         colors: &Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -6850,7 +6825,9 @@ impl ProviderView {
             .debug_selector(|| "model-effort".into())
             .role(gpui::Role::ListBox)
             .flex_1()
-            .p(px(6.))
+            .min_w_0()
+            .when(show_rail, |view| view.pl_1())
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .child(

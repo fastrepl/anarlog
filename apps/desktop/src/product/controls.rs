@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
-    KeyDownEvent, MouseDownEvent, Pixels, SharedString, Stateful, Window, canvas, deferred, div,
-    point, prelude::*, px, svg,
+    KeyDownEvent, MouseDownEvent, Pixels, SharedString, Size, Stateful, Window, canvas, deferred,
+    div, point, prelude::*, px, svg,
 };
 
 use crate::ui::a11y::Accessible;
@@ -17,6 +17,7 @@ pub const CONTROL_WIDTH: f32 = 192.;
 const SWITCH_HIT_INSET: f32 = 8.;
 
 pub type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+pub type PressHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
 pub type RowToggle = (&'static str, Handler);
 
 pub fn page_title(title: impl Into<SharedString>) -> Stateful<Div> {
@@ -456,7 +457,7 @@ pub fn icon(path: &'static str, size: f32, color: gpui::Hsla) -> gpui::Svg {
 
 const SELECT_HEIGHT: Pixels = px(32.);
 
-fn select_value(label: Option<SharedString>, placeholder: &'static str, colors: &Theme) -> Div {
+pub fn select_value(label: Option<SharedString>, placeholder: &'static str, colors: &Theme) -> Div {
     let empty = label.is_none();
     div()
         .pl_3()
@@ -521,48 +522,73 @@ impl DropdownState {
 }
 
 const WINDOW_MARGIN: Pixels = px(8.);
-const CONNECTED_HEIGHT: Pixels = px(326.);
+pub const SEARCH_HEIGHT: Pixels = px(36.);
+pub const OPTIONS_HEIGHT: Pixels = px(250.);
+
+pub fn options_height(count: usize) -> Pixels {
+    (px(35.) * count.max(1)).min(OPTIONS_HEIGHT)
+}
 
 #[derive(Clone, Copy)]
 pub struct Connection {
-    pub above: bool,
-    width: Pixels,
+    above: bool,
+    trigger: Size<Pixels>,
+    max_width: Pixels,
     room: Pixels,
 }
 
-pub fn connection(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Connection {
+pub fn connection(
+    id: impl Into<ElementId>,
+    content: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> Connection {
     let trigger = window
         .use_keyed_state(id, cx, DropdownState::new)
         .read(cx)
         .trigger;
     let margin = WINDOW_MARGIN + window.client_inset().unwrap_or_default();
-    let below = window.viewport_size().height - margin - trigger.top();
+    let viewport = window.viewport_size();
+    let below = viewport.height - margin - trigger.top();
     let over = trigger.bottom() - margin;
-    let above = below < CONNECTED_HEIGHT.min(over);
+    let height = trigger.size.height + px(9.) + content;
+    let above = below < height.min(over);
     Connection {
         above,
-        width: trigger.size.width,
+        trigger: trigger.size,
+        max_width: viewport.width - margin * 2.,
         room: if above { over } else { below },
+    }
+}
+
+impl Connection {
+    pub fn placement(self, end: bool) -> Placement {
+        Placement::Over {
+            above: self.above,
+            end,
+        }
     }
 }
 
 pub fn connected_panel(
     connection: Connection,
-    label: Option<SharedString>,
-    placeholder: &'static str,
+    value: Div,
+    search: Option<AnyElement>,
     colors: &Theme,
     close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let line = || div().flex_shrink_0().h(px(1.)).bg(colors.border);
     menu_panel(colors)
         .mt_0()
-        .w(connection.width)
+        .min_w(connection.trigger.width)
+        .max_w(connection.max_width)
         .max_h(connection.room)
-        .rounded(SELECT_HEIGHT / 2.)
+        .rounded((connection.trigger.height / 2.).min(radius::WRAPPING_FIELD))
         .when(connection.above, |view| view.flex_col_reverse())
         .child(
-            select_value(label, placeholder, colors)
+            value
                 .flex_shrink_0()
-                .h(SELECT_HEIGHT - floating::BORDER * 2.)
+                .h(connection.trigger.height - floating::BORDER * 2.)
                 .mx(-inset::MENU)
                 .when_else(
                     connection.above,
@@ -572,13 +598,118 @@ pub fn connected_panel(
                 .cursor_pointer()
                 .on_any_mouse_down(close),
         )
+        .when_some(search, |view, search| {
+            view.child(line()).child(
+                div()
+                    .flex_shrink_0()
+                    .h(SEARCH_HEIGHT - px(1.))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_sm()
+                    .child(icon("Search01Icon.svg", 16., colors.muted_foreground))
+                    .child(div().flex_1().h(px(20.)).child(search)),
+            )
+        })
+        .child(line().when_else(
+            connection.above,
+            |view| view.mt(inset::MENU),
+            |view| view.mb(inset::MENU),
+        ))
+}
+
+pub fn no_options(text: crate::i18n::LocalizedText, colors: &Theme) -> Stateful<Div> {
+    div()
+        .id("no-results")
+        .a11y_text(text.text)
+        .a11y_language(text.locale)
+        .px_2()
+        .py(px(6.))
+        .text_sm()
+        .text_color(colors.muted_foreground)
+        .child(text.text)
+}
+
+pub fn options_list(
+    id: impl Into<ElementId>,
+    options: Vec<AnyElement>,
+    colors: &Theme,
+    cx: &App,
+) -> Stateful<Div> {
+    let empty = options.is_empty();
+    div()
+        .id(id)
+        .max_h(OPTIONS_HEIGHT)
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .when(empty, |view| {
+            let no_results = crate::i18n::t_resolved("No results found.", cx);
+            view.child(no_options(no_results, colors))
+        })
+        .children(options)
 }
 
 #[derive(Clone, Copy)]
 pub enum Placement {
     BelowStart,
     BelowEnd,
-    Over { above: bool },
+    Over { above: bool, end: bool },
+}
+
+pub fn place(placement: Placement, priority: usize, content: impl IntoElement) -> Div {
+    let (above, end) = match placement {
+        Placement::BelowStart => (false, false),
+        Placement::BelowEnd => (false, true),
+        Placement::Over { above, end } => (above, end),
+    };
+    div()
+        .absolute()
+        .map(|view| match placement {
+            Placement::Over { above: true, .. } => view.bottom_0(),
+            Placement::Over { .. } => view.top_0(),
+            _ => view.top_full(),
+        })
+        .when_else(end, |view| view.right_0(), |view| view.left_0())
+        .child(
+            deferred(
+                gpui::anchored()
+                    .anchor(match (above, end) {
+                        (false, false) => gpui::Anchor::TopLeft,
+                        (false, true) => gpui::Anchor::TopRight,
+                        (true, false) => gpui::Anchor::BottomLeft,
+                        (true, true) => gpui::Anchor::BottomRight,
+                    })
+                    .snap_to_window_with_margin(WINDOW_MARGIN)
+                    .child(content),
+            )
+            .with_priority(priority),
+        )
+}
+
+pub fn measure_trigger(
+    id: impl Into<ElementId>,
+    open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Canvas<()> {
+    let state = window.use_keyed_state(id, cx, DropdownState::new);
+    canvas(
+        move |bounds, _, cx| {
+            state.update(cx, |state, cx| {
+                if state.trigger != bounds {
+                    state.trigger = bounds;
+                    if open {
+                        cx.notify();
+                    }
+                }
+            })
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
 }
 
 pub fn dropdown<T: 'static>(
@@ -609,7 +740,40 @@ pub fn dropdown_focusing<T: 'static>(
     placed_dropdown(id, menu, placement, initial, close, window, cx)
 }
 
-pub fn placed_dropdown<T: 'static>(
+pub fn connected_dropdown<T: 'static>(
+    id: impl Into<ElementId>,
+    content: Option<Pixels>,
+    panel: impl FnOnce(Connection, PressHandler, &mut Context<T>) -> Stateful<Div>,
+    initial: Option<FocusHandle>,
+    close: impl Fn(&mut T) + 'static,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> AnyElement {
+    let id = id.into();
+    let close = Rc::new(close);
+    let connection = content.map(|content| connection(id.clone(), content, window, cx));
+    let menu = connection.map(|connection| {
+        let close = close.clone();
+        let press = cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+            close(this);
+            cx.stop_propagation();
+            cx.notify();
+        });
+        panel(connection, Box::new(press), cx)
+    });
+    let placement = connection.map_or(Placement::BelowEnd, |connection| connection.placement(true));
+    placed_dropdown(
+        id,
+        menu,
+        placement,
+        initial,
+        move |this| close(this),
+        window,
+        cx,
+    )
+}
+
+fn placed_dropdown<T: 'static>(
     id: impl Into<ElementId>,
     menu: Option<impl IntoElement>,
     placement: Placement,
@@ -618,8 +782,10 @@ pub fn placed_dropdown<T: 'static>(
     window: &mut Window,
     cx: &mut Context<T>,
 ) -> AnyElement {
-    let state = window.use_keyed_state(id, cx, DropdownState::new);
+    let id = id.into();
+    let state = window.use_keyed_state(id.clone(), cx, DropdownState::new);
     let open = menu.is_some();
+    let measure = measure_trigger(id, open, window, cx);
     let previous = window.focused(cx);
     let (focus, trigger, opening, closing) = state.update(cx, |state, _| {
         let opening = open && state.restore.is_none();
@@ -644,21 +810,6 @@ pub fn placed_dropdown<T: 'static>(
             None => window.blur(cx),
         });
     }
-    let measure = canvas(
-        move |bounds, _, cx| {
-            state.update(cx, |state, cx| {
-                if state.trigger != bounds {
-                    state.trigger = bounds;
-                    if open {
-                        cx.notify();
-                    }
-                }
-            })
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_full();
     let close = Rc::new(close);
     let menu = menu.map(|menu| {
         let backdrop = {
@@ -672,41 +823,27 @@ pub fn placed_dropdown<T: 'static>(
                 cx.notify();
             }
         });
-        div()
-            .absolute()
-            .map(|view| match placement {
-                Placement::BelowStart => view.top_full().left_0(),
-                Placement::BelowEnd => view.top_full().right_0(),
-                Placement::Over { above: false } => view.top_0().left_0(),
-                Placement::Over { above: true } => view.bottom_0().left_0(),
-            })
-            .child(backdrop)
-            .child(
-                deferred(
-                    gpui::anchored()
-                        .anchor(match placement {
-                            Placement::BelowEnd => gpui::Anchor::TopRight,
-                            Placement::Over { above: true } => gpui::Anchor::BottomLeft,
-                            _ => gpui::Anchor::TopLeft,
-                        })
-                        .snap_to_window_with_margin(WINDOW_MARGIN)
-                        .child(
-                            div()
-                                .id("dropdown")
-                                .track_focus(&focus)
-                                .min_w(trigger.size.width)
-                                .on_key_down(on_key)
-                                .child(menu),
-                        ),
-                )
-                .with_priority(1),
-            )
+        (
+            backdrop,
+            place(
+                placement,
+                1,
+                div()
+                    .id("dropdown")
+                    .track_focus(&focus)
+                    .min_w(trigger.size.width)
+                    .on_key_down(on_key)
+                    .child(menu),
+            ),
+        )
     });
     div()
         .absolute()
         .inset_0()
         .child(measure)
-        .children(menu)
+        .when_some(menu, |view, (backdrop, menu)| {
+            view.child(backdrop).child(menu)
+        })
         .into_any_element()
 }
 
@@ -763,7 +900,7 @@ pub fn select_item(
         .relative()
         .w_full()
         .py(px(6.))
-        .pl_3()
+        .pl_2()
         .pr_8()
         .flex()
         .items_center()
@@ -778,7 +915,7 @@ pub fn select_item(
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .right_3()
+                    .right(px(6.))
                     .flex()
                     .items_center()
                     .child(icon("product/CheckIcon.svg", 16., colors.foreground)),
@@ -820,7 +957,8 @@ pub fn command_item(
         .a11y_option(option_name(&label, &detail), selected)
         .w_full()
         .py(px(6.))
-        .px_3()
+        .pl_2()
+        .pr(px(6.))
         .flex()
         .items_center()
         .gap_2()

@@ -8,10 +8,7 @@ use crate::{
     application::toasts,
     dictation::controller::Phase,
     i18n,
-    ui::{
-        components::floating,
-        theme::{Theme, inset, radius, theme},
-    },
+    ui::theme::{Theme, radius, theme},
 };
 
 use super::{
@@ -1433,10 +1430,9 @@ impl PreferencesView {
         let default_badge = i18n::t_resolved("(default)", cx);
         let search_apps = i18n::t_resolved("Search installed apps...", cx);
         let no_apps = i18n::t_resolved("No apps found.", cx);
-        let badges = detect::excluded_ids(&installed, &ignored, &included)
-            .into_iter()
-            .enumerate()
-            .map(|(index, id)| {
+        let excluded = detect::excluded_ids(&installed, &ignored, &included);
+        let value = |removable: bool, cx: &mut Context<Self>| {
+            let badges = excluded.iter().cloned().enumerate().map(|(index, id)| {
                 let default = detect::DEFAULT_IGNORED.contains(&id.as_str());
                 let text = if default {
                     colors.muted_foreground
@@ -1468,29 +1464,51 @@ impl PreferencesView {
                                 .child(default_badge.text),
                         )
                     })
-                    .child(i18n::locale_scope(
-                        ("locale:excluded-app-remove", index),
-                        remove_locale,
-                        div()
-                            .id(("excluded-app-remove", index))
-                            .a11y_button(remove_label)
-                            .a11y_disabled(!writable)
-                            .ml(px(2.))
-                            .size(px(12.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .child(controls::icon("chat/XIcon.svg", 10., text))
-                            .when(writable, |view| {
-                                view.on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.toggle_excluded(&id, cx);
-                                }))
-                            }),
-                    ))
+                    .child(if removable {
+                        i18n::locale_scope(
+                            ("locale:excluded-app-remove", index),
+                            remove_locale,
+                            div()
+                                .id(("excluded-app-remove", index))
+                                .a11y_button(remove_label)
+                                .a11y_disabled(!writable)
+                                .ml(px(2.))
+                                .size(px(12.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .child(controls::icon("chat/XIcon.svg", 10., text))
+                                .when(writable, |view| {
+                                    view.on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_excluded(&id, cx);
+                                    }))
+                                }),
+                        )
+                        .into_any_element()
+                    } else {
+                        controls::icon("chat/XIcon.svg", 10., text)
+                            .ml(px(3.))
+                            .mr(px(1.))
+                            .into_any_element()
+                    })
             });
-        let trigger = div()
+            div()
+                .p_2()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .children(badges)
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(colors.muted_foreground)
+                        .child(search_apps.text),
+                )
+        };
+        let trigger = value(true, cx)
             .id(MENU)
             .role(gpui::Role::ComboBox)
             .aria_label(search_apps.text)
@@ -1498,22 +1516,11 @@ impl PreferencesView {
             .a11y_disabled_language(!writable, search_apps.locale)
             .min_h(px(38.))
             .w_full()
-            .p_2()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
             .rounded(radius::WRAPPING_FIELD)
             .border_1()
             .border_color(colors.border)
             .cursor_text()
-            .children(badges)
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(colors.muted_foreground)
-                    .child(search_apps.text),
-            )
+            .when(open, |view| view.opacity(0.))
             .when(writable, |view| {
                 view.on_click(cx.listener(move |this, _, window, cx| {
                     this.menu = Some(MENU);
@@ -1525,98 +1532,51 @@ impl PreferencesView {
                     cx.notify();
                 }))
             });
-        let menu = open.then(|| {
-            let query = self.menu_search.read(cx).buffer.text.clone();
-            let apps = detect::excludable(&installed, &ignored, &included, &query);
-            let empty = apps.is_empty();
-            let options_height = px(250.).min(window.viewport_size().height - px(72.));
-            let ring = floating::ring(*colors)
-                .debug_selector(|| "excluded-apps-menu".into())
-                .mt_1()
-                .occlude();
-            ring.child(
-                floating::panel(*colors)
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .h(px(40.))
-                            .px_3()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .border_b_1()
-                            .border_color(colors.border)
-                            .text_sm()
-                            .child(controls::icon(
-                                "Search01Icon.svg",
-                                16.,
-                                colors.foreground.opacity(0.5),
-                            ))
-                            .child(div().flex_1().h(px(20.)).child(self.menu_search.clone())),
-                    )
-                    .when(empty, |view| {
-                        view.child(
-                            div().py_6().flex().justify_center().child(
-                                div()
-                                    .id("no-excluded-apps")
-                                    .a11y_text(no_apps.text)
-                                    .a11y_language(no_apps.locale)
-                                    .px_2()
-                                    .py(px(6.))
-                                    .text_sm()
-                                    .text_color(colors.muted_foreground)
-                                    .child(no_apps.text),
-                            ),
-                        )
-                    })
-                    .when(!empty, |view| {
-                        view.child(
-                            div()
-                                .id("excluded-apps-options")
-                                .w_0()
-                                .min_w_full()
-                                .max_h(options_height)
-                                .overflow_y_scroll()
-                                .p(inset::MENU)
-                                .flex()
-                                .flex_col()
-                                .children(apps.into_iter().enumerate().map(|(index, app)| {
-                                    let hover = colors.accent;
-                                    div()
-                                        .id(("excluded-app-option", index))
-                                        .a11y_option(app.name.clone(), false)
-                                        .px_3()
-                                        .py(px(6.))
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .rounded(floating::inner_radius(inset::MENU))
-                                        .text_sm()
-                                        .cursor_pointer()
-                                        .hover(move |style| style.bg(hover))
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .child(app.name.clone()),
-                                        )
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.toggle_excluded(&app.id, cx)
-                                        }))
-                                })),
-                        )
-                    }),
-            )
-        });
         div()
             .relative()
             .w_full()
             .child(trigger)
-            .child(controls::dropdown_focusing(
+            .child(controls::connected_dropdown(
                 "excluded-apps-menu",
-                menu,
-                false,
+                open.then(|| controls::SEARCH_HEIGHT + controls::OPTIONS_HEIGHT),
+                |connection, close, cx| {
+                    let query = self.menu_search.read(cx).buffer.text.clone();
+                    let mut options =
+                        detect::excludable(&installed, &ignored, &included, &query)
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, app)| {
+                                controls::command_item(
+                                    ("excluded-app-option", index),
+                                    app.name.clone(),
+                                    None,
+                                    false,
+                                    colors,
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.toggle_excluded(&app.id, cx)
+                                }))
+                                .into_any_element()
+                            })
+                            .collect::<Vec<_>>();
+                    if options.is_empty() {
+                        options.push(controls::no_options(no_apps, colors).into_any_element());
+                    }
+                    controls::connected_panel(
+                        connection,
+                        value(false, cx),
+                        Some(self.menu_search.clone().into_any_element()),
+                        colors,
+                        close,
+                    )
+                    .debug_selector(|| "excluded-apps-menu".into())
+                    .child(controls::options_list(
+                        "excluded-apps-options",
+                        options,
+                        colors,
+                        cx,
+                    ))
+                },
                 Some(self.menu_search.read(cx).focus_handle(cx)),
                 |this: &mut Self| this.menu = None,
                 window,

@@ -22,6 +22,7 @@ use crate::{
     product::{
         account,
         cloud::resources::ResourceKind,
+        controls,
         sharing::{
             resource_dialog::{ResourceDialogEvent, ResourceShareDialog},
             shared_library::SharedLibrary,
@@ -90,6 +91,7 @@ pub struct AutomationsView {
     menu: Option<Menu>,
     context: Option<(Point<Pixels>, Selection)>,
     menu_focus: list::MenuFocus,
+    menu_scroll: ScrollHandle,
     show_preview: bool,
     pending: bool,
     client: Option<AutomationClient>,
@@ -170,6 +172,7 @@ impl AutomationsView {
             menu: None,
             context: None,
             menu_focus: list::MenuFocus::new(cx),
+            menu_scroll: ScrollHandle::new(),
             show_preview: false,
             pending: false,
             client: None,
@@ -294,24 +297,56 @@ impl AutomationsView {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn dropdown_trigger(
+    fn select_field(
         &self,
         id: impl Into<ElementId>,
         name: &'static str,
         value: SharedString,
         placeholder: bool,
+        large: bool,
         menu: Option<Menu>,
+        options: Option<Vec<SelectOption>>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> Div {
+        let colors = theme(window);
         let id = id.into();
-        let focus = Self::stop(id.clone(), menu.is_some(), window, cx);
-        let trigger = select_trigger(id, value, placeholder, menu.is_some(), theme(window));
-        let trigger = self.tracked(trigger.aria_label(name), &focus, cx);
-        match menu {
+        let enabled = menu.is_some();
+        let focus = Self::stop(id.clone(), enabled, window, cx);
+        let face = || select_value(value.clone(), placeholder, large, colors);
+        let trigger = select_trigger(face().id(id.clone()), enabled, colors)
+            .role(gpui::Role::ComboBox)
+            .aria_label(name)
+            .aria_value(value.clone())
+            .a11y_disabled(!enabled)
+            .when(large, |trigger| trigger.min_h(px(36.)));
+        let trigger = self.tracked(trigger, &focus, cx);
+        let trigger = match menu {
             Some(menu) => Self::menu_trigger(trigger, menu, cx),
             None => trigger,
-        }
+        };
+        self.connected(id, trigger, face(), name, options, window, cx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn connected(
+        &self,
+        id: ElementId,
+        trigger: Stateful<Div>,
+        value: Div,
+        name: &'static str,
+        options: Option<Vec<SelectOption>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let id = ElementId::from((id, "menu"));
+        let open = options.is_some();
+        div()
+            .relative()
+            .w_full()
+            .child(trigger.when(open, |trigger| trigger.opacity(0.)))
+            .child(controls::measure_trigger(id.clone(), open, window, cx))
+            .children(options.map(|options| self.select_menu(id, value, name, options, window, cx)))
     }
 
     fn share(
@@ -474,6 +509,7 @@ impl AutomationsView {
             self.dismiss_menu(window, cx);
         } else {
             self.menu = Some(menu);
+            self.menu_scroll = ScrollHandle::new();
             self.menu_focus.open(Self::dismiss_menu, window, cx);
         }
         cx.notify();
@@ -1615,12 +1651,16 @@ impl AutomationsView {
 
     fn select_menu(
         &self,
+        id: ElementId,
+        value: Div,
         label: &'static str,
         options: Vec<SelectOption>,
-        width: Option<f32>,
-        colors: Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let colors = theme(window);
+        let connection =
+            controls::connection(id, controls::options_height(options.len()), window, cx);
         let options = Rc::new(options);
         let enabled = (0..options.len())
             .filter(|index| options[*index].enabled)
@@ -1630,91 +1670,98 @@ impl AutomationsView {
             .selected
             .and_then(|index| enabled.get(index).copied());
         let (view, choices) = (cx.weak_entity(), options.clone());
-        dropdown(
-            div()
-                .id(&self.menu_focus.handle)
-                .a11y_group(gpui::Role::ListBox, label)
-                .a11y_language(crate::i18n::t_resolved("Action", cx).locale)
-                .track_focus(&self.menu_focus.handle)
-                .on_key_down(move |event, window, cx| {
-                    let choice = view.update(cx, |this, cx| {
-                        this.menu_choice(event, enabled.len(), window, cx)
-                    });
-                    let chosen = choice.ok().flatten().and_then(|index| enabled.get(index));
-                    if let Some(index) = chosen {
-                        (choices[*index].on_select)(&Default::default(), window, cx);
-                        let focused = window.focused(cx);
-                        let _ = view.update(cx, |this, _| {
-                            if this.menu_from_keyboard {
-                                this.reveal = focused;
-                            }
-                        });
-                    }
-                })
-                .mt_1()
-                .min_w(px(width.unwrap_or(128.).max(128.)))
-                .p_1()
-                .rounded(radius::LG)
-                .flex()
-                .flex_col()
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.popover)
-                .text_color(colors.popover_foreground)
-                .shadow_md()
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .children(options.iter().enumerate().map(|(index, option)| {
-                    let dismiss = cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
-                        this.dismiss_menu(window, cx)
-                    });
-                    let options = options.clone();
-                    div()
-                        .id(ElementId::Name(option.key.clone()))
-                        .a11y_option(option.label.clone(), option.selected)
-                        .a11y_disabled(!option.enabled)
-                        .relative()
-                        .w_full()
-                        .py(px(6.))
-                        .pl_3()
-                        .pr(px(36.))
-                        .rounded(radius::FULL)
-                        .text_sm()
-                        .line_height(px(20.))
-                        .whitespace_nowrap()
-                        .when(
-                            highlighted.map_or(option.selected, |row| row == index),
-                            |item| item.bg(colors.accent),
+        let rows = options
+            .iter()
+            .enumerate()
+            .map(|(index, option)| {
+                let dismiss = cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                    this.dismiss_menu(window, cx)
+                });
+                let options = options.clone();
+                div()
+                    .id(ElementId::Name(option.key.clone()))
+                    .a11y_option(option.label.clone(), option.selected)
+                    .a11y_disabled(!option.enabled)
+                    .relative()
+                    .w_full()
+                    .py(px(6.))
+                    .pl_2()
+                    .pr(px(36.))
+                    .rounded(radius::FULL)
+                    .text_sm()
+                    .line_height(px(20.))
+                    .whitespace_nowrap()
+                    .when(
+                        highlighted.map_or(option.selected, |row| row == index),
+                        |item| item.bg(colors.accent),
+                    )
+                    .when(highlighted == Some(index), |item| {
+                        item.aria_active_descendant()
+                    })
+                    .map(|item| {
+                        if option.enabled {
+                            item.cursor_pointer()
+                                .hover(|style| style.bg(colors.accent))
+                                .on_click(move |event, window, cx| {
+                                    dismiss(event, window, cx);
+                                    (options[index].on_select)(event, window, cx);
+                                })
+                        } else {
+                            item.opacity(0.5)
+                        }
+                    })
+                    .child(option.label.clone())
+                    .when(option.selected, |item| {
+                        item.child(
+                            div()
+                                .absolute()
+                                .right(px(4.))
+                                .top_0()
+                                .bottom_0()
+                                .flex()
+                                .items_center()
+                                .child(list::icon("CheckIcon", 16., colors.foreground)),
                         )
-                        .when(highlighted == Some(index), |item| {
-                            item.aria_active_descendant()
-                        })
-                        .map(|item| {
-                            if option.enabled {
-                                item.cursor_pointer()
-                                    .hover(|style| style.bg(colors.accent))
-                                    .on_click(move |event, window, cx| {
-                                        dismiss(event, window, cx);
-                                        (options[index].on_select)(event, window, cx);
-                                    })
-                            } else {
-                                item.opacity(0.5)
-                            }
-                        })
-                        .child(option.label.clone())
-                        .when(option.selected, |item| {
-                            item.child(
-                                div()
-                                    .absolute()
-                                    .right_3()
-                                    .top_0()
-                                    .bottom_0()
-                                    .flex()
-                                    .items_center()
-                                    .child(list::icon("CheckIcon", 16., colors.foreground)),
-                            )
-                        })
-                })),
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        let press = cx.listener(|this, _: &gpui::MouseDownEvent, window, cx| {
+            this.dismiss_menu(window, cx);
+            cx.stop_propagation();
+        });
+        let panel = controls::connected_panel(connection, value, None, &colors, press)
+            .aria_label(label)
+            .a11y_language(crate::i18n::t_resolved("Action", cx).locale)
+            .track_focus(&self.menu_focus.handle)
+            .on_key_down(move |event, window, cx| {
+                let choice = view.update(cx, |this, cx| {
+                    let choice = this.menu_choice(event, enabled.len(), window, cx);
+                    if let Some(index) = this.menu_focus.selected.and_then(|row| enabled.get(row)) {
+                        this.menu_scroll.scroll_to_item(*index);
+                    }
+                    choice
+                });
+                let chosen = choice.ok().flatten().and_then(|index| enabled.get(index));
+                if let Some(index) = chosen {
+                    (choices[*index].on_select)(&Default::default(), window, cx);
+                    let focused = window.focused(cx);
+                    let _ = view.update(cx, |this, _| {
+                        if this.menu_from_keyboard {
+                            this.reveal = focused;
+                        }
+                    });
+                }
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                controls::options_list("select-options", rows, &colors, cx)
+                    .track_scroll(&self.menu_scroll),
+            );
+        controls::place(
+            connection.placement(true),
+            1,
+            div().id(&self.menu_focus.handle).child(panel),
         )
         .into_any_element()
     }
@@ -1848,55 +1895,49 @@ impl AutomationsView {
             .relative()
             .w_full()
             .max_w(px(320.))
-            .child(self.dropdown_trigger(
+            .child(self.select_field(
                 "workflow-trigger",
                 crate::i18n::t("Trigger", cx),
                 crate::i18n::t_shared(workflow.trigger.label(), cx),
                 false,
+                false,
                 Some(Menu::Trigger),
+                trigger_open.then(|| {
+                    let has_brief = workflow
+                        .steps
+                        .iter()
+                        .any(|step| step.kind() == StepType::PreMeetingBrief);
+                    let has_post_meeting = workflow
+                        .steps
+                        .iter()
+                        .any(|step| step.kind() != StepType::PreMeetingBrief);
+                    [
+                        Trigger::BeforeMeeting,
+                        Trigger::NoteEnhanced,
+                        Trigger::MeetingCompleted,
+                    ]
+                    .into_iter()
+                    .map(|trigger| {
+                        let id = trigger_id.clone();
+                        SelectOption {
+                            key: trigger.key().into(),
+                            label: crate::i18n::t_shared(trigger.label(), cx),
+                            selected: workflow.trigger == trigger,
+                            enabled: match trigger {
+                                Trigger::BeforeMeeting => !has_post_meeting,
+                                Trigger::NoteEnhanced => !has_brief,
+                                Trigger::MeetingCompleted => !requires_summary && !has_brief,
+                            },
+                            on_select: Box::new(cx.listener(move |this, _, _, cx| {
+                                this.edit_workflow(&id, |workflow| workflow.trigger = trigger, cx)
+                            })),
+                        }
+                    })
+                    .collect()
+                }),
                 window,
                 cx,
-            ))
-            .when(trigger_open, |view| {
-                let has_brief = workflow
-                    .steps
-                    .iter()
-                    .any(|step| step.kind() == StepType::PreMeetingBrief);
-                let has_post_meeting = workflow
-                    .steps
-                    .iter()
-                    .any(|step| step.kind() != StepType::PreMeetingBrief);
-                let options = [
-                    Trigger::BeforeMeeting,
-                    Trigger::NoteEnhanced,
-                    Trigger::MeetingCompleted,
-                ]
-                .into_iter()
-                .map(|trigger| {
-                    let id = trigger_id.clone();
-                    SelectOption {
-                        key: trigger.key().into(),
-                        label: crate::i18n::t_shared(trigger.label(), cx),
-                        selected: workflow.trigger == trigger,
-                        enabled: match trigger {
-                            Trigger::BeforeMeeting => !has_post_meeting,
-                            Trigger::NoteEnhanced => !has_brief,
-                            Trigger::MeetingCompleted => !requires_summary && !has_brief,
-                        },
-                        on_select: Box::new(cx.listener(move |this, _, _, cx| {
-                            this.edit_workflow(&id, |workflow| workflow.trigger = trigger, cx)
-                        })),
-                    }
-                })
-                .collect();
-                view.child(self.select_menu(
-                    crate::i18n::t("Trigger", cx),
-                    options,
-                    Some(320.),
-                    colors,
-                    cx,
-                ))
-            });
+            ));
         let mut cards = vec![workflow_card(
             WorkflowCardKind::Trigger,
             crate::i18n::t_shared("When this happens", cx),
@@ -1960,7 +2001,7 @@ impl AutomationsView {
             );
         }
         cards.push(arrow(colors));
-        cards.push(self.render_add_step(workflow, colors, cx));
+        cards.push(self.render_add_step(workflow, colors, window, cx));
         div()
             .rounded(radius::XL)
             .overflow_hidden()
@@ -2036,6 +2077,7 @@ impl AutomationsView {
         &self,
         workflow: &Workflow,
         colors: Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.menu == Some(Menu::AddStep);
@@ -2043,6 +2085,31 @@ impl AutomationsView {
         let before_meeting = workflow.trigger == Trigger::BeforeMeeting;
         let note_enhanced = workflow.trigger == Trigger::NoteEnhanced;
         let add_step = crate::i18n::t_resolved("Add step", cx);
+        let face = || {
+            div()
+                .px_3()
+                .flex()
+                .items_center()
+                .justify_between()
+                .text_xs()
+                .line_height(px(16.))
+                .text_color(colors.muted_foreground)
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(list::icon("PlusIcon", 12., colors.muted_foreground))
+                        .child(div().min_w_0().child(add_step.text)),
+                )
+                .child(caret(colors))
+        };
+        let trigger = select_trigger(face().id("add-step"), true, colors)
+            .a11y_button(add_step.text)
+            .a11y_language(add_step.locale);
+        let trigger = self.tracked(trigger, &self.add_step, cx);
+        let trigger = Self::menu_trigger(trigger, Menu::AddStep, cx);
         div()
             .p_4()
             .flex()
@@ -2083,67 +2150,39 @@ impl AutomationsView {
                     .relative()
                     .w(px(176.))
                     .max_w_full()
-                    .child(
-                        Self::menu_trigger(
-                            self.tracked(div().id("add-step"), &self.add_step, cx),
-                            Menu::AddStep,
-                            cx,
-                        )
-                        .a11y_button(add_step.text)
-                        .a11y_language(add_step.locale)
-                        .min_h(px(32.))
-                        .w_full()
-                        .px_3()
-                        .py(px(5.))
-                        .rounded(radius::WRAPPING_FIELD)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .border_1()
-                        .border_color(colors.input)
-                        .focus_visible(|style| style.border_color(colors.ring))
-                        .shadow_xs()
-                        .text_xs()
-                        .line_height(px(16.))
-                        .text_color(colors.muted_foreground)
-                        .cursor_pointer()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .child(list::icon("PlusIcon", 12., colors.muted_foreground))
-                                .child(div().min_w_0().child(add_step.text)),
-                        )
-                        .child(caret(colors)),
-                    )
-                    .when(open, |view| {
-                        let options = StepType::ALL
-                            .into_iter()
-                            .map(|kind| {
-                                let id = id.clone();
-                                SelectOption {
-                                    key: format!("{kind:?}").into(),
-                                    label: crate::i18n::t_shared(kind.short_label(), cx),
-                                    selected: false,
-                                    enabled: match kind {
-                                        StepType::PreMeetingBrief => before_meeting,
-                                        StepType::Drive | StepType::CrmUpdate => note_enhanced,
-                                        _ => !before_meeting,
-                                    },
-                                    on_select: Box::new(cx.listener(move |this, _, _, cx| {
-                                        this.edit_workflow(
-                                            &id,
-                                            |workflow| workflow.steps.push(Step::new(kind)),
-                                            cx,
-                                        )
-                                    })),
-                                }
-                            })
-                            .collect();
-                        view.child(self.select_menu(add_step.text, options, Some(176.), colors, cx))
-                    }),
+                    .child(self.connected(
+                        "add-step".into(),
+                        trigger,
+                        face(),
+                        add_step.text,
+                        open.then(|| {
+                            StepType::ALL
+                                .into_iter()
+                                .map(|kind| {
+                                    let id = id.clone();
+                                    SelectOption {
+                                        key: format!("{kind:?}").into(),
+                                        label: crate::i18n::t_shared(kind.short_label(), cx),
+                                        selected: false,
+                                        enabled: match kind {
+                                            StepType::PreMeetingBrief => before_meeting,
+                                            StepType::Drive | StepType::CrmUpdate => note_enhanced,
+                                            _ => !before_meeting,
+                                        },
+                                        on_select: Box::new(cx.listener(move |this, _, _, cx| {
+                                            this.edit_workflow(
+                                                &id,
+                                                |workflow| workflow.steps.push(Step::new(kind)),
+                                                cx,
+                                            )
+                                        })),
+                                    }
+                                })
+                                .collect()
+                        }),
+                        window,
+                        cx,
+                    )),
             )
             .into_any_element()
     }
@@ -2155,7 +2194,6 @@ impl AutomationsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let colors = theme(window);
         let (workflow_id, step_id) = (workflow.id.clone(), step.id().clone());
         let open = self.menu == Some(Menu::StepType(step_id.clone()));
         let before_meeting = workflow.trigger == Trigger::BeforeMeeting;
@@ -2165,43 +2203,43 @@ impl AutomationsView {
             .relative()
             .w_full()
             .max_w(px(320.))
-            .child(self.dropdown_trigger(
+            .child(self.select_field(
                 "step-type",
                 action,
                 crate::i18n::t_shared(step.kind().label(), cx),
                 false,
+                false,
                 Some(Menu::StepType(step_id.clone())),
+                open.then(|| {
+                    StepType::ALL
+                        .into_iter()
+                        .map(|kind| {
+                            let (workflow_id, step_id) = (workflow_id.clone(), step_id.clone());
+                            SelectOption {
+                                key: format!("{kind:?}").into(),
+                                label: crate::i18n::t_shared(kind.label(), cx),
+                                selected: step.kind() == kind,
+                                enabled: match kind {
+                                    StepType::PreMeetingBrief => before_meeting,
+                                    StepType::Drive | StepType::CrmUpdate => note_enhanced,
+                                    _ => !before_meeting,
+                                },
+                                on_select: Box::new(cx.listener(move |this, _, _, cx| {
+                                    this.filenames.remove(&step_id);
+                                    this.edit_step(
+                                        &workflow_id,
+                                        &step_id,
+                                        |step| *step = Step::new(kind),
+                                        cx,
+                                    )
+                                })),
+                            }
+                        })
+                        .collect()
+                }),
                 window,
                 cx,
-            ))
-            .when(open, |view| {
-                let options = StepType::ALL
-                    .into_iter()
-                    .map(|kind| {
-                        let (workflow_id, step_id) = (workflow_id.clone(), step_id.clone());
-                        SelectOption {
-                            key: format!("{kind:?}").into(),
-                            label: crate::i18n::t_shared(kind.label(), cx),
-                            selected: step.kind() == kind,
-                            enabled: match kind {
-                                StepType::PreMeetingBrief => before_meeting,
-                                StepType::Drive | StepType::CrmUpdate => note_enhanced,
-                                _ => !before_meeting,
-                            },
-                            on_select: Box::new(cx.listener(move |this, _, _, cx| {
-                                this.filenames.remove(&step_id);
-                                this.edit_step(
-                                    &workflow_id,
-                                    &step_id,
-                                    |step| *step = Step::new(kind),
-                                    cx,
-                                )
-                            })),
-                        }
-                    })
-                    .collect();
-                view.child(self.select_menu(action, options, Some(320.), colors, cx))
-            });
+            ));
         let config = self.render_step_config(Some(workflow), step, window, cx);
         div()
             .child(kind_select)
@@ -2637,94 +2675,96 @@ impl AutomationsView {
         let when_label = crate::i18n::t("When to generate", cx);
         let crm_context_label = crate::i18n::t("CRM context", cx);
 
-        let lead_select = div()
-            .relative()
-            .w(px(208.))
-            .max_w_full()
-            .child(self.dropdown_trigger(
-                ElementId::Name(format!("brief-lead-{menu_key}").into()),
-                when_label,
-                lead_label.clone(),
-                false,
-                Some(Menu::BriefLead(menu_key.clone())),
-                window,
-                cx,
-            ))
-            .when(lead_open, |view| {
-                let options = BRIEF_LEAD_OPTIONS
-                    .into_iter()
-                    .map(|minutes| {
-                        let apply_lead = apply_lead.clone();
-                        SelectOption {
-                            key: format!("lead-{minutes}").into(),
-                            label: crate::i18n::tf(
-                                "{0} minutes before start",
-                                &[("0", &minutes.to_string())],
-                                cx,
-                            )
-                            .into(),
-                            selected: lead_minutes == minutes,
-                            enabled: true,
-                            on_select: Box::new(
-                                cx.listener(move |this, _, _, cx| apply_lead(this, minutes, cx)),
-                            ),
-                        }
-                    })
-                    .collect();
-                view.child(self.select_menu(when_label, options, Some(208.), colors, cx))
-            })
-            .into_any_element();
+        let lead_select =
+            div()
+                .relative()
+                .w(px(208.))
+                .max_w_full()
+                .child(self.select_field(
+                    ElementId::Name(format!("brief-lead-{menu_key}").into()),
+                    when_label,
+                    lead_label.clone(),
+                    false,
+                    false,
+                    Some(Menu::BriefLead(menu_key.clone())),
+                    lead_open.then(|| {
+                        BRIEF_LEAD_OPTIONS
+                            .into_iter()
+                            .map(|minutes| {
+                                let apply_lead = apply_lead.clone();
+                                SelectOption {
+                                    key: format!("lead-{minutes}").into(),
+                                    label: crate::i18n::tf(
+                                        "{0} minutes before start",
+                                        &[("0", &minutes.to_string())],
+                                        cx,
+                                    )
+                                    .into(),
+                                    selected: lead_minutes == minutes,
+                                    enabled: true,
+                                    on_select: Box::new(cx.listener(move |this, _, _, cx| {
+                                        apply_lead(this, minutes, cx)
+                                    })),
+                                }
+                            })
+                            .collect()
+                    }),
+                    window,
+                    cx,
+                ))
+                .into_any_element();
 
         let crm_select = div()
             .relative()
             .w(px(208.))
             .max_w_full()
-            .child(self.dropdown_trigger(
+            .child(self.select_field(
                 ElementId::Name(format!("brief-crm-{menu_key}").into()),
                 crm_context_label,
                 crm_label.clone(),
                 current_crm.as_deref() == Some("none"),
+                false,
                 Some(Menu::BriefCrm(menu_key.clone())),
+                crm_open.then(|| {
+                    let mut options = vec![
+                        SelectOption {
+                            key: "auto".into(),
+                            label: auto_crm_label.clone(),
+                            selected: current_crm.is_none(),
+                            enabled: true,
+                            on_select: Box::new(cx.listener({
+                                let apply_crm = apply_crm.clone();
+                                move |this, _, _, cx| apply_crm(this, None, cx)
+                            })),
+                        },
+                        SelectOption {
+                            key: "none".into(),
+                            label: past_notes_label.clone(),
+                            selected: current_crm.as_deref() == Some("none"),
+                            enabled: true,
+                            on_select: Box::new(cx.listener({
+                                let apply_crm = apply_crm.clone();
+                                move |this, _, _, cx| apply_crm(this, Some("none".to_owned()), cx)
+                            })),
+                        },
+                    ];
+                    for (id, name) in SELECTABLE_CRM_PROVIDERS {
+                        let apply_crm = apply_crm.clone();
+                        options.push(SelectOption {
+                            key: id.into(),
+                            label: name.into(),
+                            selected: current_crm.as_deref() == Some(id),
+                            enabled: true,
+                            on_select: Box::new(cx.listener(move |this, _, _, cx| {
+                                apply_crm(this, Some(id.to_owned()), cx)
+                            })),
+                        });
+                    }
+                    options
+                }),
                 window,
                 cx,
             ))
-            .when(crm_open, |view| {
-                let mut options = vec![
-                    SelectOption {
-                        key: "auto".into(),
-                        label: auto_crm_label.clone(),
-                        selected: current_crm.is_none(),
-                        enabled: true,
-                        on_select: Box::new(cx.listener({
-                            let apply_crm = apply_crm.clone();
-                            move |this, _, _, cx| apply_crm(this, None, cx)
-                        })),
-                    },
-                    SelectOption {
-                        key: "none".into(),
-                        label: past_notes_label.clone(),
-                        selected: current_crm.as_deref() == Some("none"),
-                        enabled: true,
-                        on_select: Box::new(cx.listener({
-                            let apply_crm = apply_crm.clone();
-                            move |this, _, _, cx| apply_crm(this, Some("none".to_owned()), cx)
-                        })),
-                    },
-                ];
-                for (id, name) in SELECTABLE_CRM_PROVIDERS {
-                    let apply_crm = apply_crm.clone();
-                    options.push(SelectOption {
-                        key: id.into(),
-                        label: name.into(),
-                        selected: current_crm.as_deref() == Some(id),
-                        enabled: true,
-                        on_select: Box::new(cx.listener(move |this, _, _, cx| {
-                            apply_crm(this, Some(id.to_owned()), cx)
-                        })),
-                    });
-                }
-                view.child(self.select_menu(crm_context_label, options, Some(208.), colors, cx))
-            })
             .into_any_element();
 
         let crm_gate = current_crm.as_deref().and_then(|provider_id| {
@@ -2823,41 +2863,41 @@ impl AutomationsView {
             .w(px(208.))
             .max_w_full()
             .child(
-                self.dropdown_trigger(
+                self.select_field(
                     ElementId::Name(format!("targets-{menu_key}").into()),
                     choose_crm,
                     valid_selected
                         .map(|target| SharedString::from(target.name.to_string()))
                         .unwrap_or_else(|| choose_crm.into()),
                     valid_selected.is_none(),
+                    false,
                     Some(Menu::Targets(menu_key.clone())),
+                    open.then(|| {
+                        SELECTABLE_CRM_PROVIDERS
+                            .into_iter()
+                            .map(|(id, name)| {
+                                let apply = apply.clone();
+                                let target = Target {
+                                    id: id.into(),
+                                    name: name.into(),
+                                };
+                                SelectOption {
+                                    key: id.into(),
+                                    label: name.into(),
+                                    selected: valid_selected
+                                        .is_some_and(|current| current.id.as_ref() == id),
+                                    enabled: true,
+                                    on_select: Box::new(cx.listener(move |this, _, _, cx| {
+                                        apply(this, target.clone(), cx)
+                                    })),
+                                }
+                            })
+                            .collect()
+                    }),
                     window,
                     cx,
                 ),
             )
-            .when(open, |view| {
-                let options = SELECTABLE_CRM_PROVIDERS
-                    .into_iter()
-                    .map(|(id, name)| {
-                        let apply = apply.clone();
-                        let target = Target {
-                            id: id.into(),
-                            name: name.into(),
-                        };
-                        SelectOption {
-                            key: id.into(),
-                            label: name.into(),
-                            selected: valid_selected
-                                .is_some_and(|current| current.id.as_ref() == id),
-                            enabled: true,
-                            on_select: Box::new(
-                                cx.listener(move |this, _, _, cx| apply(this, target.clone(), cx)),
-                            ),
-                        }
-                    })
-                    .collect();
-                view.child(self.select_menu(choose_crm, options, Some(208.), colors, cx))
-            })
             .into_any_element();
 
         let gate = valid_selected.and_then(|target| {
@@ -3017,43 +3057,43 @@ impl AutomationsView {
                     .relative()
                     .w(px(208.))
                     .max_w_full()
-                    .child(self.dropdown_trigger(
+                    .child(self.select_field(
                         ElementId::Name(format!("targets-{menu_key}").into()),
                         placeholder,
                         label.unwrap_or_else(|| placeholder.into()),
                         selected.is_none(),
+                        false,
                         (!loading).then(|| Menu::Targets(menu_key.clone())),
+                        open.then(|| {
+                            choices
+                                .unwrap_or_default()
+                                .into_iter()
+                                .map(|choice| {
+                                    let apply = apply.clone();
+                                    let target = Target {
+                                        id: choice.id.clone(),
+                                        name: choice.name.clone(),
+                                    };
+                                    SelectOption {
+                                        key: choice.id.to_string().into(),
+                                        label: if kind == StepType::Slack && !choice.private {
+                                            format!("# {}", choice.name).into()
+                                        } else {
+                                            choice.name.to_string().into()
+                                        },
+                                        selected: selected
+                                            .is_some_and(|current| current.id == choice.id),
+                                        enabled: true,
+                                        on_select: Box::new(cx.listener(move |this, _, _, cx| {
+                                            apply(this, target.clone(), cx)
+                                        })),
+                                    }
+                                })
+                                .collect()
+                        }),
                         window,
                         cx,
                     ))
-                    .when(open, |view| {
-                        let options = choices
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|choice| {
-                                let apply = apply.clone();
-                                let target = Target {
-                                    id: choice.id.clone(),
-                                    name: choice.name.clone(),
-                                };
-                                SelectOption {
-                                    key: choice.id.to_string().into(),
-                                    label: if kind == StepType::Slack && !choice.private {
-                                        format!("# {}", choice.name).into()
-                                    } else {
-                                        choice.name.to_string().into()
-                                    },
-                                    selected: selected
-                                        .is_some_and(|current| current.id == choice.id),
-                                    enabled: true,
-                                    on_select: Box::new(cx.listener(move |this, _, _, cx| {
-                                        apply(this, target.clone(), cx)
-                                    })),
-                                }
-                            })
-                            .collect();
-                        view.child(self.select_menu(placeholder, options, Some(208.), colors, cx))
-                    })
                     .into_any_element()
             }
         };
@@ -3248,50 +3288,40 @@ impl AutomationsView {
             .text_sm()
             .line_height(px(20.))
             .child(file_format)
-            .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .child(
-                        self.dropdown_trigger(
-                            ElementId::Name(format!("drive-format-{key}").into()),
-                            file_format,
-                            crate::i18n::t_shared(
-                                if *google_docs {
-                                    "Google Docs"
-                                } else {
-                                    "Markdown (.md)"
-                                },
-                                cx,
-                            ),
-                            false,
-                            Some(Menu::DriveFormat(key.clone())),
-                            window,
-                            cx,
-                        )
-                        .min_h(px(36.))
-                        .text_sm()
-                        .line_height(px(20.)),
-                    )
-                    .when(open, |view| {
-                        let options = [(false, "Markdown (.md)"), (true, "Google Docs")]
-                            .into_iter()
-                            .map(|(google, label)| {
-                                let change = change.clone();
-                                SelectOption {
-                                    key: label.into(),
-                                    label: crate::i18n::t_shared(label, cx),
-                                    selected: *google_docs == google,
-                                    enabled: true,
-                                    on_select: Box::new(
-                                        cx.listener(move |this, _, _, cx| change(this, google, cx)),
-                                    ),
-                                }
-                            })
-                            .collect();
-                        view.child(self.select_menu(file_format, options, None, colors, cx))
-                    }),
-            );
+            .child(div().relative().w_full().child(self.select_field(
+                ElementId::Name(format!("drive-format-{key}").into()),
+                file_format,
+                crate::i18n::t_shared(
+                    if *google_docs {
+                        "Google Docs"
+                    } else {
+                        "Markdown (.md)"
+                    },
+                    cx,
+                ),
+                false,
+                true,
+                Some(Menu::DriveFormat(key.clone())),
+                open.then(|| {
+                    [(false, "Markdown (.md)"), (true, "Google Docs")]
+                        .into_iter()
+                        .map(|(google, label)| {
+                            let change = change.clone();
+                            SelectOption {
+                                key: label.into(),
+                                label: crate::i18n::t_shared(label, cx),
+                                selected: *google_docs == google,
+                                enabled: true,
+                                on_select: Box::new(
+                                    cx.listener(move |this, _, _, cx| change(this, google, cx)),
+                                ),
+                            }
+                        })
+                        .collect()
+                }),
+                window,
+                cx,
+            )));
         let gate = self.gate("google-drive", "Google Drive", window, cx);
         let picker = match gate {
             Err(element) => element,
@@ -4013,33 +4043,16 @@ fn caret(colors: Theme) -> gpui::Svg {
         .text_color(colors.foreground.opacity(0.5))
 }
 
-fn select_trigger(
-    id: impl Into<ElementId>,
-    label: SharedString,
-    placeholder: bool,
-    enabled: bool,
-    colors: Theme,
-) -> Stateful<Div> {
+fn select_value(label: SharedString, placeholder: bool, large: bool, colors: Theme) -> Div {
     div()
-        .id(id)
-        .role(gpui::Role::ComboBox)
-        .aria_value(label.clone())
-        .a11y_disabled(!enabled)
-        .focus_visible(move |style| style.border_color(colors.ring))
-        .min_h(px(32.))
-        .w_full()
         .px_3()
-        .py(px(5.))
-        .rounded(radius::WRAPPING_FIELD)
         .flex()
         .items_center()
         .justify_between()
         .gap_2()
-        .border_1()
-        .border_color(colors.input)
-        .shadow_xs()
         .text_xs()
         .line_height(px(16.))
+        .when(large, |view| view.text_sm().line_height(px(20.)))
         .child(
             div()
                 .min_w_0()
@@ -4047,6 +4060,18 @@ fn select_trigger(
                 .child(label),
         )
         .child(caret(colors))
+}
+
+fn select_trigger(value: Stateful<Div>, enabled: bool, colors: Theme) -> Stateful<Div> {
+    value
+        .focus_visible(move |style| style.border_color(colors.ring))
+        .min_h(px(32.))
+        .w_full()
+        .py(px(5.))
+        .rounded(radius::WRAPPING_FIELD)
+        .border_1()
+        .border_color(colors.input)
+        .shadow_xs()
         .map(|trigger| {
             if enabled {
                 trigger.cursor_pointer()
@@ -4064,14 +4089,6 @@ struct SelectOption {
     selected: bool,
     enabled: bool,
     on_select: Handler,
-}
-
-fn dropdown(menu: impl IntoElement) -> Div {
-    div()
-        .absolute()
-        .top_full()
-        .left_0()
-        .child(deferred(anchored().snap_to_window_with_margin(px(8.)).child(menu)).with_priority(1))
 }
 
 fn page_title(title: &'static str, width: Pixels, window: &Window) -> Stateful<Div> {
