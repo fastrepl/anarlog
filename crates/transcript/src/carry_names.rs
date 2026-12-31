@@ -143,28 +143,53 @@ pub fn carry_manual_names(
     }
 
     let mut moved = Vec::new();
+    let mut unnamed = Vec::new();
     let again = known.heard_again(&next, &heard);
+    let taken: HashSet<_> = again.iter().flatten().copied().collect();
+    let has_name = |index: usize, owner: usize| {
+        carried[index]
+            .as_ref()
+            .is_some_and(|name| name.human_id == names[owner].human_id)
+    };
     for ((old, again), follows) in known.words.iter().zip(again).zip(&known.follows) {
         let Some(owner) = old.owner else {
             continue;
         };
         if let Some(again) = again {
-            if carried[again]
-                .as_ref()
-                .is_none_or(|name| name.human_id != names[owner].human_id)
-            {
+            if !has_name(again, owner) {
                 lose(&mut unmatched, &names[owner].human_id);
             }
-        } else if old.channel == MIC_CHANNEL
-            && !follows
-            && heard
+            continue;
+        }
+        let around = || {
+            heard
                 .over(old.start - TEXT_WINDOW_MS, old.end + TEXT_WINDOW_MS)
-                .any(|(index, _)| {
-                    let word = &next[index];
-                    word.text == old.text && !compatible(word.channel, old.channel)
-                })
+                .map(|(index, _)| (index, &next[index]))
+        };
+        if old.channel == MIC_CHANNEL {
+            if *follows {
+                continue;
+            }
+            if around()
+                .any(|(_, word)| word.text == old.text && !compatible(word.channel, old.channel))
+            {
+                moved.push((old.start, old.end, owner));
+            }
+        }
+        let mut nearby = around()
+            .filter(|(index, word)| {
+                at_once((word.start, word.end), (old.start, old.end))
+                    || word.text == old.text && !taken.contains(index)
+            })
+            .peekable();
+        if nearby.peek().is_some()
+            && !nearby.any(|(index, word)| {
+                !taken.contains(&index)
+                    && compatible(word.channel, old.channel)
+                    && has_name(index, owner)
+            })
         {
-            moved.push((old.start, old.end, owner));
+            unnamed.push(owner);
         }
     }
     moved.sort_by(|left, right| left.0.total_cmp(&right.0));
@@ -174,6 +199,9 @@ pub fn carry_manual_names(
                 lose(&mut unmatched, &names[*owner].human_id);
             }
         }
+    }
+    for owner in unnamed {
+        lose(&mut unmatched, &names[owner].human_id);
     }
 
     CarriedNames {
@@ -2257,6 +2285,114 @@ mod tests {
             let (shown, lost, _) = carry(&[old], &transcript("n", &next));
             assert_eq!(shown, "me me - - - -");
             assert_eq!(lost, unmatched);
+        }
+    }
+
+    #[test]
+    fn remote_words_left_on_the_microphone_without_their_name_are_reported() {
+        let far = |text, start| (text, start, start + 400, REMOTE, Some(0));
+        let mic = |text, start| (text, start, start + 400, MIC, None);
+        let first = [
+            far("launch", 0),
+            far("today", 500),
+            far("draft", 1_000),
+            far("ready", 1_500),
+        ];
+        let last = [far("thanks", 5_000), far("everyone", 5_500)];
+        let bye = ("bye", 9_000, 9_400, REMOTE, Some(1));
+        let ana = voice("ana", REMOTE, Some(0));
+        let ben = voice("ben", REMOTE, Some(1));
+        let one_turn = turn("ana", &["o0", "o1", "o2", "o3"]);
+        for (names, said, first_again, last_again, shown, lost) in [
+            (
+                vec![ana.clone()],
+                None,
+                first.to_vec(),
+                vec![mic("thanks", 5_000), mic("everyone", 5_500)],
+                "ana ana ana ana - -",
+                vec!["ana"],
+            ),
+            (
+                vec![one_turn],
+                None,
+                vec![
+                    first[0],
+                    first[1],
+                    ("draft", 1_150, 1_650, REMOTE, Some(0)),
+                    mic("ready", 1_500),
+                ],
+                last.to_vec(),
+                "ana ana ana - - -",
+                vec!["ana"],
+            ),
+            (
+                vec![ana.clone(), ben],
+                Some(bye),
+                first.to_vec(),
+                vec![mic("thanks", 5_000), last[1], mic("bye", 9_000)],
+                "ana ana ana ana - ana -",
+                vec!["ben", "ana"],
+            ),
+            (
+                vec![ana.clone()],
+                None,
+                first.to_vec(),
+                last.to_vec(),
+                "ana ana ana ana ana ana",
+                vec![],
+            ),
+            (
+                vec![ana.clone()],
+                None,
+                first.to_vec(),
+                vec![last[0], mic("thanks", 5_030), last[1]],
+                "ana ana ana ana ana - ana",
+                vec![],
+            ),
+            (
+                vec![ana.clone()],
+                None,
+                first.to_vec(),
+                vec![far("thank", 5_000), mic("thanks", 5_030), last[1]],
+                "ana ana ana ana ana - ana",
+                vec![],
+            ),
+            (
+                vec![ana],
+                Some(mic("thanks", 5_050)),
+                first.to_vec(),
+                vec![mic("thanks", 5_050), last[1]],
+                "ana ana ana ana - ana",
+                vec!["ana"],
+            ),
+            (
+                vec![voice("ana", REMOTE, Some(0))],
+                None,
+                first.to_vec(),
+                vec![mic("then", 5_000), last[1]],
+                "ana ana ana ana - ana",
+                vec!["ana"],
+            ),
+            (
+                vec![voice("ana", REMOTE, Some(0))],
+                None,
+                first.to_vec(),
+                vec![last[1]],
+                "ana ana ana ana ana",
+                vec![],
+            ),
+        ] {
+            let old: Vec<Said> = first.into_iter().chain(last).chain(said).collect();
+            let old = named(transcript("o", &old), &names);
+            let next: Vec<Said> = first_again.into_iter().chain(last_again).collect();
+            let (carried, unmatched, _) = carry(&[old], &transcript("n", &next));
+            assert_eq!(
+                (carried.as_str(), unmatched),
+                (
+                    shown,
+                    lost.iter().map(|id| id.to_string()).collect::<Vec<_>>()
+                )
+            );
         }
     }
 
