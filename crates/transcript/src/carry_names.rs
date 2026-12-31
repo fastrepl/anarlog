@@ -40,9 +40,16 @@ pub fn carry_manual_names(
     let mut turns = Vec::new();
     let mut old = Vec::new();
     let mut placed_until = f64::NEG_INFINITY;
-    let lone = sources.len() == 1;
-    for source in sources {
-        let previous = read_speech(&source.words, &source.speaker_hints);
+    let read: Vec<_> = sources
+        .iter()
+        .map(|source| read_speech(&source.words, &source.speaker_hints))
+        .collect();
+    let lone = read
+        .iter()
+        .filter(|words| words.iter().any(|word| !word.text.is_empty()))
+        .count()
+        == 1;
+    for (source, previous) in sources.iter().zip(read) {
         let (assignments, unreadable) = read_assignments(&source.speaker_hints, &previous);
         if unreadable {
             lose(&mut unmatched, "");
@@ -2637,6 +2644,25 @@ mod tests {
             again("yes", REMOTE, false),
             ("me me -".to_owned(), Vec::new())
         );
+    }
+
+    #[test]
+    fn an_empty_transcript_does_not_stop_a_lone_part_from_being_looked_for_later() {
+        let said = [("hello", 0, 400, REMOTE, Some(0))];
+        let empty = transcript("e", &[]);
+        let once = [said[0], ("thanks", 1_000, 1_400, REMOTE, Some(0))];
+        let again = [&once[..], &[("hello", 60_000, 60_400, REMOTE, Some(0))]].concat();
+        for name in [voice("ana", REMOTE, Some(0)), turn("ana", &["o0"])] {
+            let part = named(transcript("o", &said), &[name]);
+            for sources in [[empty.clone(), part.clone()], [part.clone(), empty.clone()]] {
+                let (shown, unmatched, _) = carry(&sources, &transcript("n", &once));
+                assert_eq!((shown.as_str(), unmatched.len()), ("ana -", 0));
+
+                let (shown, unmatched, _) = carry(&sources, &transcript("n", &again));
+                assert_eq!(shown, "- - -");
+                assert_eq!(unmatched, ["ana"]);
+            }
+        }
     }
 
     #[test]
