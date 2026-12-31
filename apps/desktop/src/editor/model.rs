@@ -874,7 +874,7 @@ impl EditorModel {
                     model.move_item_to_list(
                         &item_path,
                         new_task_item,
-                        Node::fresh("taskList", Sequence::default()),
+                        list_as(&list_node, "taskList").with_children(Sequence::default()),
                         0,
                     );
                     Ok(())

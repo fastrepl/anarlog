@@ -483,6 +483,35 @@ mod tests {
     }
 
     #[test]
+    fn typing_a_task_on_a_nested_row_keeps_its_indent_and_the_rows_below_it() {
+        for (source, row, expected) in [
+            (
+                "- Top\n    - First\n    - Second\n    - Third",
+                "Second",
+                "- Top\n    - First\n    - [ ] Second\n    - Third",
+            ),
+            (
+                "- Top\n    - [x] Done\n    - Next\n    1. After",
+                "Next",
+                "- Top\n    - [x] Done\n    - [ ] Next\n    1. After",
+            ),
+        ] {
+            let mut editor = crate::editor::model::EditorModel::new(document(source).unwrap());
+            let start = (0..editor.document.units())
+                .filter_map(|position| editor.document.resolve(position).ok())
+                .find(|found| crate::editor::document::inline_text(&found.node.children) == row)
+                .unwrap()
+                .start;
+            editor.select(crate::editor::model::Selection::caret(start));
+            for key in ["[", "]", " "] {
+                let caret = editor.selection.head;
+                editor.type_text(caret..caret, key).unwrap();
+            }
+            assert_eq!(text(&editor.document.root.value()), expected);
+        }
+    }
+
+    #[test]
     fn a_typed_highlight_saves_as_typed_and_reopens_highlighted() {
         let mut editor =
             crate::editor::model::EditorModel::new(document("Ask for ==note=").unwrap());
