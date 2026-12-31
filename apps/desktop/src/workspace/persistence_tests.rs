@@ -645,7 +645,7 @@ fn timeline_events_skip_ignored_declined_and_noted_events() {
             .iter()
             .map(|event| event.id.as_ref())
             .collect::<Vec<_>>();
-        assert_eq!(ids, ["upcoming", "next-week"]);
+        assert_eq!(ids, ["upcoming"]);
         runtime.shutdown().await.unwrap();
     });
 }
