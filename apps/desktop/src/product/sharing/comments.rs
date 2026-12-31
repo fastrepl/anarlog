@@ -329,10 +329,15 @@ impl CommentsController {
         };
         let can_comment = self.can_comment;
         let active = self.active_comment_id.clone();
-        let resolved: Vec<ResolvedCommentAnchor> =
-            editor.read(cx).document().map_or_else(Vec::new, |doc| {
-                resolve_comment_anchors(doc, self.content_revision, self.anchored_comments())
-            });
+        let pane = editor.read(cx);
+        let resolved: Vec<ResolvedCommentAnchor> = pane.document().map_or_else(Vec::new, |doc| {
+            resolve_comment_anchors(
+                doc,
+                self.content_revision,
+                self.anchored_comments(),
+                pane.tracked_comment_anchors(),
+            )
+        });
         self.resolved_ids = resolved
             .iter()
             .map(|anchor| anchor.comment_id.clone())
@@ -1734,6 +1739,151 @@ mod tests {
             }
         }
 
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_save_keeps_highlights_on_repeated_words_until_the_text_is_replaced(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("comment_highlight_save.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let document = |text: &str| {
+            Document::parse(
+                json!({"type": "doc", "content": [
+                    {"type": "paragraph", "content": [{"type": "text", "text": text}]}
+                ]})
+                .to_string()
+                .into(),
+            )
+            .unwrap()
+        };
+        let published = document("beta and beta");
+        let comments =
+            [(COMMENT_1, 1, 5), (COMMENT_2, 10, 14)].map(|(id, from, to)| ShareComment {
+                comment_id: id.into(),
+                is_author: true,
+                snapshot_content_revision: 1,
+                body: "Why beta?".into(),
+                anchor: capture_comment_anchor(&published, from, to),
+                created_at: "2026-07-21T10:00:00Z".into(),
+            });
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            let return_focus = cx.focus_handle();
+            EditorPane::external(context, published, false, return_focus, window, cx)
+        });
+        let controller =
+            cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(1), cx));
+        controller.update(cx, |controller, cx| {
+            controller.comments = comments.into();
+            controller.attach_editor(&editor, cx);
+        });
+        editor.update_in(cx, |editor, window, cx| editor.focus_at_start(window, cx));
+        cx.run_until_parked();
+
+        let highlighted = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                editor
+                    .comment_anchors()
+                    .iter()
+                    .map(|anchor| (anchor.comment_id.to_string(), anchor.from, anchor.to))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let at = |first: (usize, usize), second: (usize, usize)| {
+            vec![
+                (COMMENT_1.to_owned(), first.0, first.1),
+                (COMMENT_2.to_owned(), second.0, second.1),
+            ]
+        };
+        cx.simulate_keystrokes("end backspace");
+        cx.simulate_input("a");
+        controller.update(cx, |controller, cx| controller.sync_editor_anchors(cx));
+        assert_eq!(
+            highlighted(cx),
+            at((1, 5), (10, 14)),
+            "after retyping a letter"
+        );
+        cx.simulate_keystrokes("home");
+        for (typed, expected) in [
+            ("beta ", at((6, 10), (15, 19))),
+            ("x", at((6, 10), (15, 20))),
+        ] {
+            if typed == "x" {
+                cx.simulate_keystrokes("end left left");
+            }
+            cx.simulate_input(typed);
+            assert_eq!(highlighted(cx), expected, "after typing {typed}");
+            controller.update(cx, |controller, cx| controller.sync_editor_anchors(cx));
+            assert_eq!(highlighted(cx), expected, "after saving {typed}");
+        }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("aa".into()));
+        cx.simulate_keystrokes("home");
+        for _ in 0..8 {
+            cx.simulate_keystrokes("right");
+        }
+        cx.simulate_keystrokes("shift-right secondary-v");
+        controller.update(cx, |controller, cx| {
+            controller.update_access(true, true, Some(2), cx)
+        });
+        assert_eq!(highlighted(cx), at((6, 10), (16, 21)), "after publishing");
+
+        editor.update(cx, |editor, cx| {
+            editor.replace_external_document(document("new beta and beta"), false, cx)
+        });
+        controller.update(cx, |controller, cx| {
+            controller.update_access(true, true, Some(3), cx)
+        });
+        assert_eq!(
+            highlighted(cx),
+            at((5, 9), (14, 18)),
+            "after a new revision"
+        );
+
+        for (revision, text) in [(4, "beta and beta"), (5, "beta beta and")] {
+            editor.update(cx, |editor, cx| {
+                editor.replace_external_document(document(text), false, cx)
+            });
+            if revision == 5 {
+                cx.simulate_keystrokes("end");
+                cx.simulate_input("x");
+            }
+            controller.update(cx, |controller, cx| {
+                controller.update_access(true, true, Some(revision), cx)
+            });
+        }
+        assert!(
+            highlighted(cx).contains(&(COMMENT_2.to_owned(), 6, 10)),
+            "after typing in a new revision: {:?}",
+            highlighted(cx)
+        );
+
+        editor.update(cx, |editor, cx| {
+            editor.replace_external_document(document("beta and beta"), false, cx)
+        });
+        controller.update(cx, |controller, cx| {
+            controller.update_access(true, true, Some(6), cx)
+        });
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+            "one beta and beta two beta".into(),
+        ));
+        cx.simulate_keystrokes("secondary-a secondary-v");
+        controller.update(cx, |controller, cx| controller.sync_editor_anchors(cx));
+        assert_eq!(
+            highlighted(cx),
+            at((5, 9), (14, 18)),
+            "after replacing all text"
+        );
+
+        drop(controller);
         block_on(runtime.shutdown()).unwrap();
     }
 

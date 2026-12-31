@@ -40,6 +40,7 @@ pub struct ResolvedCommentAnchor {
     pub comment_id: Arc<str>,
     pub from: usize,
     pub to: usize,
+    pub added: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -291,6 +292,71 @@ impl DocumentTextProjection {
         })
     }
 
+    fn original_passage(&self, anchor: &CommentAnchor, from: usize) -> Option<Range<usize>> {
+        let (before, words) = self.text.split_at(self.byte_index_at(from));
+        let after = words.strip_prefix(anchor.quote_exact.as_str())?;
+        (slice_prefix_context(before) == anchor.quote_prefix
+            && slice_suffix_context(after) == anchor.quote_suffix)
+            .then(|| {
+                before.len() - anchor.quote_prefix.len()
+                    ..self.text.len() - after.len() + anchor.quote_suffix.len()
+            })
+    }
+
+    fn keeps_words(&self, quote: &str, placed: &ResolvedCommentAnchor) -> bool {
+        let shown = self.unit_at(placed.to) - self.unit_at(placed.from);
+        placed.added.is_some_and(|added| {
+            4 * shown.saturating_sub(added) >= 3 * shown.max(quote.encode_utf16().count())
+        })
+    }
+
+    fn added_after_match(
+        &self,
+        held: &ResolvedCommentAnchor,
+        found: &ResolvedAnchorRange,
+    ) -> Option<usize> {
+        let units = |from, to| self.unit_at(to) - self.unit_at(from);
+        let shared = units(found.from.max(held.from), found.to.min(held.to));
+        Some(units(found.from, found.to) - shared.saturating_sub(held.added?))
+    }
+
+    fn trust_unrepeated(
+        &self,
+        anchors: &mut [ResolvedCommentAnchor],
+        passages: &[(usize, Range<usize>)],
+    ) {
+        const STEP: usize = ANCHOR_CONTEXT_LENGTH / 2;
+        let text = self.text.as_bytes();
+        let mut sites: HashMap<&[u8], Vec<(usize, usize)>> = HashMap::new();
+        for (index, (_, passage)) in passages.iter().enumerate() {
+            if passage.len() >= 2 * STEP {
+                for offset in 0..STEP {
+                    let site = passage.start + offset;
+                    let words = &text[site..site + STEP];
+                    sites.entry(words).or_default().push((index, offset));
+                }
+            }
+        }
+        let mut repeated = vec![false; passages.len()];
+        for (step, words) in text.as_chunks::<STEP>().0.iter().enumerate() {
+            let Some(sites) = sites.get_mut(words.as_slice()) else {
+                continue;
+            };
+            sites.retain(|&(index, offset)| {
+                let passage = &passages[index].1;
+                repeated[index] |= (step * STEP).checked_sub(offset).is_some_and(|start| {
+                    start != passage.start && text[start..].starts_with(&text[passage.clone()])
+                });
+                !repeated[index]
+            });
+        }
+        for ((anchor, _), repeated) in passages.iter().zip(repeated) {
+            if !repeated {
+                anchors[*anchor].added = Some(0);
+            }
+        }
+    }
+
     pub fn is_separator_at_byte(&self, byte_index: usize) -> bool {
         self.segments.iter().any(|segment| {
             segment.kind == ProjectionSegmentKind::Separator
@@ -540,24 +606,53 @@ pub fn resolve_comment_anchors<'a>(
     document: &Document,
     current_revision: Option<u64>,
     items: impl IntoIterator<Item = (Arc<str>, &'a CommentAnchor, Option<u64>)>,
+    placed: &[ResolvedCommentAnchor],
 ) -> Vec<ResolvedCommentAnchor> {
     let projection = DocumentTextProjection::build(document);
+    let placed: HashMap<_, _> = placed
+        .iter()
+        .map(|anchor| (&anchor.comment_id, anchor))
+        .collect();
     let mut resolved = Vec::new();
+    let mut passages = Vec::new();
     for (comment_id, anchor, snapshot_revision) in items {
-        if let Some(range) = resolve_comment_anchor_in_projection(
-            document,
-            &projection,
-            anchor,
-            current_revision,
-            snapshot_revision,
-        ) {
+        let quote = anchor.quote_exact.as_str();
+        let kept = placed
+            .get(&comment_id)
+            .copied()
+            .filter(|placed| projection.keeps_words(quote, placed));
+        let intact = kept.is_some_and(|kept| {
+            let [from, to] =
+                [kept.from, kept.to].map(|position| projection.byte_index_at(position));
+            &projection.text[from..to] == quote
+        });
+        let found = (!intact)
+            .then(|| {
+                resolve_comment_anchor_in_projection(
+                    document,
+                    &projection,
+                    anchor,
+                    current_revision,
+                    snapshot_revision,
+                )
+            })
+            .flatten()
+            .filter(|found| kept.is_none_or(|kept| found.from < kept.to && found.to > kept.from));
+        if let Some(found) = found {
+            if let Some(passage) = projection.original_passage(anchor, found.from) {
+                passages.push((resolved.len(), passage));
+            }
             resolved.push(ResolvedCommentAnchor {
                 comment_id,
-                from: range.from,
-                to: range.to,
+                from: found.from,
+                to: found.to,
+                added: kept.and_then(|kept| projection.added_after_match(kept, &found)),
             });
+        } else {
+            resolved.extend(kept.cloned());
         }
     }
+    projection.trust_unrepeated(&mut resolved, &passages);
     resolved.sort_by_key(|anchor| (anchor.from, anchor.to));
     resolved
 }
@@ -690,17 +785,26 @@ pub fn remap_anchors_through_mapping(
     let mut remapped: Vec<_> = anchors
         .iter()
         .filter_map(|anchor| {
-            mapping
-                .map_anchor(anchor.from..anchor.to)
-                .map(|range| ResolvedCommentAnchor {
-                    comment_id: anchor.comment_id.clone(),
-                    from: range.start,
-                    to: range.end,
-                })
+            let range = mapping.map_anchor(anchor.from..anchor.to)?;
+            Some(ResolvedCommentAnchor {
+                comment_id: anchor.comment_id.clone(),
+                from: range.start,
+                to: range.end,
+                added: anchor
+                    .added
+                    .map(|added| added + inserted_within(mapping, &range)),
+            })
         })
         .collect();
     remapped.sort_by_key(|anchor| (anchor.from, anchor.to));
     remapped
+}
+
+fn inserted_within(mapping: &Mapping, range: &Range<usize>) -> usize {
+    let start = mapping.old.start;
+    (start + mapping.inserted)
+        .min(range.end)
+        .saturating_sub(start.max(range.start))
 }
 
 pub fn remap_anchors_through_replacements(
@@ -709,10 +813,10 @@ pub fn remap_anchors_through_replacements(
     mappings: &[Mapping],
     replacement: &str,
 ) -> Vec<ResolvedCommentAnchor> {
-    let map = |anchor: Range<usize>, mapping: &Mapping| {
+    let map = |(anchor, added): (Range<usize>, usize), mapping: &Mapping| {
         let old = &mapping.old;
         if anchor.start > old.end || anchor.end < old.start {
-            return mapping.map_anchor(anchor);
+            return Some((mapping.map_anchor(anchor)?, added));
         }
         let was = text_for_range(document, old.clone()).unwrap_or_default();
         let shared_start = |end: usize| {
@@ -736,20 +840,24 @@ pub fn remap_anchors_through_replacements(
         };
         let [prefix, suffix] =
             [&was[..prefix], &was[was.len() - suffix..]].map(|kept| kept.encode_utf16().count());
-        Mapping {
+        let mapping = Mapping {
             old: old.start + prefix..old.end - suffix,
             inserted: mapping.inserted.saturating_sub(prefix + suffix),
-        }
-        .map_anchor(anchor)
+        };
+        let range = mapping.map_anchor(anchor)?;
+        let added = added + inserted_within(&mapping, &range);
+        Some((range, added))
     };
     anchors
         .iter()
         .filter_map(|anchor| {
-            let range = mappings.iter().try_fold(anchor.from..anchor.to, map)?;
+            let placed = (anchor.from..anchor.to, 0);
+            let (range, inserted) = mappings.iter().try_fold(placed, map)?;
             Some(ResolvedCommentAnchor {
                 comment_id: anchor.comment_id.clone(),
                 from: range.start,
                 to: range.end,
+                added: anchor.added.map(|added| added + inserted),
             })
         })
         .collect()
@@ -782,10 +890,11 @@ pub fn remap_anchors_through_change(
         was[..was.len() - suffix].chars(),
         now[..now.len() - suffix].chars(),
     );
-    suffix += shared_bytes(
+    let after_change = shared_bytes(
         was[prefix..was.len() - suffix].chars().rev(),
         now[prefix..now.len() - suffix].chars().rev(),
     );
+    suffix += after_change;
     let removed = &was[prefix..was.len() - suffix];
     let added = &now[prefix..now.len() - suffix];
     let joined = removed
@@ -794,6 +903,8 @@ pub fn remap_anchors_through_change(
     let split = removed
         .strip_suffix(ANCHOR_BLOCK_SEPARATOR)
         .filter(|row| added.strip_prefix(ANCHOR_BLOCK_SEPARATOR) == Some(row));
+    let moved_a_break = joined.is_some() || split.is_some();
+    let at_caret = after_change == 0 && (removed.is_empty() || added.is_empty());
     let [prefix, suffix] =
         [&was[..prefix], &was[was.len() - suffix..]].map(|shared| shared.encode_utf16().count());
     let mapping = Mapping {
@@ -846,14 +957,28 @@ pub fn remap_anchors_through_change(
     let mut remapped: Vec<_> = anchors
         .iter()
         .filter_map(|anchor| {
-            if unchanged(anchor) {
-                return Some(anchor.clone());
-            }
-            let (from, to) = (map(anchor.from, false)?, map(anchor.to, true)?);
+            let (from, to) = if unchanged(anchor) {
+                (anchor.from, anchor.to)
+            } else {
+                (map(anchor.from, false)?, map(anchor.to, true)?)
+            };
+            let inserted = if anchor.to <= start || anchor.from >= old_end || moved_a_break {
+                Some(0)
+            } else {
+                at_caret.then(|| {
+                    let [from, to] = [from, to]
+                        .map(|position| new_text.unit_at(position.clamp(start, new_end) - start));
+                    inserted_within(&mapping, &(from..to))
+                })
+            };
             (from < to).then(|| ResolvedCommentAnchor {
                 comment_id: anchor.comment_id.clone(),
                 from,
                 to,
+                added: anchor
+                    .added
+                    .zip(inserted)
+                    .map(|(added, inserted)| added + inserted),
             })
         })
         .collect();
@@ -907,6 +1032,7 @@ pub fn restore_comment_anchors<'a>(
         .map(|anchor| (&anchor.comment_id, anchor))
         .collect();
     let mut restored = Vec::new();
+    let mut passages = Vec::new();
     for (comment_id, anchor, snapshot_revision) in items {
         let quote = anchor.quote_exact.as_str();
         let nearby = text.floor_char_boundary(start.saturating_sub(quote.len()))
@@ -935,15 +1061,21 @@ pub fn restore_comment_anchors<'a>(
                     && held.is_none_or(|held| range.from < held.to && range.to > held.from)
             })
         };
-        let range = found.map(|range| (range.from, range.to));
-        if let Some((from, to)) = range.or(held.map(|held| (held.from, held.to))) {
+        if let Some(range) = found {
+            if let Some(passage) = projection.original_passage(anchor, range.from) {
+                passages.push((restored.len(), passage));
+            }
             restored.push(ResolvedCommentAnchor {
                 comment_id,
-                from,
-                to,
+                from: range.from,
+                to: range.to,
+                added: held.and_then(|held| projection.added_after_match(held, &range)),
             });
+        } else {
+            restored.extend(held.cloned());
         }
     }
+    projection.trust_unrepeated(&mut restored, &passages);
     restored.sort_by_key(|anchor| (anchor.from, anchor.to));
     restored
 }
@@ -1140,6 +1272,7 @@ mod tests {
             comment_id: "c1".into(),
             from: 7,
             to: 12,
+            added: None,
         }];
         model.select(Selection::caret(1));
         model.replace(1..1, "very ").unwrap();
@@ -1155,6 +1288,32 @@ mod tests {
     }
 
     #[test]
+    fn a_save_keeps_a_place_only_while_most_of_its_words_are_the_original_ones() {
+        let before = doc(json!([p("a beta one"), p("the beta two")]));
+        let original = capture_comment_anchor(&before, 17, 21).unwrap();
+        assert_eq!(original.quote_exact, "beta");
+        let mut changed_context = original.clone();
+        changed_context.quote_suffix.push('!');
+        let first_copy = (3, 7);
+        for (anchor, replaced, text, expected) in [
+            (&original, 19..19, "x", (17, 22)),
+            (&original, 20..21, "", (17, 20)),
+            (&original, 18..21, "", first_copy),
+            (&original, 19..19, "new words", first_copy),
+            (&changed_context, 19..19, "x", first_copy),
+        ] {
+            let mut model = EditorModel::new(before.clone());
+            let comments = || [(Arc::from("beta"), anchor, Some(1))];
+            let held = resolve_comment_anchors(&before, Some(2), comments(), &[]);
+            model.replace(replaced, text).unwrap();
+            let held = remap_anchors_through_mapping(&held, model.last_mapping.as_ref().unwrap());
+            let saved = resolve_comment_anchors(&model.document, Some(3), comments(), &held);
+            let places: Vec<_> = saved.iter().map(|a| (a.from, a.to)).collect();
+            assert_eq!(places, [expected], "{text:?}");
+        }
+    }
+
+    #[test]
     fn keeps_anchors_beside_a_character_swapped_with_an_unknown_node() {
         let unknown = json!({"type": "futureAtom"});
         let before = doc(json!([{"type": "paragraph", "content": [
@@ -1166,6 +1325,7 @@ mod tests {
             comment_id: "beta".into(),
             from,
             to,
+            added: None,
         });
         let mut model = EditorModel::new(before.clone());
         model.select(Selection { anchor: 6, head: 7 });
@@ -1186,7 +1346,7 @@ mod tests {
         let before = doc(json!([p("old beta")]));
         let beta = capture_comment_anchor(&before, 5, 9).unwrap();
         let comments = || ids.map(|id| (Arc::from(id), &beta, Some(1)));
-        let held = resolve_comment_anchors(&before, Some(1), comments());
+        let held = resolve_comment_anchors(&before, Some(1), comments(), &[]);
         let after = doc(json!([p("new old beta")]));
 
         for held in [held, Vec::new()] {
@@ -1224,6 +1384,7 @@ mod tests {
                     comment_id: "beta".into(),
                     from: projection.pos_at_byte(byte).unwrap(),
                     to: projection.end_pos_at_byte(byte + word.len()).unwrap(),
+                    added: None,
                 })
                 .collect::<Vec<_>>()
         };

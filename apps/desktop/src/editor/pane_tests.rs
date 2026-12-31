@@ -1859,6 +1859,7 @@ fn secondary_enter_toggles_only_the_task_at_the_caret(cx: &mut TestAppContext) {
         comment_id: "after".into(),
         from: selection(cx).head + 5,
         to: selection(cx).head + 7,
+        added: None,
     }];
     editor.update(cx, |editor, cx| {
         editor.set_comment_anchors(anchors.clone(), cx)
@@ -3950,6 +3951,7 @@ fn comment_anchor_highlight_click_and_selection_comment_action_emit_events(
                 comment_id: "c-beta".into(),
                 from: 7,
                 to: 11,
+                added: None,
             }],
             cx,
         );
