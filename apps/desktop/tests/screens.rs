@@ -4657,16 +4657,16 @@ type Point = (f32, f32);
 
 const TEAMS_CLICKS: [(&str, f32, Point, Option<Point>); 6] = [
     ("invite", 0., (826., 391.), None),
-    ("role-menu", 453., (725., 101.), None),
-    ("transfer", 453., (725., 101.), Some((725., 141.))),
-    ("member-menu", 453., (853., 101.), None),
-    ("remove", 453., (853., 101.), Some((773., 141.))),
-    ("cancel-invitation", 453., (853., 215.), Some((773., 287.))),
+    ("role-menu", 400., (765., 115.), None),
+    ("transfer", 400., (765., 115.), Some((765., 155.))),
+    ("member-menu", 400., (865., 115.), None),
+    ("remove", 400., (865., 115.), Some((785., 155.))),
+    ("cancel-invitation", 400., (865., 235.), Some((785., 307.))),
 ];
 const TEAMS_CONTOSO_TAB: Point = (435., 110.);
 const TEAMS_ADVANCED: Point = (275., 478.);
 const TEAMS_AUTO_JOIN_VERIFY: Point = (756., 408.);
-const TEAMS_DOMAIN: (f32, Point, Point) = (1013., (387., 113.), (281., 155.));
+const TEAMS_DOMAIN: (f32, Point, Point) = (915., (387., 165.), (281., 205.));
 const SYNC_CLICKS: [(&str, Point); 2] = [("log", (550., 195.)), ("add-device", (833., 264.))];
 const SYNC_SWITCH: Point = (864., 105.);
 const SYNC_SETUP_CREATE: Point = (455., 320.);
