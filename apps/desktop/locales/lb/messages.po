@@ -2967,6 +2967,10 @@ msgstr "De Resumé méi kuerz maachen."
 msgid "Manage billing"
 msgstr "Facturatioun geréieren"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Geréiert oder kënnegt Äert Abonnement am Facturatiounsportal."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

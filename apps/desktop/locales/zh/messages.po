@@ -3008,6 +3008,10 @@ msgstr "请精简摘要。"
 msgid "Manage billing"
 msgstr "管理账单"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "在计费门户中管理或取消你的订阅。"
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

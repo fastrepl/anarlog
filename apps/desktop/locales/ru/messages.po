@@ -3083,6 +3083,10 @@ msgstr "Сделать конспект короче."
 msgid "Manage billing"
 msgstr "Управление оплатой"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Управляйте подпиской или отмените её в платёжном кабинете."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

@@ -5766,6 +5766,10 @@ msgstr "Zarządzaj rozliczeniami"
 msgid "Manage local models"
 msgstr "Zarządzaj modelami lokalnymi"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Zarządzaj subskrypcją lub anuluj ją w portalu rozliczeń."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

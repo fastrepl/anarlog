@@ -3169,6 +3169,10 @@ msgstr "Скрати резиме."
 msgid "Manage billing"
 msgstr "Управљај наплатом"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Управљајте претплатом или је откажите на порталу за наплату."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

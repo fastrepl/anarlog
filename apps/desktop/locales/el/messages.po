@@ -3177,6 +3177,10 @@ msgstr "Κάνε τη σύνοψη πιο σύντομη."
 msgid "Manage billing"
 msgstr "Διαχείριση χρέωσης"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Διαχειριστείτε ή ακυρώστε τη συνδρομή σας στην πύλη χρεώσεων."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

@@ -3197,6 +3197,10 @@ msgstr "Maak de samenvatting korter."
 msgid "Manage billing"
 msgstr "Facturering beheren"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Beheer je abonnement of zeg het op in het factureringsportaal."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

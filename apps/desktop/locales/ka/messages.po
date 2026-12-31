@@ -3169,6 +3169,10 @@ msgstr "შეჯამების შემოკლება."
 msgid "Manage billing"
 msgstr "გადახდების მართვა"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "მართეთ ან გააუქმეთ გამოწერა გადახდების პორტალში."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

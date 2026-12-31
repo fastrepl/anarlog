@@ -5773,6 +5773,10 @@ msgstr "Керувати оплатою"
 msgid "Manage local models"
 msgstr "Керувати локальними моделями"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Керуйте підпискою або скасуйте її на порталі оплати."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

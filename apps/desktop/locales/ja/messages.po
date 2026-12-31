@@ -3207,6 +3207,10 @@ msgstr "要約を短くする"
 msgid "Manage billing"
 msgstr "請求を管理"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "サブスクリプションの管理や解約は請求ポータルで行えます。"
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

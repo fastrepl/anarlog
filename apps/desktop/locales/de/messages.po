@@ -3189,6 +3189,10 @@ msgstr "Die Zusammenfassung kürzen."
 msgid "Manage billing"
 msgstr "Abrechnung verwalten"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Verwalten oder kündigen Sie Ihr Abonnement im Abrechnungsportal."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

@@ -3177,6 +3177,10 @@ msgstr "Özeti kısalt."
 msgid "Manage billing"
 msgstr "Faturalamayı yönet"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Aboneliğinizi faturalama portalında yönetin veya iptal edin."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

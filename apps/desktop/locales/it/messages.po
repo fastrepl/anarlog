@@ -3180,6 +3180,10 @@ msgstr "Accorcia il riepilogo."
 msgid "Manage billing"
 msgstr "Gestisci fatturazione"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Gestisci o annulla l'abbonamento nel portale di fatturazione."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

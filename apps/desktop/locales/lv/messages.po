@@ -3177,6 +3177,10 @@ msgstr "Padari kopsavilkumu īsāku."
 msgid "Manage billing"
 msgstr "Pārvaldīt norēķinus"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Pārvaldiet vai atceliet abonementu norēķinu portālā."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

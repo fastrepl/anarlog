@@ -3141,6 +3141,10 @@ msgstr "सारांश को छोटा बनाएँ।"
 msgid "Manage billing"
 msgstr "बिलिंग प्रबंधित करें"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "बिलिंग पोर्टल में अपना सब्सक्रिप्शन प्रबंधित करें या रद्द करें।"
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

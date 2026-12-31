@@ -3133,6 +3133,10 @@ msgstr "Кыскача эчтәлекне кыскарт."
 msgid "Manage billing"
 msgstr "Түләү белән идарә итү"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Язылуыгыз белән түләү порталында идарә итегез яки аннан баш тартыгыз."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

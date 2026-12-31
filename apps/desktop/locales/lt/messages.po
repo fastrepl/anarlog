@@ -3177,6 +3177,10 @@ msgstr "Sutrumpink santrauką."
 msgid "Manage billing"
 msgstr "Tvarkyti atsiskaitymą"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Tvarkykite arba atšaukite prenumeratą atsiskaitymo portale."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

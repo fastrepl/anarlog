@@ -3169,6 +3169,10 @@ msgstr "Хулосаро кӯтоҳтар кун."
 msgid "Manage billing"
 msgstr "Идоракунии пардохтҳо"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Обунаи худро дар портали пардохт идора ё бекор кунед."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

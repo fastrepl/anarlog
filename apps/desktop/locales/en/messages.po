@@ -3210,6 +3210,10 @@ msgstr "Make the summary shorter."
 msgid "Manage billing"
 msgstr "Manage billing"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Manage or cancel your subscription in the billing portal."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

@@ -2959,6 +2959,10 @@ msgstr "Egin laburpena laburragoa."
 msgid "Manage billing"
 msgstr "Kudeatu fakturazioa"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Kudeatu edo utzi bertan behera harpidetza fakturazio-atarian."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

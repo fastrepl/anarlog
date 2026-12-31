@@ -3133,6 +3133,10 @@ msgstr "Gør opsummeringen kortere."
 msgid "Manage billing"
 msgstr "Administrer fakturering"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Administrer eller opsig dit abonnement i faktureringsportalen."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

@@ -3177,6 +3177,10 @@ msgstr "Berraat an diverradenn."
 msgid "Manage billing"
 msgstr "Merañ ar fakturiñ"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Merañ pe nullañ ho koumanant er porched fakturiñ."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

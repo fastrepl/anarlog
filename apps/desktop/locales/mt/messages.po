@@ -3169,6 +3169,10 @@ msgstr "Qassar is-sommarju."
 msgid "Manage billing"
 msgstr "Immaniġġja l-fatturazzjoni"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Immaniġġja jew ikkanċella l-abbonament tiegħek fil-portal tal-fatturazzjoni."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

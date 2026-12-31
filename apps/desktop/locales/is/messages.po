@@ -3177,6 +3177,10 @@ msgstr "Stytta samantektina."
 msgid "Manage billing"
 msgstr "Sýsla með greiðslur"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Breyttu áskriftinni eða segðu henni upp í greiðslugáttinni."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

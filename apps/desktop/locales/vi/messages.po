@@ -2938,6 +2938,10 @@ msgstr ""
 msgid "Manage billing"
 msgstr ""
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr ""
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

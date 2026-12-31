@@ -3141,6 +3141,10 @@ msgstr "Gysgaça mazmuny gysgaldyň."
 msgid "Manage billing"
 msgstr "Tölegi dolandyryň"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Abunaňyzy töleg portalynda dolandyryň ýa-da ýatyryň."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

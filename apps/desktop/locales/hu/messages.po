@@ -3177,6 +3177,10 @@ msgstr "Legyen rövidebb az összefoglaló."
 msgid "Manage billing"
 msgstr "Számlázás kezelése"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Az előfizetést a számlázási portálon kezelheti vagy mondhatja le."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

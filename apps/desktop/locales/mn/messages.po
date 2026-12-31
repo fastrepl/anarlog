@@ -3177,6 +3177,10 @@ msgstr "Хураангуйг богино болгоно уу."
 msgid "Manage billing"
 msgstr "Төлбөр тооцоог удирдах"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Захиалгаа төлбөрийн порталаас удирдах эсвэл цуцална уу."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

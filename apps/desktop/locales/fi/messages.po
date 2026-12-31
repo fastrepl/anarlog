@@ -3169,6 +3169,10 @@ msgstr "Lyhennä yhteenvetoa."
 msgid "Manage billing"
 msgstr "Hallitse laskutusta"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Hallitse tilaustasi tai peruuta se laskutusportaalissa."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

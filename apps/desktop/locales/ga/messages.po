@@ -3177,6 +3177,10 @@ msgstr "Déan an achoimre níos giorra."
 msgid "Manage billing"
 msgstr "Bainistigh billeáil"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Bainistigh nó cealaigh do shíntiús sa tairseach bhilleála."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

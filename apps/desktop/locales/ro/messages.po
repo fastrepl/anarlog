@@ -3177,6 +3177,10 @@ msgstr "Fă rezumatul mai scurt."
 msgid "Manage billing"
 msgstr "Gestionați facturarea"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Gestionați sau anulați abonamentul în portalul de facturare."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

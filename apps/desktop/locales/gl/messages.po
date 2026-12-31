@@ -2967,6 +2967,10 @@ msgstr "Facer o resumo máis curto."
 msgid "Manage billing"
 msgstr "Xestionar a facturación"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Xestiona ou cancela a túa subscrición no portal de facturación."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

@@ -3169,6 +3169,10 @@ msgstr "Қорытындыны қысқарт."
 msgid "Manage billing"
 msgstr "Төлемдерді басқару"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Жазылымды төлем порталында басқарыңыз немесе одан бас тартыңыз."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

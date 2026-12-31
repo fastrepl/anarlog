@@ -3169,6 +3169,10 @@ msgstr "Зрабі зводку карацейшай."
 msgid "Manage billing"
 msgstr "Кіраваць аплатай"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Кіруйце падпіскай або скасуйце яе на партале аплаты."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

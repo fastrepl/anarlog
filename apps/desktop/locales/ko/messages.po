@@ -3207,6 +3207,10 @@ msgstr "요약을 더 짧게 줄여 주세요."
 msgid "Manage billing"
 msgstr "결제 관리"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "결제 포털에서 구독을 관리하거나 해지하세요."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

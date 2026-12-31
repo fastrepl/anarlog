@@ -3169,6 +3169,10 @@ msgstr "Gwneud y crynodeb yn fyrrach."
 msgid "Manage billing"
 msgstr "Rheoli bilio"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Rheolwch neu canslwch eich tanysgrifiad yn y porth bilio."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

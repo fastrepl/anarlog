@@ -1096,6 +1096,7 @@ impl ProductPane {
         };
         let pro = tier == Some(Tier::Pro);
         let needs_payment = pro && trialing && !billing.has_payment_method;
+        let manages_billing = pro && paid && !needs_payment && !paused && !workspace_plan;
         let price = match tier {
             Some(Tier::Pro) if trialing => {
                 let monthly = PRO_MONTHLY.to_string();
@@ -1248,7 +1249,7 @@ impl ProductPane {
                 })
             })
             .into_any_element(),
-            Some(Tier::Pro) if paid => pill(
+            Some(_) if manages_billing => pill(
                 "billing-manage",
                 crate::i18n::t_resolved("Manage billing", cx),
                 false,
@@ -1287,9 +1288,13 @@ impl ProductPane {
         div()
             .child(section(
                 crate::i18n::t_resolved("Your plan", cx),
-                workspace_plan.then(|| {
+                (workspace_plan || manages_billing).then(|| {
                     crate::i18n::t_resolved(
-                        "Your workspace provides this plan. Its owners and admins manage billing in Team.",
+                        if workspace_plan {
+                            "Your workspace provides this plan. Its owners and admins manage billing in Team."
+                        } else {
+                            "Manage or cancel your subscription in the billing portal."
+                        },
                         cx,
                     )
                 }),

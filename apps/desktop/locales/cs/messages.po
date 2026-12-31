@@ -3177,6 +3177,10 @@ msgstr "Zkrátit souhrn."
 msgid "Manage billing"
 msgstr "Spravovat fakturaci"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Předplatné můžete spravovat nebo zrušit na fakturačním portálu."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"

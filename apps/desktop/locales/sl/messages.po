@@ -3177,6 +3177,10 @@ msgstr "Skrajšaj povzetek."
 msgid "Manage billing"
 msgstr "Upravljaj obračun"
 
+#: src/settings/general/billing.tsx
+msgid "Manage or cancel your subscription in the billing portal."
+msgstr "Naročnino upravljajte ali prekličite na portalu za obračun."
+
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Manage sign-in methods"
