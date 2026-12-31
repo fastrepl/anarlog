@@ -774,12 +774,11 @@ impl EventEmitter<OpenWorkspaceSection> for ProductPane {}
 impl EventEmitter<OpenContact> for ProductPane {}
 impl EventEmitter<RestartToUpdate> for ProductPane {}
 
-const SIDEBAR_WIDTH: Pixels = px(224.);
 const DIVIDER_WIDTH: Pixels = px(1.);
 const CONTENT_TOP: Pixels = px(18.);
 
-pub(crate) fn navigation_width() -> Pixels {
-    SIDEBAR_WIDTH + DIVIDER_WIDTH
+pub(crate) fn navigation_width(cx: &gpui::App) -> Pixels {
+    px(crate::workspace::sidebar_column_width(cx))
 }
 
 fn search_settings(cx: &gpui::App) -> crate::i18n::LocalizedText {
@@ -800,7 +799,7 @@ fn nav_item(
         .id(id)
         .h(px(34.))
         .flex_shrink_0()
-        .px_2()
+        .px_1()
         .flex()
         .items_center()
         .gap_2()
@@ -863,7 +862,7 @@ impl ProductPane {
             .h(inset + px(31.))
             .flex_shrink_0()
             .pt(inset)
-            .pl(crate::zoom::window_controls_gutter(cx) - px(8.))
+            .pl(crate::zoom::window_controls_gutter(cx) - px(4.))
             .flex()
             .items_start()
             .child(
@@ -899,7 +898,7 @@ impl ProductPane {
                 .when(!focused, |view| view.bg(gpui::transparent_black()))
                 .w_full()
                 .h(px(32.))
-                .px(px(9.))
+                .px(px(5.))
                 .text_size(px(14.))
                 .when(searching, |view| {
                     view.child(
@@ -931,7 +930,7 @@ impl ProductPane {
             .when(groups.is_empty(), |view| {
                 view.child(
                     div()
-                        .px_3()
+                        .px_2()
                         .py_8()
                         .flex()
                         .flex_col()
@@ -962,7 +961,7 @@ impl ProductPane {
                     .when(identity.is_none(), |view| {
                         view.child(
                             div()
-                                .px_2()
+                                .px_1()
                                 .pb_1()
                                 .text_size(px(11.))
                                 .line_height(px(16.5))
@@ -1008,10 +1007,10 @@ impl ProductPane {
                     }))
             }));
         div()
-            .w(SIDEBAR_WIDTH)
+            .w(navigation_width(cx) - DIVIDER_WIDTH)
             .h_full()
             .flex_shrink_0()
-            .px_2()
+            .px_1()
             .flex()
             .flex_col()
             .child(header)
@@ -1075,7 +1074,7 @@ impl ProductPane {
             .id("settings-identity")
             .debug_selector(|| "settings-identity".into())
             .a11y_row(label, active)
-            .px_2()
+            .px_1()
             .py(px(6.))
             .flex()
             .flex_shrink_0()

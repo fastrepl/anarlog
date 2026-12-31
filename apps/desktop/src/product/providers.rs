@@ -9262,9 +9262,9 @@ mod tests {
     fn a_long_intelligence_key_offer_fits_beside_the_settings_navigation(cx: &mut TestAppContext) {
         struct Page(Entity<ProviderView>);
         impl Render for Page {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 div()
-                    .pl(super::super::navigation_width())
+                    .pl(super::super::navigation_width(cx))
                     .child(self.0.clone())
             }
         }
@@ -9345,7 +9345,7 @@ mod tests {
         let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
         view.update(cx, |view, cx| view.select_kind(ProviderKind::Stt, cx));
         for window_width in [427., 512.] {
-            let width = px(window_width) - super::super::navigation_width();
+            let width = px(window_width) - cx.update(|_, cx| super::super::navigation_width(cx));
             cx.simulate_resize(gpui::size(width, px(6000.)));
             draw_until(cx, "provider-remove-openrouter");
             redraw(cx);
@@ -9376,7 +9376,7 @@ mod tests {
         let services = fixture.services.clone();
         let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
         view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
-        let width = px(500.) - super::super::navigation_width() - px(40.);
+        let width = px(500.) - cx.update(|_, cx| super::super::navigation_width(cx)) - px(40.);
         cx.simulate_resize(gpui::size(width, px(12000.)));
         draw_until(cx, "provider-card-github_copilot");
         view.update(cx, |view, cx| {
@@ -9439,7 +9439,7 @@ mod tests {
         let services = fixture.services.clone();
         let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
         view.update(cx, |view, cx| view.select_kind(ProviderKind::Stt, cx));
-        let width = px(427.) - super::super::navigation_width() - px(40.);
+        let width = px(427.) - cx.update(|_, cx| super::super::navigation_width(cx)) - px(40.);
         cx.simulate_resize(gpui::size(width, px(12000.)));
         draw_until(cx, "provider-action-custom");
         redraw(cx);
@@ -9449,7 +9449,7 @@ mod tests {
         assert!(search.right() <= width, "{search:?}");
         assert!(action.right() < card.right(), "{action:?} {card:?}");
         view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
-        let width = px(500.) - super::super::navigation_width() - px(40.);
+        let width = px(500.) - cx.update(|_, cx| super::super::navigation_width(cx)) - px(40.);
         cx.simulate_resize(gpui::size(width, px(12000.)));
         draw_until(cx, "provider-action-litellm");
         redraw(cx);

@@ -1176,9 +1176,9 @@ mod tests {
     fn narrow_crm_settings_keep_the_checking_status_readable(cx: &mut gpui::TestAppContext) {
         struct Page(gpui::Entity<CrmView>);
         impl Render for Page {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 div()
-                    .pl(crate::product::navigation_width() + px(20.))
+                    .pl(crate::product::navigation_width(cx) + px(20.))
                     .pr(px(20.))
                     .child(self.0.clone())
             }

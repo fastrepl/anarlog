@@ -430,7 +430,7 @@ fn a_sidebar_slide_cut_short_leaves_the_window_as_it_would_have_ended() {
     toggle_sidebar(&app);
     slide(&app, 4);
     app.keys(&["secondary-,"]);
-    assert_eq!(window_size(&app).0, 725.);
+    assert_eq!(window_size(&app).0, 709.);
     app.press(app.tree().find(Role::Button, "Go home").id);
     assert_eq!(window_size(&app).0, 500.);
 
@@ -641,7 +641,13 @@ fn settings_makes_room_for_its_page_and_returning_restores_the_window() {
         assert!(page >= 500., "{page} from {width}");
     };
     let back = || app.press(app.tree().find(Role::Button, "Go home").id);
-    for (before, during) in [(500., 725.), (600., 725.), (725., 725.), (910., 910.)] {
+    for (before, during) in [
+        (500., 709.),
+        (600., 709.),
+        (709., 709.),
+        (725., 725.),
+        (910., 910.),
+    ] {
         resize(&app, before, 606.);
         settings(before);
         assert_eq!(window_size(&app), (during, 606.), "opened at {before}");
@@ -662,9 +668,50 @@ fn settings_makes_room_for_its_page_and_returning_restores_the_window() {
     resize(&app, 500., 900.);
     settings(500.);
     app.press(app.tree().find(Role::Button, "Calendar").id);
-    assert_eq!(window_size(&app).0, 725., "it already has room");
+    assert_eq!(window_size(&app).0, 709., "it already has room");
     app.open(Route::Home);
     assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn settings_takes_the_place_of_the_home_sidebar() {
+    let app = Harness::start();
+    let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
+    let layout = || {
+        let size = window_size(&app);
+        let quads = app.app.update(|cx| {
+            app.window
+                .update(cx, |_, window, _| window.painted_quads())
+                .unwrap()
+        });
+        let dividers = quads
+            .iter()
+            .map(|quad| quad.content_mask.bounds)
+            .filter(|line| (line.size.width.0, line.size.height.0) == (1., size.1))
+            .map(|line| line.origin.x.0)
+            .collect::<Vec<_>>();
+        (size, dividers)
+    };
+    for width in [500., 725., 910., 1280.] {
+        resize(&app, width, 606.);
+        show_sidebar(&app);
+        let toggle = bounds(Role::Button, "Hide sidebar");
+        let home = layout();
+        assert_eq!(home.1, [208.], "{width}");
+        for _ in 0..2 {
+            app.keys(&["secondary-,"]);
+            assert_eq!(bounds(Role::Button, "Go home"), toggle, "{width}");
+            assert_eq!(layout(), home, "{width}");
+            app.click(center(toggle));
+            assert_eq!(bounds(Role::Button, "Hide sidebar"), toggle, "{width}");
+            assert_eq!(layout(), home, "{width}");
+        }
+        app.open(Route::Calendar);
+        assert_eq!(layout(), home, "{width}");
+        app.open(Route::Home);
+        app.click(center(toggle));
+        assert_eq!(window_size(&app).0, width, "closed again");
+    }
 }
 
 #[test]
@@ -693,7 +740,7 @@ fn pages_with_a_list_make_room_for_their_content_and_returning_restores_the_wind
         assert_eq!(window_size(&app).0, 709., "moved on to {page:?}");
     }
     app.keys(&["secondary-,"]);
-    assert_eq!(window_size(&app).0, 725.);
+    assert_eq!(window_size(&app).0, 709.);
     app.press(app.tree().find(Role::Button, "Go home").id);
     app.open(Route::Session(SessionId("s-sync".into())));
     assert_eq!(window_size(&app).0, 500., "a note has no list");
@@ -749,7 +796,7 @@ fn settings_opened_from_a_notice_makes_room_for_its_page() {
     resize(&app, 500., 606.);
     app.press(add);
     app.tree().find(Role::Navigation, "Settings");
-    assert_eq!(window_size(&app).0, 725.);
+    assert_eq!(window_size(&app).0, 709.);
     app.press(app.tree().find(Role::Button, "Go home").id);
     assert_eq!(window_size(&app).0, 500.);
 }
@@ -760,7 +807,7 @@ fn returning_from_settings_keeps_the_room_made_for_the_home_sidebar() {
     resize(&app, 500., 606.);
     show_sidebar(&app);
     app.press(app.tree().find(Role::Button, "Settings").id);
-    assert_eq!(window_size(&app).0, 725.);
+    assert_eq!(window_size(&app).0, 709.);
     app.press(app.tree().find(Role::Button, "Go home").id);
     assert_eq!(window_size(&app).0, 709.);
     app.press(app.tree().find(Role::Button, "Hide sidebar").id);
@@ -770,7 +817,7 @@ fn returning_from_settings_keeps_the_room_made_for_the_home_sidebar() {
     app.open(Route::Session(SessionId("s-sync".into())));
     resize(&app, 500., 606.);
     app.keys(&["secondary-,"]);
-    assert_eq!(window_size(&app).0, 725.);
+    assert_eq!(window_size(&app).0, 709.);
     app.press(app.tree().find(Role::Button, "Go home").id);
     assert_eq!(window_size(&app).0, 709.);
     app.press(app.tree().find(Role::Button, "Hide sidebar").id);
@@ -15278,7 +15325,7 @@ fn a_press_on_a_covered_settings_control_never_reaches_what_covers_it() {
     assert_eq!(open.2, Some(true));
     let advanced = (0..40)
         .find_map(|step| {
-            resize(&app, 500., 700. + step as f32 * 10.);
+            resize(&app, 484., 700. + step as f32 * 10.);
             covered("Advanced", Role::ListBoxOption, None)
         })
         .expect("Advanced behind the open sound menu");
@@ -15407,7 +15454,7 @@ fn a_long_member_name_never_pushes_the_role_and_actions_off_the_team_page() {
     let server = tokio.block_on(wiremock::MockServer::start());
     team_settings(&app, &server);
     const ACTIONS: f64 = 64.;
-    for width in [910., 725., 500.] {
+    for width in [910., 725., 709., 500.] {
         resize(&app, width, 900.);
         let tree = app.tree();
         let roles = tree.root().items(Role::ComboBox);

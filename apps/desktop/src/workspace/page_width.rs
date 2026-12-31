@@ -265,8 +265,9 @@ impl WorkspaceView {
         }
         let column = match beside {
             Beside::Home | Beside::OtherPage => 0.,
-            Beside::HomeSidebar | Beside::PageList => sidebar_column_width(cx),
-            Beside::SettingsNavigation => f32::from(crate::product::navigation_width()),
+            Beside::HomeSidebar | Beside::PageList | Beside::SettingsNavigation => {
+                sidebar_column_width(cx)
+            }
         };
         let minimum = crate::zoom::set_min_width(window, px(MAIN_MIN_WIDTH + column), cx);
         let minimum = f32::from(minimum) * factor;
