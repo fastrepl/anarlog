@@ -1670,6 +1670,10 @@ msgstr "मीटिंग नोट्स ईमेल करता आल्�
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "एक्सपोर्ट करता आले नाही. सेटिंग्जमध्ये एक्सपोर्टचे ठिकाण तपासा आणि पुन्हा प्रयत्न करा."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF तयार करता आले नाही. Markdown निवडा आणि पुन्हा प्रयत्न करा."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "वर्कस्पेसचे सदस्य लोड करता आले नाहीत."
@@ -5286,6 +5290,17 @@ msgstr "आपोआप जोडणे थांबवा"
 msgid "Stop listening"
 msgstr "रेकॉर्डिंग थांबवा"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "रेकॉर्डिंग थांबवा"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "रेकॉर्डिंग पुन्हा सुरू करा"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "मीटिंग संपल्यावर रेकॉर्डिंग थांबवा"
@@ -7478,7 +7493,7 @@ msgstr "सुरू होण्याच्या {0} मिनिटे आ�
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog रेकॉर्डिंग थांबवेल. उरलेले सेकंद: {seconds}"
 
 #: src/meeting/config.rs
@@ -7578,7 +7593,7 @@ msgstr "शेअर केलेल्या या फोल्डरमधी
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "तुम्ही ज्या नोटमधून बाहेर पडलात ती सेव्ह झाली नाही; पुन्हा प्रयत्न करण्यासाठी ती परत उघडा."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "एका सहभागीने रेकॉर्डिंगला नकार दिला. Anarlog ने रेकॉर्डिंग थांबवले."
 
 #. Error or status message shown in Local settings.

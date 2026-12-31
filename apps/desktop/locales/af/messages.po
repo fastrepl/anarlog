@@ -1706,6 +1706,10 @@ msgstr "Kon nie die vergaderingnotas per e-pos stuur nie."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Kon nie uitvoer nie. Kontroleer die uitvoerligging in Instellings en probeer weer."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Kon nie die PDF skep nie. Kies Markdown en probeer weer."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Kon nie werkruimtelede laai nie."
@@ -5325,6 +5329,17 @@ msgstr "Stop outomatiese byvoeging"
 #: src/sidebar/timeline/item.tsx
 msgid "Stop listening"
 msgstr "Hou op luister"
+
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Stop opname"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Gaan voort met opneem"
 
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
@@ -9373,7 +9388,7 @@ msgstr "{0} minute voor begin"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog hou oor {seconds} s op met opneem."
 
 #: src/workspace/automations/view.rs
@@ -9675,8 +9690,8 @@ msgstr "Gee 'n ster op GitHub"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "'n Nota waarvan jy weggegaan het, is nie gestoor nie; maak dit weer oop om weer te probeer."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "'n Deelnemer het opname geweier. Anarlog het opgehou luister."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "'n Deelnemer het opname geweier. Anarlog het die opname gestop."
 
 msgid "Account refresh: {error}"
 msgstr "Rekeningverfrissing: {error}"

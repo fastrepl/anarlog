@@ -1041,6 +1041,52 @@ pub fn render_row(
     let indent = row.style.indent() as f32;
     let marker_left = inset + indent - 24.;
     let marker_color = colors.foreground.opacity(0.65);
+    let number = (!matches!(row.style.marker.as_str(), "" | "•" | "[ ]" | "[x]")).then(|| {
+        let edge = font_size * 15. / 16.;
+        let overhang = if matches!(place, RowPlace::Cell { .. }) {
+            6.
+        } else {
+            10.
+        };
+        let room = edge.max(21.) + overhang;
+        let split = |count: usize| {
+            let marker = &row.style.marker;
+            let lines = marker
+                .as_bytes()
+                .chunks(marker.len().div_ceil(count))
+                .map(|line| SharedString::from(String::from_utf8_lossy(line).into_owned()))
+                .collect::<Vec<_>>();
+            let width = lines
+                .iter()
+                .map(|line| {
+                    let run = window.text_style().to_run(line.len());
+                    window
+                        .text_system()
+                        .shape_line(line.clone(), px(font_size), &[run], None)
+                        .width
+                        / px(1.)
+                })
+                .fold(0., f32::max)
+                / font_size;
+            let limit = if count == 1 {
+                ((edge + overhang) / width).max(9.).min(font_size)
+            } else {
+                ((line_height + above + below) / count as f32).min(9.)
+            };
+            let size = limit.min(room / width);
+            (lines, (edge - width * size).max(-overhang), size)
+        };
+        (2..=4).fold(split(1), |best, count| {
+            if best.2 >= font_size.min(8.) {
+                return best;
+            }
+            let next = split(count);
+            if next.2 > best.2 { next } else { best }
+        })
+    });
+    let tick_length = number
+        .as_ref()
+        .map_or(8., |(_, left, _)| (left + 12.5).clamp(0., 8.));
 
     let text_stack = div()
         .relative()
@@ -1201,7 +1247,7 @@ pub fn render_row(
                             .absolute()
                             .left(px(1.))
                             .top(px(tick))
-                            .w(px(8.))
+                            .w(px(tick_length))
                             .h(px(1.))
                             .bg(color),
                     ),
@@ -1209,7 +1255,7 @@ pub fn render_row(
                         canvas(
                             |_, _, _| (),
                             move |bounds, (), window, _| {
-                                paint_rail_end(bounds, px(tick), color, window)
+                                paint_rail_end(bounds, px(tick), px(tick_length), color, window)
                             },
                         )
                         .size_full(),
@@ -1225,6 +1271,23 @@ pub fn render_row(
                 .w(px(3.))
                 .bg(colors.border)
         }))
+        .when_some(number, |view, (lines, left, size)| {
+            let leading = if lines.len() == 1 { line_height } else { size };
+            view.child(
+                div()
+                    .absolute()
+                    .left(px(marker_left + left))
+                    .top(px(marker_center - lines.len() as f32 * leading / 2.))
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .whitespace_nowrap()
+                    .text_size(px(size))
+                    .line_height(px(leading))
+                    .text_color(marker_color)
+                    .children(lines),
+            )
+        })
         .when(!row.style.marker.is_empty(), |div| {
             let marker = row.style.marker.clone();
             if matches!(marker.as_str(), "[ ]" | "[x]") {
@@ -1306,16 +1369,7 @@ pub fn render_row(
                         ),
                 )
             } else {
-                div.child(
-                    gpui::div()
-                        .absolute()
-                        .left(px(marker_left))
-                        .top(px(first_line))
-                        .w(px(font_size))
-                        .text_center()
-                        .text_color(marker_color)
-                        .child(marker),
-                )
+                div
             }
         })
         .when_some(placeholder, |view, placeholder| {
@@ -1383,7 +1437,13 @@ pub(crate) fn apply_marked_underline(
     out
 }
 
-fn paint_rail_end(line: Bounds<Pixels>, tick: Pixels, color: gpui::Hsla, window: &mut Window) {
+fn paint_rail_end(
+    line: Bounds<Pixels>,
+    tick: Pixels,
+    length: Pixels,
+    color: gpui::Hsla,
+    window: &mut Window,
+) {
     let line = window.pixel_snap_bounds(line);
     let width = line.size.width;
     let x = line.left() + width / 2.;
@@ -1399,7 +1459,7 @@ fn paint_rail_end(line: Bounds<Pixels>, tick: Pixels, color: gpui::Hsla, window:
         true,
         point(x - radius, y),
     );
-    path.line_to(point(line.right() + px(8.), y));
+    path.line_to(point(line.right() + length, y));
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
     }

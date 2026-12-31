@@ -17,7 +17,7 @@ fn show_countdown() -> RECT {
     let countdown = Notification::builder()
         .key("meeting-ended")
         .title("Did your meeting end?")
-        .message("Anarlog will stop listening in 30 seconds.")
+        .message("Anarlog will stop recording in 30 seconds.")
         .timeout(Duration::from_secs(2))
         .action_label("Stop")
         .countdown(NotificationCountdown::StopListening)

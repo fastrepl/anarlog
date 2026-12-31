@@ -2732,12 +2732,18 @@ impl NoteView {
         let (listen_icon, listen_label) = if live {
             (
                 "editor/MicOff01Icon.svg",
-                crate::i18n::t("Stop listening", cx),
+                crate::i18n::t("Stop recording", cx),
             )
         } else if self.has_recording() {
-            ("editor/Mic01Icon.svg", "Resume listening")
+            (
+                "editor/Mic01Icon.svg",
+                crate::i18n::t("Resume recording", cx),
+            )
         } else {
-            ("editor/Mic01Icon.svg", "Start listening")
+            (
+                "editor/Mic01Icon.svg",
+                crate::i18n::t("Start recording", cx),
+            )
         };
         let mut always_on_top = MenuItem::new(
             AlwaysOnTop,

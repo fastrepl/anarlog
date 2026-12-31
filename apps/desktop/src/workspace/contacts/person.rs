@@ -1,3 +1,5 @@
+use std::sync::{Arc, Mutex};
+
 use gpui::{
     AnyElement, Context, Entity, EntityId, Focusable, KeyDownEvent, MouseButton, Pixels,
     SharedString, Subscription, Window, div, prelude::*, px, svg,
@@ -7,7 +9,7 @@ use super::{
     Contacts, ContactsEvent, Dismissal, Page, avatar,
     data::{Human, RelatedNote, note_date, visible_notes},
     dropdown, focus_input, icon_button, menu_trigger,
-    ops::{Field, Kind, Write},
+    ops::{EmailRows, Field, Kind, Write},
     radio_item, red, related_note_label, text_sm, text_xs,
 };
 use crate::ui::a11y::Accessible;
@@ -37,6 +39,8 @@ const SUMMARY_PLACEHOLDER: &str = "AI-generated summary of all interactions and 
 
 struct EmailRow {
     committed: SharedString,
+    refused: Option<SharedString>,
+    saving: usize,
     input: Entity<TextInput>,
     _subscriptions: [Subscription; 2],
 }
@@ -52,6 +56,7 @@ pub(super) struct PersonPage {
     fields: Vec<(Field, Entity<TextInput>)>,
     synced: Human,
     emails: Vec<EmailRow>,
+    email_rows: Arc<Mutex<EmailRows>>,
     new_email: Option<EmailRow>,
     pub notes: Option<Vec<RelatedNote>>,
     notes_search: Entity<TextInput>,
@@ -133,6 +138,7 @@ impl PersonPage {
             fields,
             synced: human.clone(),
             emails: Vec::new(),
+            email_rows: Arc::default(),
             new_email: None,
             notes: None,
             notes_search,
@@ -161,10 +167,21 @@ impl PersonPage {
     }
 
     pub fn sync_emails(&mut self, human: &Human, window: &mut Window, cx: &mut Context<Contacts>) {
+        self.match_emails(human, window, cx);
+        *self.email_rows.lock().unwrap() = EmailRows::new(
+            self.emails
+                .iter()
+                .filter(|row| !row.committed.is_empty())
+                .map(|row| (row.input.entity_id().as_u64(), row.committed.to_string())),
+        );
+    }
+
+    fn match_emails(&mut self, human: &Human, window: &mut Window, cx: &mut Context<Contacts>) {
         if self
             .emails
             .iter()
             .map(|row| &row.committed)
+            .filter(|email| !email.is_empty())
             .eq(human.additional_emails.iter())
         {
             return;
@@ -180,13 +197,8 @@ impl PersonPage {
                 },
             )
             .collect();
-    }
-
-    fn committed_emails(&self) -> Vec<String> {
         self.emails
-            .iter()
-            .map(|row| row.committed.to_string())
-            .collect()
+            .extend(previous.into_iter().filter(|row| row.committed.is_empty()));
     }
 }
 
@@ -215,13 +227,20 @@ fn email_row(value: SharedString, window: &mut Window, cx: &mut Context<Contacts
     let blur = cx.on_focus_out(&handle, window, move |this, _, _, cx| {
         this.commit_email(entity, cx)
     });
-    let submit = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
+    let submit = cx.subscribe_in(&input, window, |this, input, event, window, cx| {
         if matches!(event, InputEvent::Submitted) {
+            if let Some(page) = this.person_page()
+                && let Some(row) = page.emails.iter_mut().find(|row| row.input == *input)
+            {
+                row.refused = None;
+            }
             this.focus.focus(window, cx);
         }
     });
     EmailRow {
         committed: value,
+        refused: None,
+        saving: 0,
         input,
         _subscriptions: [blur, submit],
     }
@@ -239,22 +258,19 @@ impl Contacts {
         let Some(page) = self.person_page() else {
             return;
         };
-        let id = page.id.to_string();
         if page
             .new_email
             .as_ref()
             .is_some_and(|row| row.input.entity_id() == input)
         {
-            let row = page.new_email.take().unwrap();
-            let value = row.input.read(cx).buffer.text.trim().to_owned();
-            if !value.is_empty() {
-                let mut emails = page.committed_emails();
-                emails.push(value.clone());
-                page.emails.push(EmailRow {
-                    committed: value.into(),
-                    ..row
-                });
-                self.write(Write::AdditionalEmails { id, emails }, cx);
+            let mut row = page.new_email.take().unwrap();
+            let email = row.input.read(cx).buffer.text.trim().to_owned();
+            if !email.is_empty() {
+                row.input
+                    .update(cx, |input, cx| input.set_text(email.clone(), cx));
+                let write = Self::save_email(page, &mut row, email);
+                page.emails.push(row);
+                self.write(write, cx);
             }
             cx.notify();
             return;
@@ -266,37 +282,107 @@ impl Contacts {
         else {
             return;
         };
-        let value = page.emails[index]
+        let email = page.emails[index]
             .input
             .read(cx)
             .buffer
             .text
             .trim()
             .to_owned();
-        if page.emails[index].committed == value {
+        if page.emails[index]
+            .refused
+            .as_ref()
+            .is_some_and(|refused| *refused == email)
+        {
             return;
         }
-        if value.is_empty() {
-            page.emails.remove(index);
-        } else {
-            page.emails[index].committed = value.into();
+        if page.emails[index].committed == email {
+            if email.is_empty() {
+                page.emails.remove(index);
+                cx.notify();
+            }
+            return;
         }
-        let emails = page.committed_emails();
-        self.write(Write::AdditionalEmails { id, emails }, cx);
+        let mut row = page.emails.remove(index);
+        let write = Self::save_email(page, &mut row, email.clone());
+        if !email.is_empty() {
+            row.input.update(cx, |input, cx| input.set_text(email, cx));
+            page.emails.insert(index, row);
+        }
+        self.write(write, cx);
         cx.notify();
     }
 
-    fn remove_email(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn remove_email(&mut self, input: EntityId, cx: &mut Context<Self>) {
         let Some(page) = self.person_page() else {
             return;
         };
-        if index >= page.emails.len() {
+        let Some(index) = page
+            .emails
+            .iter()
+            .position(|row| row.input.entity_id() == input)
+        else {
             return;
-        }
-        page.emails.remove(index);
-        let (id, emails) = (page.id.to_string(), page.committed_emails());
-        self.write(Write::AdditionalEmails { id, emails }, cx);
+        };
+        let mut row = page.emails.remove(index);
+        let write = Self::save_email(page, &mut row, String::new());
+        self.write(write, cx);
         cx.notify();
+    }
+
+    fn save_email(page: &mut PersonPage, row: &mut EmailRow, email: String) -> Write {
+        row.committed = email.clone().into();
+        row.refused = None;
+        row.saving += 1;
+        Write::AdditionalEmail {
+            id: page.id.to_string(),
+            row: row.input.entity_id().as_u64(),
+            email,
+            wanted: page
+                .emails
+                .iter()
+                .map(|row| row.committed.to_string())
+                .collect(),
+            rows: page.email_rows.clone(),
+        }
+    }
+
+    pub(super) fn email_answered(
+        &mut self,
+        id: &str,
+        row: u64,
+        rows: &Mutex<EmailRows>,
+        refused: bool,
+    ) {
+        let mut rows = rows.lock().unwrap();
+        if let Some(human) = Arc::make_mut(&mut self.data)
+            .humans
+            .iter_mut()
+            .find(|human| human.id == id)
+        {
+            let emails = human
+                .additional_emails
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            human.additional_emails = rows
+                .show_saved(&human.email, emails)
+                .into_iter()
+                .map(Into::into)
+                .collect();
+        }
+        if let Some(page) = self.person_page()
+            && let Some(email) = page
+                .emails
+                .iter_mut()
+                .find(|email| email.input.entity_id().as_u64() == row)
+        {
+            email.saving -= 1;
+            if refused && email.saving == 0 {
+                email.refused = Some(std::mem::take(&mut email.committed));
+                rows.forget(row);
+            }
+        }
     }
 
     fn add_email(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -557,7 +643,8 @@ impl Contacts {
                     .child(self.company(&human, colors, cx)),
             )
             .child(single(Field::Email, "Email"))
-            .children(page.emails.iter().enumerate().map(|(index, row)| {
+            .children(page.emails.iter().map(|row| {
+                let input = row.input.entity_id();
                 field_row(None, colors).child(
                     div()
                         .flex_1()
@@ -568,7 +655,7 @@ impl Contacts {
                         .child(input_box(row.input.clone()).min_w_0())
                         .child(
                             icon_button(
-                                SharedString::from(format!("remove-email-{index}")),
+                                SharedString::from(format!("remove-email-{input}")),
                                 "chat/XIcon.svg",
                                 14.,
                                 colors,
@@ -576,9 +663,13 @@ impl Contacts {
                             .a11y_button(remove_email.text)
                             .a11y_language(remove_email.locale)
                             .size(px(24.))
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.remove_email(index, cx)),
-                            ),
+                            .on_click(cx.listener(
+                                move |this, event: &gpui::ClickEvent, _, cx| {
+                                    if event.click_count() == 1 {
+                                        this.remove_email(input, cx);
+                                    }
+                                },
+                            )),
                         ),
                 )
             }))

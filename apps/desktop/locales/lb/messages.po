@@ -1530,6 +1530,10 @@ msgstr "D'Reuniounsnotize konnten net per E-Mail geschéckt ginn."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Den Export huet net geklappt. Kontrolléiert d'Exportplaz an den Astellungen a probéiert nach eng Kéier."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "De PDF konnt net erstallt ginn. Wielt Markdown a probéiert nach eng Kéier."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "D'Membere vum Aarbechtsberäich konnten net geluede ginn."
@@ -5015,6 +5019,17 @@ msgstr "Automatescht Derbäisetze stoppen"
 msgid "Stop listening"
 msgstr "Net méi nolauschteren"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Opnam stoppen"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Weider ophuelen"
+
 #: src/chat/components/input/index.tsx
 msgid "Stop response"
 msgstr "Äntwert stoppen"
@@ -6011,8 +6026,8 @@ msgstr "Verklengeren"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Eng Notiz, déi Dir verlooss hutt, gouf net gespäichert; maacht se nach eng Kéier op, fir et nei ze probéieren."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "E Participant huet d'Opnam refuséiert. Anarlog lauschtert net méi no."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "E Participant huet d'Opnam refuséiert. Anarlog huet d'Opnam gestoppt."
 
 msgid "Account refresh: {error}"
 msgstr "Aktualiséierung vum Kont: {error}"
@@ -9661,7 +9676,7 @@ msgstr "{0} Minutte virum Start"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog stoppt d'Opnam an {seconds} s."
 
 #: src/workspace/automations/view.rs

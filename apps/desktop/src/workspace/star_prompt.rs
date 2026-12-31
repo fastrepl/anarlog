@@ -197,7 +197,10 @@ impl WorkspaceView {
             return true;
         }
         if stops.len() == 1 {
-            return false;
+            return !self.page_covered(window, cx)
+                && self
+                    .library
+                    .update(cx, |library, cx| library.focus_header(window, cx));
         }
         if sidebar && !back && index == edge {
             window.focus_next(cx);

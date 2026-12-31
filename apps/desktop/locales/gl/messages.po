@@ -1530,6 +1530,10 @@ msgstr "Non se puideron enviar por correo as notas da reunión."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Non se puido exportar. Comproba a localización das exportacións en Configuración e téntao de novo."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Non se puido crear o PDF. Escolle Markdown e téntao de novo."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Non se puideron cargar os membros do espazo de traballo."
@@ -5015,6 +5019,17 @@ msgstr "Deixar de engadir automaticamente"
 msgid "Stop listening"
 msgstr "Deixar de escoitar"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Deixar de gravar"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Retomar a gravación"
+
 #: src/chat/components/input/index.tsx
 msgid "Stop response"
 msgstr "Deter a resposta"
@@ -6011,8 +6026,8 @@ msgstr "Afastar"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Unha nota da que saíches non se gardou; ábrea de novo para tentalo outra vez."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Un participante rexeitou a gravación. Anarlog deixou de escoitar."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Un participante rexeitou a gravación. Anarlog deixou de gravar."
 
 msgid "Account refresh: {error}"
 msgstr "Actualización da conta: {error}"
@@ -9661,8 +9676,8 @@ msgstr "{0} minutos antes do comezo"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog deixará de escoitar en {seconds} s."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog deixará de gravar en {seconds} s."
 
 #: src/workspace/automations/view.rs
 msgid "When to generate"

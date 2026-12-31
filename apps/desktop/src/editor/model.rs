@@ -74,6 +74,7 @@ struct InputRuleUndo {
     trigger_range: Range<usize>,
     trigger_text: String,
     stored_marks: Option<Vec<Value>>,
+    marks_chosen: bool,
     revision: u64,
 }
 
@@ -258,6 +259,40 @@ impl EditorModel {
         {
             self.history_bytes -= self.undo.pop_front().expect("nonempty history").bytes;
         }
+    }
+
+    pub fn blocks_appended_in(&self, document: &Document) -> Option<Sequence<NodeRef>> {
+        let (shown, stored) = (&self.document.root.children, &document.root.children);
+        let (before, appended) = stored.split(shown.len());
+        (0..shown.len())
+            .all(|index| {
+                matches!((shown.get(index), before.get(index)),
+                    (Some(shown), Some(stored)) if shown.value() == stored.value())
+            })
+            .then_some(appended)
+    }
+
+    pub fn append_to_every_version(&mut self, blocks: &Sequence<NodeRef>) {
+        let mut document = self.document.clone();
+        let mut append = |root: &mut NodeRef, selection: &mut Selection| {
+            document.root = root.clone();
+            let units = document.units();
+            for end in [&mut selection.anchor, &mut selection.head] {
+                if *end >= units {
+                    *end = document.normalize_caret(*end, true);
+                }
+            }
+            *root = root.with_children(root.children.concat(blocks));
+        };
+        append(&mut self.document.root, &mut self.selection);
+        for entry in self.undo.iter_mut().chain(&mut self.redo) {
+            append(&mut entry.before.root, &mut entry.before.selection);
+            append(&mut entry.after.root, &mut entry.after.selection);
+        }
+        self.last_mapping = None;
+        self.last_input_rule = None;
+        self.typing = None;
+        self.erased_composition = None;
     }
 
     pub fn select(&mut self, selection: Selection) {
@@ -565,6 +600,7 @@ impl EditorModel {
                 trigger_range: range.clone(),
                 trigger_text: text.to_owned(),
                 stored_marks,
+                marks_chosen: false,
                 revision: self.revision,
             });
         }
@@ -583,12 +619,12 @@ impl EditorModel {
             let before = model.checkpoint();
             model.document.root = rule.before.root;
             model.selection = rule.before.selection;
-            model.stored_marks = None;
-            if model.joins_code(rule.trigger_range.start)? {
-                model.stored_marks = rule.stored_marks;
-            }
+            let chosen = model.stored_marks.take();
+            model.stored_marks = rule.stored_marks;
             model.replace(rule.trigger_range, &rule.trigger_text)?;
-            model.stored_marks = None;
+            if rule.marks_chosen {
+                model.stored_marks = chosen;
+            }
             model.record(before, 4096);
             Ok(())
         })?;
@@ -633,21 +669,16 @@ impl EditorModel {
             }
         }
 
-        let mut offset = resolved.offset.saturating_sub(128);
-        let left = loop {
-            match split_inline(&resolved.node.children, offset) {
-                Ok((_, right)) => {
-                    let Ok((left, _)) = split_inline(&right, resolved.offset - offset) else {
-                        return None;
-                    };
-                    break left;
-                }
-                Err(_) if offset < resolved.offset => offset += 1,
-                Err(_) => return None,
+        let (left, tail_at_block_start) =
+            inline_before(&resolved.node.children, resolved.offset, 128)?;
+        let (mut masked_tail, mut unlinked_units) = mask_links_and_code(&left, typed_link);
+        if !text.starts_with(char::is_alphanumeric) {
+            let start = resolved.offset - left.units();
+            let before = word_before(&resolved.node.children, start, typed_link);
+            if mask_addresses(&mut masked_tail, &before.unwrap_or_default()) {
+                unlinked_units = 0;
             }
-        };
-        let tail_at_block_start = offset == 0;
-        let (masked_tail, unlinked_units) = mask_links_and_code(&left, typed_link);
+        }
         self.try_inline_input_rule(
             &range,
             &left,
@@ -1403,18 +1434,11 @@ impl EditorModel {
     }
 
     fn replace_shortcut(&mut self, range: Range<usize>, replacement: &str) -> EditResult<()> {
-        if !self.joins_code(range.start)? {
-            return self.replace(range, replacement);
-        }
-        self.stored_marks = Some(self.insertion_marks(range.end)?);
+        let marks = self.insertion_marks(range.end)?;
+        let stored_marks = self.stored_marks.replace(marks);
         let result = self.replace(range, replacement);
-        self.stored_marks = None;
+        self.stored_marks = stored_marks;
         result
-    }
-
-    fn joins_code(&self, position: usize) -> EditResult<bool> {
-        let marks = self.insertion_marks(position)?;
-        Ok(marks.iter().any(|mark| mark["type"] == "code"))
     }
 
     fn insertion_marks(&self, position: usize) -> EditResult<Vec<Value>> {
@@ -1700,6 +1724,9 @@ impl EditorModel {
                 .unwrap_or_default();
             toggle_marks(&mut marks, kind, None);
             self.stored_marks = Some(marks);
+            if let Some(rule) = &mut self.last_input_rule {
+                rule.marks_chosen = true;
+            }
             self.typing = None;
             return Ok(());
         }
@@ -3765,6 +3792,65 @@ fn mask_links_and_code(
     }
     masked.reverse();
     (masked.concat(), unlinked_units.unwrap_or(units))
+}
+
+fn inline_before(
+    children: &Sequence<NodeRef>,
+    offset: usize,
+    units: usize,
+) -> Option<(Sequence<NodeRef>, bool)> {
+    let through = split_inline(children, offset).ok()?.0;
+    (offset.saturating_sub(units)..=offset)
+        .find_map(|start| Some((split_inline(&through, start).ok()?.1, start == 0)))
+}
+
+fn word_before(
+    children: &Sequence<NodeRef>,
+    offset: usize,
+    typed_link: Option<&Value>,
+) -> Option<String> {
+    [128, 2048].into_iter().find_map(|units| {
+        let (left, at_block_start) = inline_before(children, offset, units)?;
+        let (text, _) = mask_links_and_code(&left, typed_link);
+        match text.rsplit_once(char::is_whitespace) {
+            Some((_, word)) => Some(word.to_owned()),
+            None => at_block_start.then_some(text),
+        }
+    })
+}
+
+fn mask_addresses(tail: &mut String, before: &str) -> bool {
+    const DELIMITERS: [char; 5] = ['*', '_', '~', '=', '`'];
+    let text = format!("{before}{tail}");
+    let mut rest = text.as_str();
+    let mut masked = String::with_capacity(text.len());
+    let mut after_address = false;
+    while let Some(address) = super::clipboard::address_run(rest) {
+        masked.push_str(&rest[..address.start]);
+        after_address = address.end == rest.len();
+        let mut kept = &rest[address.clone()];
+        if after_address {
+            kept = kept.trim_end_matches(DELIMITERS);
+            let mut in_word = false;
+            masked = masked
+                .chars()
+                .map(|c| {
+                    in_word = c.is_alphanumeric() || (in_word && c == '_');
+                    let in_address = DELIMITERS.contains(&c) && kept.contains(c);
+                    if in_address || (in_word && c == '_') {
+                        '\u{fffc}'
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+        }
+        masked.push_str(&"\u{fffc}".repeat(kept.len()));
+        rest = &rest[address.start + kept.len()..];
+    }
+    masked.push_str(rest);
+    *tail = masked.chars().skip(before.chars().count()).collect();
+    after_address
 }
 
 fn has_marks(children: &Sequence<NodeRef>, units: usize) -> bool {

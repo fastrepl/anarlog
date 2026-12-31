@@ -1714,6 +1714,10 @@ msgstr "Toplantı notları e-postayla gönderilemedi."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Dışa aktarılamadı. Ayarlar'dan dışa aktarma konumunu kontrol edip tekrar deneyin."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF oluşturulamadı. Markdown'ı seçip tekrar deneyin."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Çalışma alanı üyeleri yüklenemedi."
@@ -5334,6 +5338,17 @@ msgstr "Otomatik eklemeyi durdur"
 msgid "Stop listening"
 msgstr "Dinlemeyi durdur"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Kaydı durdur"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Kayda devam et"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Toplantı bittiğinde kaydı durdur"
@@ -8869,8 +8884,8 @@ msgstr "Başlamadan {0} dk önce"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog {seconds} saniye sonra dinlemeyi durduracak."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog {seconds} saniye sonra kaydı durduracak."
 
 #: src/meeting/config.rs
 msgid "{0} The audio is saved, so you can transcribe it after the meeting."
@@ -9165,8 +9180,8 @@ msgstr "Yaklaşan toplantı yok"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Çıktığınız bir not kaydedilmedi; yeniden denemek için notu tekrar açın."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Bir katılımcı kaydı reddetti. Anarlog dinlemeyi durdurdu."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Bir katılımcı kaydı reddetti. Anarlog kaydı durdurdu."
 
 msgid "Account refresh: {error}"
 msgstr "Hesap yenileme: {error}"

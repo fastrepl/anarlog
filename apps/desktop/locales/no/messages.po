@@ -1714,6 +1714,10 @@ msgstr "Kunne ikke sende møtenotatene på e-post."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Kunne ikke eksportere. Kontroller eksportplasseringen i Innstillinger, og prøv igjen."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Kunne ikke opprette PDF-filen. Velg Markdown, og prøv igjen."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Kunne ikke laste inn medlemmene i arbeidsområdet."
@@ -5286,6 +5290,17 @@ msgstr "Slutt å legge til automatisk"
 msgid "Stop listening"
 msgstr "Slutt å lytte"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Stopp opptaket"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Fortsett opptaket"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Stopp opptaket når møtet avsluttes"
@@ -7532,8 +7547,8 @@ msgstr "Et notat i denne delte mappen ligger for dypt i mappestrukturen til å i
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Et notat du gikk ut av, ble ikke lagret. Åpne det igjen for å prøve på nytt."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "En deltaker avslo opptaket. Anarlog har sluttet å lytte."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "En deltaker avslo opptaket. Anarlog har stoppet opptaket."
 
 #. Error or status message shown in Local settings.
 #: src/product/cloud/auth.rs
@@ -8879,8 +8894,8 @@ msgstr "Er møtet over?"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Om {seconds} sek. slutter Anarlog å lytte."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Om {seconds} sek. stopper Anarlog opptaket."
 
 #: src/product/providers.rs
 msgid "Disconnected {name} in Anarlog, but {name} didn't confirm the sign-out. You can remove Anarlog in {name} Settings."

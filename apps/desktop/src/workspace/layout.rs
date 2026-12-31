@@ -385,6 +385,9 @@ impl Render for WorkspaceView {
         if !(folders_column && expanded) && self.sidebar_focus.contains_focused(window, cx) {
             self.focus.focus(window, cx);
         }
+        if self.calendar_covered(window, cx) && self.calendar.read(cx).header_focused(window, cx) {
+            self.focus.focus(window, cx);
+        }
         let sidebar_width = f32::from(crate::zoom::sidebar_min_width(cx));
         let column_width = if column { sidebar_column_width(cx) } else { 0. };
         let column_shown = column_width * shown;

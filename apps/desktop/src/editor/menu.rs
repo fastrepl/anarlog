@@ -1,3 +1,5 @@
+use crate::i18n;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BlockCommand {
     Paragraph,
@@ -41,6 +43,21 @@ impl BlockCommand {
         }
     }
 
+    pub fn shortcut(self) -> Option<&'static str> {
+        match self {
+            Self::Heading(1) => Some("#"),
+            Self::Heading(2) => Some("##"),
+            Self::Heading(_) => Some("###"),
+            Self::BulletList => Some("-"),
+            Self::OrderedList => Some("1."),
+            Self::TaskList => Some("[]"),
+            Self::Quote => Some(">"),
+            Self::Code => Some("```"),
+            Self::Divider => Some("---"),
+            Self::Paragraph | Self::Table => None,
+        }
+    }
+
     fn keywords(self) -> &'static [&'static str] {
         match self {
             Self::Paragraph => &["text", "paragraph", "plain"],
@@ -76,12 +93,17 @@ pub struct SlashMenu {
 }
 
 impl SlashMenu {
-    pub fn items(&self) -> Vec<(BlockCommand, &'static str)> {
+    pub fn drawn(&self) -> bool {
+        !self.scroll.bounds().is_empty()
+    }
+
+    pub fn items(&self, locale: &str) -> Vec<(BlockCommand, &'static str)> {
         let query = self.query.to_ascii_lowercase();
         BlockCommand::ALL
             .into_iter()
             .filter(|(command, label)| {
                 label.to_ascii_lowercase().contains(&query)
+                    || i18n::label_contains(i18n::t_static(locale, label), &self.query, locale)
                     || command
                         .keywords()
                         .iter()
@@ -90,14 +112,11 @@ impl SlashMenu {
             .collect()
     }
 
-    pub fn step(&mut self, forward: bool) {
-        let len = self.items().len();
+    pub fn step(&mut self, forward: bool, locale: &str) {
+        let len = self.items(locale).len();
         if len > 0 {
             self.selected = (self.selected + if forward { 1 } else { len - 1 }) % len;
-            self.scroll.scroll_to_item(match self.selected {
-                0 => 0,
-                row => row + 1,
-            });
+            self.scroll.scroll_to_item(self.selected);
         }
     }
 }
@@ -197,7 +216,11 @@ mod tests {
             start: 0,
             scroll: Default::default(),
         };
-        let labels: Vec<_> = menu.items().into_iter().map(|(_, label)| label).collect();
+        let labels: Vec<_> = menu
+            .items("en")
+            .into_iter()
+            .map(|(_, label)| label)
+            .collect();
         assert_eq!(labels, ["Bullet List", "Numbered List", "Task List"]);
     }
 }

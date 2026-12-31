@@ -1114,7 +1114,16 @@ pub async fn move_contents(
                 transaction.rollback().await.map_err(failure)?;
                 return Err(failure(MEETINGS_CHANGED));
             }
-            transaction.commit().await.map_err(failure)?;
+            let expect = |after| {
+                if let Some(note) = &target_note {
+                    services.expect_move(&to, (&note.updated_at, &note.body), after);
+                }
+            };
+            expect(next_note.as_deref().map(|next| (now.as_str(), next)));
+            if let Err(error) = transaction.commit().await {
+                expect(None);
+                return Err(failure(error));
+            }
             Ok((transcripts, summaries, action_items))
         })?
         .receive()

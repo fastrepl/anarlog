@@ -1706,6 +1706,10 @@ msgstr "Кездесу жазбаларын электрондық поштам�
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Экспорттау мүмкін болмады. «Параметрлер» бөлімінде экспорт орнын тексеріп, қайталап көріңіз."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF жасау мүмкін болмады. Markdown пішімін таңдап, қайталап көріңіз."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Жұмыс кеңістігінің мүшелерін жүктеу мүмкін болмады."
@@ -5325,6 +5329,17 @@ msgstr "Автоматты түрде қосуды тоқтату"
 #: src/sidebar/timeline/item.tsx
 msgid "Stop listening"
 msgstr "Жазуды тоқтату"
+
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Жазуды тоқтату"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Жазуды жалғастыру"
 
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
@@ -9377,7 +9392,7 @@ msgstr "Басталуына {0} мин"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog {seconds} секундтан кейін жазуды тоқтатады."
 
 #: src/workspace/automations/view.rs
@@ -9679,7 +9694,7 @@ msgstr "Жұлдызша қою"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Сіз жауып кеткен жазба сақталмады; қайталау үшін оны қайта ашыңыз."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Бір қатысушы жазуға келіспеді. Anarlog жазуды тоқтатты."
 
 msgid "Account refresh: {error}"

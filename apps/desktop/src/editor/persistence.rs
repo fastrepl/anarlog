@@ -1,4 +1,5 @@
 use std::{
+    hash::{DefaultHasher, Hash, Hasher},
     sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
@@ -100,6 +101,7 @@ struct State {
     save_seq: u64,
     last_saved: Option<(u64, DocumentSnapshot)>,
     composing: bool,
+    moves: Vec<u64>,
     stopped: bool,
     waiters: Vec<FlushWaiter>,
 }
@@ -121,11 +123,47 @@ struct Shared {
     wake: Condvar,
 }
 
+fn fingerprint(written: (&str, &str)) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    written.hash(&mut hasher);
+    hasher.finish()
+}
+
+impl State {
+    fn move_index(&self, snapshot: &DocumentSnapshot) -> Option<usize> {
+        let written = fingerprint((&snapshot.updated_at, &snapshot.body));
+        let index = self
+            .moves
+            .iter()
+            .skip(1)
+            .position(|moved| *moved == written)?;
+        (self.moves[0] == fingerprint((&self.base.updated_at, &self.base.body)))
+            .then_some(index + 1)
+    }
+}
+
 impl DraftSource for Shared {
     fn has_unsaved_text(&self, session_id: &str) -> bool {
         let state = self.state.lock().expect("editor journal");
         state.base.session_id.0.as_ref() == session_id
             && (state.composing || !matches!(state.phase, JournalPhase::Clean))
+    }
+
+    fn expect_move(&self, session_id: &str, before: (&str, &str), after: Option<(&str, &str)>) {
+        let mut state = self.state.lock().expect("editor journal");
+        if state.base.session_id.0.as_ref() != session_id {
+            return;
+        }
+        let from = fingerprint(before);
+        if (&*state.base.updated_at, &*state.base.body) == before {
+            state.moves = vec![from];
+        } else {
+            let known = state.moves.iter().position(|written| *written == from);
+            state.moves.truncate(known.map_or(0, |index| index + 1));
+        }
+        if !state.moves.is_empty() {
+            state.moves.extend(after.map(fingerprint));
+        }
     }
 }
 
@@ -146,6 +184,7 @@ impl SaveJournal {
                 save_seq: 0,
                 last_saved: None,
                 composing: false,
+                moves: Vec::new(),
                 stopped: false,
                 waiters: Vec::new(),
             }),
@@ -393,6 +432,25 @@ impl SaveJournal {
             .expect("editor journal")
             .last_saved
             .clone()
+    }
+
+    pub fn wrote_move(&self, snapshot: &DocumentSnapshot) -> bool {
+        let state = self.shared.state.lock().expect("editor journal");
+        state.move_index(snapshot).is_some()
+    }
+
+    pub fn adopt_move(&self, snapshot: DocumentSnapshot, revision: u64) -> bool {
+        let mut state = self.shared.state.lock().expect("editor journal");
+        let Some(index) = state.move_index(&snapshot) else {
+            return false;
+        };
+        if !matches!(state.phase, JournalPhase::Clean) || !snapshot.is_newer_than(&state.base) {
+            return false;
+        }
+        state.moves.drain(..index);
+        state.base = snapshot;
+        state.acknowledged = revision;
+        true
     }
 
     pub fn rebase_if_clean(&self, base: DocumentSnapshot) -> RebaseOutcome {
@@ -761,6 +819,42 @@ mod tests {
     use super::*;
     use desktop_runtime::{CancellationToken, Profile};
     use futures::StreamExt;
+
+    #[test]
+    fn a_recorded_move_answers_only_for_the_saved_text_it_started_from() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("editor.db"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let session = block_on(runtime.create_note("fixture".into()).unwrap().receive()).unwrap();
+        let base = session.note.unwrap();
+        let (journal, _events) =
+            block_on(SaveJournal::start(runtime.clone(), base.clone())).unwrap();
+        let mut moved = base.clone();
+        moved.updated_at = "2099-01-01T00:00:00.000Z".into();
+        let expect = |after: Option<(&str, &str)>| {
+            let before = (&*base.updated_at, &*base.body);
+            journal
+                .shared
+                .expect_move(&base.session_id.0, before, after);
+        };
+
+        expect(Some((&moved.updated_at, &moved.body)));
+        assert!(journal.wrote_move(&moved));
+        expect(None);
+        assert!(!journal.wrote_move(&moved), "the move was not committed");
+
+        expect(Some((&moved.updated_at, &moved.body)));
+        let text = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"typed"}]}]}"#;
+        journal.publish(1, Document::parse(text.into()).unwrap());
+        block_on(journal.flush(1)).unwrap().unwrap();
+        assert!(!journal.wrote_move(&moved), "the note was saved since");
+        assert!(!journal.adopt_move(moved, 1));
+        drop(journal);
+        block_on(runtime.shutdown()).unwrap();
+    }
 
     #[test]
     fn flush_persists_latest_real_document_and_reopen() {

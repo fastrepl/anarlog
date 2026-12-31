@@ -1706,6 +1706,10 @@ msgstr "Не ўдалося адправіць нататкі сустрэчы �
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Не ўдалося экспартаваць. Праверце месца экспарту ў наладах і паспрабуйце зноў."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Не ўдалося стварыць PDF. Выберыце Markdown і паспрабуйце зноў."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Не ўдалося загрузіць удзельнікаў працоўнай прасторы."
@@ -5325,6 +5329,17 @@ msgstr "Спыніць аўтададаванне"
 #: src/sidebar/timeline/item.tsx
 msgid "Stop listening"
 msgstr "Перастаць слухаць"
+
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Спыніць запіс"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Узнавіць запіс"
 
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
@@ -8957,8 +8972,8 @@ msgid "{0} minutes before start"
 msgstr "За {0} хв да пачатку"
 
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog перастане слухаць праз {seconds} с."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog спыніць запіс праз {seconds} с."
 
 #: src/workspace/automations/view.rs
 msgid "When to generate"
@@ -9223,8 +9238,8 @@ msgstr "Паставіць зорку на GitHub"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Нататка, якую вы закрылі, не захавана; адкрыйце яе зноў, каб паўтарыць спробу."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Удзельнік адмовіўся ад запісу. Anarlog перастаў слухаць."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Удзельнік адмовіўся ад запісу. Anarlog спыніў запіс."
 
 msgid "Account refresh: {error}"
 msgstr "Абнаўленне ўліковага запісу: {error}"

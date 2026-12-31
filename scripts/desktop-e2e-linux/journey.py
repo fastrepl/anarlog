@@ -301,7 +301,7 @@ class Journey:
             with self.step("title the recording note and reopen it from Home"):
                 self.driver.type_into("text_field[name='Session title']", TITLE)
                 self.go_home()
-                self.driver.wait("list[name='Timeline'] button[name='Stop listening']")
+                self.driver.wait("list[name='Timeline'] button[name='Stop recording']")
                 self.driver.press(f"list[name='Timeline'] button[name^='{TITLE}']")
                 self.driver.wait("text_field[name='Session title']")
 

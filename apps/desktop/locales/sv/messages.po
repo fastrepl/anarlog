@@ -1678,6 +1678,10 @@ msgstr "Det gick inte att mejla mötesanteckningarna."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Det gick inte att exportera. Kontrollera exportplatsen i Inställningar och försök igen."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Det gick inte att skapa PDF-filen. Välj Markdown och försök igen."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Det gick inte att läsa in arbetsytans medlemmar."
@@ -5282,6 +5286,17 @@ msgstr "Sluta lägga till automatiskt"
 msgid "Stop listening"
 msgstr "Sluta lyssna"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Sluta spela in"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Fortsätt spela in"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Stoppa inspelningen när mötet slutar"
@@ -7186,8 +7201,8 @@ msgstr "En anteckning i den här delade mappen ligger för djupt för att import
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "En anteckning som du lämnade sparades inte. Öppna den igen för att försöka på nytt."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "En deltagare tackade nej till inspelning. Anarlog slutade lyssna."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "En deltagare tackade nej till inspelning. Anarlog slutade spela in."
 
 #: src/product/cloud/auth.rs
 #: src/product/cloud/device_approval_view.rs
@@ -8397,8 +8412,8 @@ msgstr "Är mötet slut?"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Om {seconds} sek. slutar Anarlog lyssna."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Om {seconds} sek. slutar Anarlog spela in."
 
 #: src/product/providers.rs
 msgid "Disconnected {name} in Anarlog, but {name} didn't confirm the sign-out. You can remove Anarlog in {name} Settings."

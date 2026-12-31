@@ -1714,6 +1714,10 @@ msgstr "N'eus ket bet gallet kas notennoù an emvod dre bostel."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "N'eus ket bet gallet ezporzhiañ. Gwiriit al lec'h ezporzhiañ en Arventennoù hag esaeit adarre."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "N'eus ket bet gallet krouiñ ar PDF. Dibabit Markdown hag esaeit adarre."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "N'eus ket bet gallet kargañ izili an takad labour."
@@ -3097,7 +3101,7 @@ msgstr "Rollañ an traoù d'ober."
 
 #: src/settings/dictation.tsx
 msgid "Listening…"
-msgstr "Oc'h enrollañ…"
+msgstr "O selaou…"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Little steps worth keeping. Collect them at your own pace."
@@ -5334,6 +5338,17 @@ msgstr "Paouez da ouzhpennañ ent emgefre"
 msgid "Stop listening"
 msgstr "Paouez da enrollañ"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Paouez da enrollañ"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Adkregiñ da enrollañ"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Paouez da enrollañ pa vo echu an emvod"
@@ -7563,7 +7578,7 @@ msgstr "Hag echu eo hoc'h emvod?"
 msgid "Recording started, but Anarlog could not post the meeting chat disclosure."
 msgstr "Kroget eo an enrolladenn, met n'en deus ket gallet Anarlog embann ar c'hemenn enrollañ e flap an emvod."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Nac'het eo bet an enrollañ gant ur perzhiad. Paouezet en deus Anarlog da enrollañ."
 
 #: src/application/meeting_schedule.rs
@@ -9139,7 +9154,7 @@ msgstr "{0} munutenn en a-raok"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Paouez a raio Anarlog da enrollañ a-benn {seconds} eilenn."
 
 #: src/workspace/automations/view.rs

@@ -1706,6 +1706,10 @@ msgstr "Doedd dim modd anfon nodiadau'r cyfarfod drwy e-bost."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Doedd dim modd allforio. Gwiriwch y lleoliad allforio yn y Gosodiadau a rhowch gynnig arall arni."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Doedd dim modd creu'r PDF. Dewiswch Markdown a rhowch gynnig arall arni."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Doedd dim modd llwytho aelodau'r man gwaith."
@@ -3089,7 +3093,7 @@ msgstr "Rhestru'r pwyntiau gweithredu."
 
 #: src/settings/dictation.tsx
 msgid "Listening…"
-msgstr "Yn recordio…"
+msgstr "Yn gwrando…"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Little steps worth keeping. Collect them at your own pace."
@@ -5325,6 +5329,17 @@ msgstr "Stopio ychwanegu'n awtomatig"
 #: src/sidebar/timeline/item.tsx
 msgid "Stop listening"
 msgstr "Stopio recordio"
+
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Stopio recordio"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Ailddechrau recordio"
 
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
@@ -7632,7 +7647,7 @@ msgid "Recording started, but Anarlog could not post the meeting chat disclosure
 msgstr "Dechreuodd y recordio, ond doedd dim modd i Anarlog bostio'r hysbysiad recordio yn sgwrs y cyfarfod."
 
 #: src/meeting/schedule/capture.rs
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Gwrthododd cyfranogwr gael ei recordio. Rhoddodd Anarlog y gorau i recordio."
 
 #: src/application/meeting_schedule.rs
@@ -9217,7 +9232,7 @@ msgstr "{0} munud cyn y dechrau"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Bydd Anarlog yn stopio recordio mewn {seconds} eiliad."
 
 #: src/workspace/automations/view.rs

@@ -1706,6 +1706,10 @@ msgstr "In-noti tal-laqgħa ma setgħux jintbagħtu bl-email."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "L-esportazzjoni falliet. Iċċekkja l-post tal-esportazzjoni fl-Issettjar u erġa' pprova."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Il-PDF ma setax jinħoloq. Agħżel Markdown u erġa' pprova."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Il-membri tal-ispazju tax-xogħol ma setgħux jitgħabbew."
@@ -5326,6 +5330,17 @@ msgstr "Waqqaf iż-żieda awtomatika"
 msgid "Stop listening"
 msgstr "Ieqaf isma'"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Waqqaf ir-reġistrazzjoni"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Kompli r-reġistrazzjoni"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Waqqaf ir-reġistrazzjoni meta tispiċċa l-laqgħa"
@@ -6450,8 +6465,8 @@ msgstr "Nota f'dan il-folder maqsum tinsab fil-fond wisq fis-sottofolders biex t
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Nota li tlaqt minnha ma ġietx issejvjata; erġa' iftaħha biex terġa' tipprova."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Parteċipant irrifjuta r-reġistrazzjoni. Anarlog waqaf jisma'."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Parteċipant irrifjuta r-reġistrazzjoni. Anarlog waqaf jirreġistra."
 
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
@@ -11673,7 +11688,7 @@ msgstr "Minuti qabel il-bidu: {0}"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog jieqaf jirreġistra fi {seconds} s."
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.

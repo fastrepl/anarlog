@@ -1706,6 +1706,10 @@ msgstr "Impossible de mandar las nòtas de la reünion per corrièl."
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Impossible d'exportar. Verificatz l'emplaçament d'exportacion dins los Paramètres e tornatz ensajar."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Impossible de crear lo PDF. Causissètz Markdown e tornatz ensajar."
+
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
 msgstr "Impossible de cargar los membres de l'espaci de trabalh."
@@ -5326,6 +5330,17 @@ msgstr "Arrestar l'apondon automatic"
 msgid "Stop listening"
 msgstr "Arrestar l'escota"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Arrestar l'enregistrament"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Reprene l'enregistrament"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Arrestar l'enregistrament quand la reünion s'acaba"
@@ -6450,8 +6465,8 @@ msgstr "Una nòta d'aqueste dossièr partejat es tròp prigondament imbricada pe
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Una nòta qu'avètz quitada es pas estada salvada ; tornatz la dobrir per tornar ensajar."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Un participant a refusat l'enregistrament. Anarlog a arrestat d'escotar."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Un participant a refusat l'enregistrament. Anarlog a arrestat d'enregistrar."
 
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
@@ -11673,8 +11688,8 @@ msgstr "{0} minutas abans la debuta"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog arrestarà d'escotar dins {seconds} s."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog arrestarà d'enregistrar dins {seconds} s."
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "{agent} was not found on this machine."

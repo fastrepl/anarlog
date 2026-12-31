@@ -177,7 +177,7 @@ impl NotificationLabels {
                 .collect(),
             begins_in: "Begins in {time}".into(),
             stop_listening_in_seconds: (0..=30)
-                .map(|seconds| format!("Anarlog will stop listening in {seconds} seconds."))
+                .map(|seconds| format!("Anarlog will stop recording in {seconds} seconds."))
                 .collect(),
         }
     }
