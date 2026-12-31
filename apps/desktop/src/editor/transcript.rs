@@ -97,6 +97,7 @@ pub struct TranscriptView {
     selected: HashSet<String>,
     anchor: Option<String>,
     row_press: Option<Point<Pixels>>,
+    merge_press: Option<Point<Pixels>>,
     order: Vec<String>,
     text_selection: TextSelection,
     word_layouts: HashMap<SharedString, SegmentWords>,
@@ -331,6 +332,7 @@ impl TranscriptView {
             selected: HashSet::new(),
             anchor: None,
             row_press: None,
+            merge_press: None,
             order: Vec::new(),
             text_selection: TextSelection::new().with_separator("\n\n"),
             word_layouts: HashMap::new(),
@@ -2076,16 +2078,19 @@ fn merge_target<'a>(
         .then_some((first, target))
 }
 
-fn forget_row_press_outside(view: Entity<TranscriptView>) -> impl IntoElement {
+fn forget_row_press_outside(
+    view: Entity<TranscriptView>,
+    press: fn(&mut TranscriptView) -> &mut Option<Point<Pixels>>,
+) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| {},
-        move |delete, (), window, cx| {
+        move |button, (), window, cx| {
             view.update(cx, |view, _| {
-                view.row_press = view.row_press.filter(|press| delete.contains(press));
+                press(view).take_if(|press| !button.contains(press));
             });
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                if phase == gpui::DispatchPhase::Capture && !delete.contains(&event.position) {
-                    view.update(cx, |view, _| view.row_press = None);
+                if phase == gpui::DispatchPhase::Capture && !button.contains(&event.position) {
+                    view.update(cx, |view, _| *press(view) = None);
                 }
             });
         },
@@ -2321,14 +2326,23 @@ impl TranscriptView {
             )
             .child(
                 action("transcript-selection-merge")
+                    .debug_selector(|| "transcript-selection-merge".into())
                     .child(icon("editor/GitMergeIcon.svg", colors.foreground))
                     .child(crate::i18n::t("Merge", cx))
+                    .child(forget_row_press_outside(cx.entity(), |view| {
+                        &mut view.merge_press
+                    }))
                     .when_else(
                         can_merge,
                         |button| {
                             button
                                 .cursor_pointer()
                                 .hover(move |style| style.bg(colors.accent))
+                                .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                                    if this.merge_press.is_some() {
+                                        cx.stop_propagation();
+                                    }
+                                }))
                                 .on_click(cx.listener(|this, _, _, cx| this.merge_selected(cx)))
                         },
                         |button| button.opacity(0.5),
@@ -2341,7 +2355,9 @@ impl TranscriptView {
                         .text_color(colors.alert_foreground)
                         .child(icon("editor/TrashIcon.svg", colors.alert_foreground))
                         .child(crate::i18n::t("Delete", cx))
-                        .child(forget_row_press_outside(cx.entity()))
+                        .child(forget_row_press_outside(cx.entity(), |view| {
+                            &mut view.row_press
+                        }))
                         .when_else(
                             busy,
                             |button| button.opacity(0.5),
@@ -3734,6 +3750,7 @@ impl TranscriptView {
         );
         self.anchor = Some(id.to_owned());
         self.row_press = Some(event.position);
+        self.merge_press = Some(event.position);
         cx.stop_propagation();
         cx.notify();
     }
@@ -4742,6 +4759,76 @@ mod tests {
         cx.simulate_mouse_move(blank, None, gpui::Modifiers::none());
         click(blank, 1, cx);
         assert!(!stored_words(&runtime).contains("Hello"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_shift_double_click_keeps_both_speakers_when_merge_opens_under_the_pointer(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_directory, runtime, view, cx, _) = editing(cx);
+        sql(
+            &runtime,
+            r#"UPDATE transcripts SET content_revision = content_revision + 1,
+              words_json = '[{"id":"a","text":"Hello","start_ms":0,"end_ms":200,"channel":1},
+                {"id":"b","text":"Later","start_ms":2000,"end_ms":2200,"channel":1}]',
+              speaker_hints_json = '[
+                {"id":"a:provider_speaker_index","word_id":"a","type":"provider_speaker_index","value":"{\"channel\":1,\"speaker_index\":0}"},
+                {"id":"b:provider_speaker_index","word_id":"b","type":"provider_speaker_index","value":"{\"channel\":1,\"speaker_index\":1}"}]'"#,
+        );
+        let stored = || {
+            let row = sql(
+                &runtime,
+                "SELECT words_json, speaker_hints_json FROM transcripts WHERE id = 't'",
+            );
+            ["words_json", "speaker_hints_json"].map(|column| {
+                serde_json::from_str::<serde_json::Value>(row[0][column].as_str().unwrap()).unwrap()
+            })
+        };
+        let click = |position, modifiers, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_mouse_move(position, None, modifiers);
+            cx.simulate_click(position, modifiers);
+            settle(cx, &|_| true);
+        };
+        let shift = gpui::Modifiers::shift();
+        let none = gpui::Modifiers::none();
+        cx.simulate_resize(gpui::size(px(640.), px(480.)));
+        settle(cx, &|cx| cx.debug_bounds("transcript-segment-1").is_some());
+        let circle = |row: &'static str, cx: &mut gpui::VisualTestContext| {
+            cx.debug_bounds(row).unwrap().origin + gpui::point(px(12.), px(12.))
+        };
+        let first = circle("transcript-segment-0", cx);
+        click(first, none, cx);
+        let merge = cx.debug_bounds("transcript-selection-merge").unwrap();
+        let second = circle("transcript-segment-1", cx);
+        cx.simulate_resize(gpui::size(
+            px(640.),
+            px(480.) - (merge.center().y - second.y),
+        ));
+        settle(cx, &|_| true);
+        let merge = cx.debug_bounds("transcript-selection-merge").unwrap();
+        let blank = gpui::point(merge.center().x, circle("transcript-segment-1", cx).y);
+        assert!(merge.contains(&blank));
+        click(first, none, cx);
+        view.read_with(cx, |view, _| assert!(view.selected.is_empty()));
+
+        let before = stored();
+        for _ in 0..3 {
+            click(blank, shift, cx);
+            view.read_with(cx, |view, _| assert_eq!(view.selected.len(), 2));
+        }
+        futures::executor::block_on(runtime.submit(|_| async { Ok(()) }).unwrap().receive())
+            .unwrap();
+        assert_eq!(stored(), before);
+
+        cx.simulate_mouse_move(first, None, none);
+        click(blank, none, cx);
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.selected.is_empty())
+        });
+        let after = stored();
+        assert_eq!(after[0], before[0]);
+        assert_ne!(after[1], before[1]);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
