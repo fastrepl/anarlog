@@ -463,6 +463,99 @@ mod tests {
     }
 
     #[test]
+    fn a_nested_row_made_a_task_keeps_its_indent_and_the_rows_below_it() {
+        let mut editor = crate::editor::model::EditorModel::new(
+            document("- Top\n    - First\n    - Second\n    - Third").unwrap(),
+        );
+        let row = (0..editor.document.units())
+            .find(|&position| {
+                editor.document.resolve(position).is_ok_and(|row| {
+                    crate::editor::document::inline_text(&row.node.children) == "Second"
+                })
+            })
+            .unwrap();
+        editor.select(crate::editor::model::Selection::caret(row));
+        editor.set_list("taskList").unwrap();
+        assert_eq!(
+            text(&editor.document.root.value()),
+            "- Top\n    - First\n    - [ ] Second\n    - Third"
+        );
+    }
+
+    #[test]
+    fn typing_a_task_on_a_nested_row_keeps_its_indent_and_the_rows_below_it() {
+        for (source, row, expected) in [
+            (
+                "- Top\n    - First\n    - Second\n    - Third",
+                "Second",
+                "- Top\n    - First\n    - [ ] Second\n    - Third",
+            ),
+            (
+                "- Top\n    - [x] Done\n    - Next\n    1. After",
+                "Next",
+                "- Top\n    - [x] Done\n    - [ ] Next\n    1. After",
+            ),
+        ] {
+            let mut editor = crate::editor::model::EditorModel::new(document(source).unwrap());
+            let start = (0..editor.document.units())
+                .filter_map(|position| editor.document.resolve(position).ok())
+                .find(|found| crate::editor::document::inline_text(&found.node.children) == row)
+                .unwrap()
+                .start;
+            editor.select(crate::editor::model::Selection::caret(start));
+            for key in ["[", "]", " "] {
+                let caret = editor.selection.head;
+                editor.type_text(caret..caret, key).unwrap();
+            }
+            assert_eq!(text(&editor.document.root.value()), expected);
+        }
+    }
+
+    #[test]
+    fn converting_a_row_keeps_the_saved_indent_of_the_lists_beside_it() {
+        use crate::editor::model::{EditorModel, Selection};
+
+        for (kind, source, expected) in [
+            (
+                "taskList",
+                "- Top\n  - Row\n   - [x] Done",
+                "- Top\n  - [ ] Row\n   - [x] Done",
+            ),
+            (
+                "taskList",
+                "- Top\n    - Row\n   - [ ] Keep",
+                "- Top\n    - [ ] Row\n   - [ ] Keep",
+            ),
+            (
+                "bulletList",
+                "- Top\n    - First\n   1. Row\n  - Third",
+                "- Top\n    - First\n   - Row\n  - Third",
+            ),
+            (
+                "orderedList",
+                "- Top\n  1. First\n   - Row\n    3. Third",
+                "- Top\n  1. First\n   2. Row\n    3. Third",
+            ),
+            (
+                "orderedList",
+                "- Top\n    1. First\n    - Row\n    3. Third",
+                "- Top\n    1. First\n    2. Row\n    3. Third",
+            ),
+        ] {
+            let mut editor = EditorModel::new(document(source).unwrap());
+            let row = (0..editor.document.units())
+                .filter_map(|position| editor.document.resolve(position).ok())
+                .find(|row| crate::editor::document::inline_text(&row.node.children) == "Row")
+                .unwrap();
+            editor.select(Selection::caret(row.start));
+            editor.set_list(kind).unwrap();
+            let saved = text(&editor.document.root.value());
+            assert_eq!(saved, expected);
+            assert_eq!(text(&value(&saved)), expected);
+        }
+    }
+
+    #[test]
     fn a_typed_highlight_saves_as_typed_and_reopens_highlighted() {
         let mut editor =
             crate::editor::model::EditorModel::new(document("Ask for ==note=").unwrap());

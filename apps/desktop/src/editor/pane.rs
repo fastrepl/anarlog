@@ -3496,11 +3496,11 @@ impl EditorPane {
 
     fn apply_command(model: &mut EditorModel, command: BlockCommand) -> EditResult<()> {
         match command {
-            BlockCommand::Paragraph => model.set_block("paragraph", None),
+            BlockCommand::Paragraph => model.set_text(),
             BlockCommand::Heading(level) => model.set_block("heading", Some(level)),
-            BlockCommand::BulletList => model.wrap_block("bulletList"),
-            BlockCommand::OrderedList => model.wrap_block("orderedList"),
-            BlockCommand::TaskList => model.wrap_block("taskList"),
+            BlockCommand::BulletList => model.set_list("bulletList"),
+            BlockCommand::OrderedList => model.set_list("orderedList"),
+            BlockCommand::TaskList => model.set_list("taskList"),
             BlockCommand::Table => model.insert_table(),
             BlockCommand::Quote => model.wrap_block("blockquote"),
             BlockCommand::Code => model.set_block("codeBlock", None),

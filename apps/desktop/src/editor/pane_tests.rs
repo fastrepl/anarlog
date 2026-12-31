@@ -7427,6 +7427,54 @@ fn a_move_refuses_a_note_whose_text_is_not_saved_yet(cx: &mut TestAppContext) {
     assert_eq!(approve_move(cx), "moved", "saved");
 }
 
+#[gpui::test]
+fn slash_lists_convert_the_current_row_instead_of_failing_or_nesting(cx: &mut TestAppContext) {
+    let heading =
+        json!({"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Plan "}]});
+    let list = |kind: &str, content: Vec<Value>| json!({"type":kind,"content":[{"type":"listItem","content":content}]});
+    let nested = list("bulletList", vec![paragraph("nested")]);
+    let (fixture, cx) = fixture(
+        cx,
+        vec![
+            paragraph("above"),
+            heading,
+            list("bulletList", vec![paragraph("Row "), nested.clone()]),
+        ],
+    );
+    let editor = fixture.editor.clone();
+    let slash = |text: &str, path: &[usize], cx: &mut VisualTestContext| {
+        editor.update(cx, |editor, cx| {
+            let model = editor.model.as_mut().unwrap();
+            let end = model.document.position_at_path(path).unwrap()
+                + 1
+                + model.document.node(path).unwrap().children.units();
+            model.select(super::model::Selection::caret(end));
+            editor.replace_text(None, text, cx);
+            editor.slash_commit(cx);
+        });
+        body(&editor, cx)["content"].clone()
+    };
+    let converted = list("bulletList", vec![paragraph("Plan ")]);
+    assert_eq!(
+        slash("/bullet", &[1], cx),
+        json!([
+            paragraph("above"),
+            converted,
+            list("bulletList", vec![paragraph("Row "), nested.clone()])
+        ])
+    );
+    let after = json!([
+        paragraph("above"),
+        converted,
+        list("orderedList", vec![paragraph("Row "), nested])
+    ]);
+    assert_eq!(slash("/numbered", &[2, 0, 0], cx), after);
+    assert_eq!(slash("/numbered", &[2, 0, 0], cx), after);
+    block_on(editor.update(cx, |editor, _| editor.flush()))
+        .unwrap()
+        .unwrap();
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn note_menu_labels_are_not_cut_off_above_or_below() {
@@ -7551,9 +7599,12 @@ fn a_locked_note_offers_no_slash_commands(cx: &mut TestAppContext) {
 fn a_refused_slash_command_still_saves_the_composed_text(cx: &mut TestAppContext) {
     use gpui::EntityInputHandler;
 
-    let heading = json!({"type": "heading", "attrs": {"level": 2},
-        "content": [{"type": "text", "text": "Plan /"}]});
-    let (fixture, cx) = fixture(cx, vec![heading]);
+    let list = |text| {
+        json!({"type": "bulletList", "content": [
+            {"type": "listItem", "content": [paragraph(text)]}
+        ]})
+    };
+    let (fixture, cx) = fixture(cx, vec![list("Plan /")]);
     let editor = fixture.editor.clone();
     block_on(editor.update(cx, |editor, _| editor.flush()))
         .unwrap()
@@ -7564,7 +7615,7 @@ fn a_refused_slash_command_still_saves_the_composed_text(cx: &mut TestAppContext
     caret_to_start(&editor, cx);
     cx.simulate_keystrokes("end");
     editor.update_in(cx, |editor, window, cx| {
-        editor.replace_and_mark_text_in_range(None, "bul", None, window, cx)
+        editor.replace_and_mark_text_in_range(None, "head", None, window, cx)
     });
     frame(cx);
     editor.update(cx, |editor, cx| {
@@ -7572,7 +7623,7 @@ fn a_refused_slash_command_still_saves_the_composed_text(cx: &mut TestAppContext
         editor.slash_commit(cx);
         assert!(!editor.journal.as_ref().unwrap().is_clean());
     });
-    assert_eq!(texts(&editor, cx), ["Plan /bul"]);
+    assert_eq!(body(&editor, cx)["content"], json!([list("Plan /head")]));
 }
 
 #[gpui::test]
