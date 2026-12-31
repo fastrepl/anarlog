@@ -129,6 +129,8 @@ pub fn load_events(
     runtime.read(cancel, move |services| async move {
         let now = Utc::now();
         let horizon = now + TimeDelta::days(5);
+        let clock_change = TimeDelta::hours(2);
+        let sure = now + TimeDelta::days(3) - clock_change;
         let day_before = (horizon - TimeDelta::days(1)).to_rfc3339();
         let bounds = [today.to_string(), horizon.to_rfc3339()].map(Value::from);
         let lasting = |event: &TimelineEvent| {
@@ -163,7 +165,7 @@ pub fn load_events(
                     .chain(meetings.map(|event| event.start))
                     .min();
                 let found = meeting.is_some_and(|meeting| {
-                    meeting < now + TimeDelta::days(3)
+                    meeting < sure
                         || page
                             .last()
                             .is_some_and(|event| event.start > meeting + TimeDelta::days(2))
@@ -194,7 +196,7 @@ pub fn load_events(
                 && if event.all_day {
                     event.start.date_naive() < last
                 } else {
-                    event.start < now + TimeDelta::days(3)
+                    event.start < sure
                 }
         });
         if !soon {
