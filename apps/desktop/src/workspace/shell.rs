@@ -152,7 +152,7 @@ pub struct WorkspaceView {
     cancellation: CancellationToken,
     watch_cancel: CancellationToken,
     events_cancel: CancellationToken,
-    events_loaded: Option<std::time::Instant>,
+    events_loaded: Option<chrono::DateTime<chrono::Utc>>,
     events_watch: Option<(CancellationToken, chrono::NaiveDate)>,
     creating: Option<SessionId>,
     ready: bool,
@@ -1486,7 +1486,7 @@ impl WorkspaceView {
             return Task::ready(false);
         }
         std::mem::replace(&mut self.events_cancel, cancel).cancel();
-        self.events_loaded = Some(std::time::Instant::now());
+        self.events_loaded = Some(chrono::Utc::now());
         cx.spawn(async move |this, cx| {
             let result = match reply {
                 Ok(reply) => reply.receive().await,
@@ -1578,7 +1578,7 @@ impl WorkspaceView {
                 let Ok(delay) = this.update(cx, |this, cx| {
                     this.follow_events_date(cx);
                     if this.events_loaded.is_some_and(|loaded| {
-                        loaded.elapsed() > std::time::Duration::from_secs(1800)
+                        chrono::Utc::now() - loaded > chrono::TimeDelta::minutes(30)
                     }) {
                         this.reload_events(cx).detach();
                     }

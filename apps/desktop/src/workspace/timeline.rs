@@ -19,6 +19,7 @@ use serde_json::Value;
 use super::mutations::failure;
 
 pub(super) const UPCOMING_DAYS: u64 = 4;
+const WINDOW_PAGE: usize = 200;
 const LATER_PAGE: usize = 20;
 
 macro_rules! event_filter {
@@ -78,8 +79,8 @@ macro_rules! event_query {
 }
 
 const EVENT_QUERY: &str = event_query!(
-    "AND julianday(e.started_at) < julianday(?2)
-    ORDER BY e.started_at, e.id LIMIT 200"
+    "AND julianday(e.started_at) < julianday(?2) AND (e.started_at, e.id) > (?3, ?4)
+    ORDER BY e.started_at, e.id LIMIT ?5"
 );
 
 const LATER_QUERY: &str = event_query!(
@@ -126,41 +127,53 @@ pub fn load_events(
     today: NaiveDate,
 ) -> Result<Reply<EventWindow>> {
     runtime.read(cancel, move |services| async move {
-        let horizon = Utc::now() + TimeDelta::days(5);
-        let bounds = vec![
-            Value::from(today.to_string()),
-            Value::from(horizon.to_rfc3339()),
-        ];
-        let (rows, mut events) = read_events(&services, EVENT_QUERY, bounds.clone()).await?;
-        let connected = rows
-            .first()
-            .and_then(|row| row.get("connected"))
-            .and_then(Value::as_i64)
-            == Some(1);
-        let mut after = connected.then(|| {
-            let day_before = horizon - TimeDelta::days(1);
-            [Value::from(day_before.to_rfc3339()), Value::from("")]
-        });
+        let now = Utc::now();
+        let horizon = now + TimeDelta::days(5);
+        let day_before = (horizon - TimeDelta::days(1)).to_rfc3339();
+        let bounds = [today.to_string(), horizon.to_rfc3339()].map(Value::from);
+        let mut events = Vec::new();
+        let mut connected = true;
         let mut meeting: Option<DateTime<Utc>> = None;
-        while let Some(start) = after.take() {
-            let mut params = bounds.clone();
-            params.extend(start);
-            params.push(LATER_PAGE.into());
-            let (rows, later) = read_events(&services, LATER_QUERY, params).await?;
-            let meetings = later.iter().filter(|event| event.meeting);
-            meeting = meeting
-                .into_iter()
-                .chain(meetings.map(|event| event.start))
-                .min();
-            let found = meeting.is_some_and(|meeting| {
-                later
-                    .last()
-                    .is_some_and(|event| event.start > meeting + TimeDelta::days(2))
-            });
-            if let Some(last) = rows.get(LATER_PAGE - 1).filter(|_| !found) {
-                after = Some([last["started_at"].clone(), last["id"].clone()]);
+        for (query, limit, start) in [
+            (EVENT_QUERY, WINDOW_PAGE, ""),
+            (LATER_QUERY, LATER_PAGE, &day_before),
+        ] {
+            if !connected || meeting.is_some() {
+                break;
             }
-            events.extend(later);
+            let mut first = true;
+            let mut after = Some([Value::from(start), Value::from("")]);
+            while let Some(cursor) = after.take() {
+                let mut params = bounds.to_vec();
+                params.extend(cursor);
+                params.push(limit.into());
+                let (rows, page) = read_events(&services, query, params).await?;
+                connected = rows
+                    .first()
+                    .is_some_and(|row| row["connected"].as_i64() == Some(1));
+                let lasting = page.iter().filter(|event| {
+                    event.meeting
+                        && !event.all_day
+                        && event.end.max(Some(event.start)) > Some(now + TimeDelta::hours(1))
+                });
+                meeting = meeting
+                    .into_iter()
+                    .chain(lasting.map(|event| event.start))
+                    .min();
+                let found = meeting.is_some_and(|meeting| {
+                    meeting < now + TimeDelta::days(3)
+                        || page
+                            .last()
+                            .is_some_and(|event| event.start > meeting + TimeDelta::days(2))
+                });
+                if connected && !found {
+                    after = rows
+                        .get(limit - 1)
+                        .map(|last| [last["started_at"].clone(), last["id"].clone()]);
+                }
+                events.extend(page.into_iter().filter(|event| first || event.meeting));
+                first = false;
+            }
         }
         Ok(EventWindow {
             connected,
@@ -1210,6 +1223,25 @@ mod tests {
         events
     }
 
+    fn shown(events: &EventWindow, meetings_only: bool) -> Vec<String> {
+        let timeline = build_for_locale(
+            &[],
+            events,
+            Utc::now(),
+            UTC,
+            crate::i18n::SOURCE_LOCALE,
+            meetings_only,
+            |_| false,
+        );
+        timeline
+            .order()
+            .map(|item| match timeline.items[item].source {
+                Source::Event(index) => events.events[index].title.to_string(),
+                Source::Session(_) => unreachable!(),
+            })
+            .collect()
+    }
+
     #[test]
     fn meetings_only_upcoming_hides_personal_events_without_leaving_empty_days() {
         let events = window_on(
@@ -1328,26 +1360,72 @@ mod tests {
                     ('ignored_recurring_series', '[{"id":"weekly"}]')"#,
             ],
         );
-        let shown = |meetings_only: bool| {
-            let timeline = build_for_locale(
-                &[],
-                &events,
-                Utc::now(),
-                UTC,
-                crate::i18n::SOURCE_LOCALE,
-                meetings_only,
-                |_| false,
-            );
-            timeline
-                .order()
-                .map(|item| match timeline.items[item].source {
-                    Source::Event(index) => events.events[index].title.to_string(),
-                    Source::Session(_) => unreachable!(),
-                })
-                .collect::<Vec<_>>()
+        assert!(events.events.len() < 40);
+        assert_eq!(shown(&events, true), ["Weekly review"]);
+        assert_eq!(shown(&events, false), ["Gym 1"]);
+    }
+
+    #[test]
+    fn a_crowded_window_does_not_hide_the_next_meeting() {
+        let near = "INSERT INTO events (id, calendar_id, title, meeting_link, started_at, ended_at)
+            VALUES ('near', 'cal', 'Near', 'https://meet.example/near',
+                strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+4 days', '+1 hour'),
+                strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+4 days', '+2 hours'))";
+        let far = "INSERT INTO events (id, calendar_id, title, meeting_link, started_at, ended_at)
+            VALUES ('far', 'cal', 'Far', 'https://meet.example/far',
+                strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+8 days'),
+                strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+8 days', '+1 hour'))";
+        let next = |meetings: &[&'static str]| {
+            let mut statements = vec![
+                "INSERT INTO calendars (id, enabled) VALUES ('cal', 1)",
+                "INSERT INTO events (id, calendar_id, title, started_at, ended_at)
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 230)
+                 SELECT 'gym-' || i, 'cal', 'Gym',
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+' || (i * 20) || ' minutes'),
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+' || (i * 20 + 20) || ' minutes')
+                 FROM n",
+            ];
+            statements.extend(meetings);
+            shown(&window_on(Utc::now().date_naive(), &statements), true)
         };
-        assert_eq!(shown(true), ["Weekly review"]);
-        assert_eq!(shown(false), ["Gym 1"]);
+        assert_eq!(next(&[near, far]), ["Near"]);
+        assert_eq!(next(&[near]), ["Near"]);
+        assert_eq!(next(&[far]), ["Far"]);
+    }
+
+    #[test]
+    fn later_events_are_read_only_until_a_meeting_outlasts_the_next_refresh() {
+        let loaded = |soon: &'static str| {
+            events_on(
+                Utc::now().date_naive(),
+                &[
+                    "INSERT INTO calendars (id, enabled) VALUES ('cal', 1)",
+                    "INSERT INTO events (id, calendar_id, title, meeting_link, started_at, ended_at)
+                     VALUES ('later', 'cal', 'Later', 'https://meet.example/later',
+                        strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+8 days'),
+                        strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+8 days', '+1 hour'))",
+                    soon,
+                ],
+            )
+        };
+        assert_eq!(
+            loaded(
+                "INSERT INTO events (id, calendar_id, title, meeting_link, started_at, ended_at)
+                 VALUES ('soon', 'cal', 'Soon', 'https://meet.example/soon',
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 hour'),
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 hours'))"
+            ),
+            ["Soon"]
+        );
+        assert_eq!(
+            loaded(
+                "INSERT INTO events (id, calendar_id, title, meeting_link, started_at, ended_at)
+                 VALUES ('soon', 'cal', 'Soon', 'https://meet.example/soon',
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-10 minutes'),
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+10 minutes'))"
+            ),
+            ["Soon", "Later"]
+        );
     }
 
     #[test]
