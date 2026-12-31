@@ -920,7 +920,10 @@ impl EditorModel {
         let previous = (leading.len() == 0 && list_index > 0)
             .then(|| container.children.get(list_index - 1).cloned())
             .flatten()
-            .filter(|previous| previous.kind() == kind);
+            .filter(|previous| {
+                previous.kind() == kind
+                    && (kind != "orderedList" || number_after(previous).is_some())
+            });
         let target = previous.clone().unwrap_or_else(|| empty_list.clone());
         let next = (!has_trailing)
             .then(|| container.children.get(list_index + 1).cloned())
@@ -928,10 +931,8 @@ impl EditorModel {
             .filter(|next| {
                 next.kind() == kind
                     && (kind != "orderedList"
-                        || first_number(next)
-                            == first_number(&target)
-                                .saturating_add(target.children.len() as u64)
-                                .saturating_add(1))
+                        || number_after(&target).and_then(|number| number.checked_add(1))
+                            == Some(first_number(next)))
             });
         let start = list_index - usize::from(previous.is_some());
         let end = list_index + 1 + usize::from(next.is_some());
@@ -3874,6 +3875,10 @@ fn list_as(list: &NodeRef, kind: &str) -> NodeRef {
 
 fn first_number(list: &NodeRef) -> u64 {
     list.attr("start").and_then(Value::as_u64).unwrap_or(1)
+}
+
+fn number_after(list: &NodeRef) -> Option<u64> {
+    first_number(list).checked_add(list.children.len() as u64)
 }
 
 fn rows_after(list: &NodeRef, index: usize) -> NodeRef {

@@ -4063,6 +4063,46 @@ fn list_command_on_one_item_keeps_the_other_rows_and_their_numbers() {
 }
 
 #[test]
+fn numbered_command_never_joins_past_the_last_number() {
+    let item = |text: &&str| json!({"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":text}]}]});
+    let numbered = |start: u64, rows: &[&str]| json!({"type":"orderedList","attrs":{"start":start},"content":rows.iter().map(item).collect::<Vec<_>>()});
+    let bullet = json!({"type":"bulletList","content":[item(&"row")]});
+    for (before, after) in [
+        (
+            json!([numbered(u64::MAX, &["last"]), bullet]),
+            json!([numbered(u64::MAX, &["last"]), {"type":"orderedList","content":[item(&"row")]}]),
+        ),
+        (
+            json!([
+                numbered(u64::MAX - 1, &["one"]),
+                bullet,
+                numbered(u64::MAX, &["last"])
+            ]),
+            json!([
+                numbered(u64::MAX - 1, &["one", "row"]),
+                numbered(u64::MAX, &["last"])
+            ]),
+        ),
+        (
+            json!([
+                numbered(u64::MAX - 2, &["one"]),
+                bullet,
+                numbered(u64::MAX, &["last"])
+            ]),
+            json!([numbered(u64::MAX - 2, &["one", "row", "last"])]),
+        ),
+    ] {
+        let before = json!({"type":"doc","content":before});
+        let mut editor = fixture(before.clone());
+        editor.select(Selection::caret(caret_at(&editor, &[1, 0, 0], 1)));
+        editor.set_list("orderedList").unwrap();
+        assert_eq!(editor.document.root.value()["content"], after);
+        editor.undo().unwrap();
+        assert_eq!(editor.document.root.value(), before);
+    }
+}
+
+#[test]
 fn task_command_moves_one_row_to_tasks_and_leaves_existing_tasks_alone() {
     let paragraph = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
     let item = |text| json!({"type":"listItem","content":[paragraph(text)]});
