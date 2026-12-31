@@ -12,10 +12,6 @@ pub const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("icons/ArrowRight01Icon.svg"),
     ),
     (
-        "ArrowShrinkIcon",
-        include_bytes!("icons/ArrowShrinkIcon.svg"),
-    ),
-    (
         "ArrowTurnBackwardIcon",
         include_bytes!("icons/ArrowTurnBackwardIcon.svg"),
     ),
@@ -56,6 +52,8 @@ pub const ICONS: &[(&str, &[u8])] = &[
     ("RotateCcwIcon", include_bytes!("icons/RotateCcwIcon.svg")),
     ("SparkleIcon", include_bytes!("icons/SparkleIcon.svg")),
     ("SquareIcon", include_bytes!("icons/SquareIcon.svg")),
+    ("TextLongIcon", include_bytes!("icons/TextLongIcon.svg")),
+    ("TextShortIcon", include_bytes!("icons/TextShortIcon.svg")),
     ("TrashIcon", include_bytes!("icons/TrashIcon.svg")),
     ("XIcon", include_bytes!("icons/XIcon.svg")),
     (
