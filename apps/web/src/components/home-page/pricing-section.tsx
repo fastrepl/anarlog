@@ -143,7 +143,14 @@ function ProFeatures({ features }: { features: PlanFeature[] }) {
             open={index === 0}
             className="group"
           >
-            <summary className="text-fg flex cursor-pointer items-center justify-between py-3 text-sm font-medium [&::-webkit-details-marker]:hidden">
+            <summary
+              className="text-fg flex cursor-pointer scroll-mt-14 items-center justify-between py-3 text-sm font-medium xl:scroll-mt-0 [&::-webkit-details-marker]:hidden"
+              onClick={({ currentTarget }) =>
+                requestAnimationFrame(() =>
+                  currentTarget.scrollIntoView({ block: "nearest" }),
+                )
+              }
+            >
               {title}
               <CaretDown
                 aria-hidden="true"
