@@ -1432,13 +1432,13 @@ impl ChatView {
                         suggestions.extend([
                             (
                                 "Make the summary shorter.",
-                                "chat/ArrowShrinkIcon.svg",
+                                "chat/TextShortIcon.svg",
                                 "Make the current summary noticeably shorter than it is now. Keep every decision, owner, deadline, and open question; cut repetition and secondary detail.",
                                 true,
                             ),
                             (
                                 "Make the summary longer.",
-                                "chat/ArrowExpandIcon.svg",
+                                "chat/TextLongIcon.svg",
                                 "Make the current summary more detailed than it is now. Add supporting context, rationale, and examples from the transcript without inventing anything.",
                                 true,
                             ),
