@@ -4063,6 +4063,40 @@ fn list_command_on_one_item_keeps_the_other_rows_and_their_numbers() {
 }
 
 #[test]
+fn task_command_moves_one_row_to_tasks_and_leaves_existing_tasks_alone() {
+    let paragraph = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let item = |text| json!({"type":"listItem","content":[paragraph(text)]});
+    let done = json!({"type":"taskItem","attrs":{
+        "taskId":"task","taskItemId":"item","status":"done","checked":true
+    },"content":[paragraph("done")]});
+    let original = json!({"type":"doc","content":[
+        {"type":"taskList","content":[done.clone()]},
+        {"type":"bulletList","content":[item("first"), item("second")]}
+    ]});
+    let mut editor = fixture(original.clone());
+    editor.select(Selection::caret(caret_at(&editor, &[0, 0, 0], 2)));
+    editor.set_list("taskList").unwrap();
+    assert_eq!(editor.document.root.value(), original);
+    editor.select(Selection::caret(caret_at(&editor, &[1, 0, 0], 2)));
+    editor.set_list("taskList").unwrap();
+    let changed = editor.document.root.value();
+    assert_eq!(changed["content"][0]["content"][0], done);
+    let added = &changed["content"][0]["content"][1];
+    assert_eq!(added["attrs"]["status"], "todo");
+    assert_eq!(added["content"], json!([paragraph("first")]));
+    assert_eq!(
+        changed["content"][1],
+        json!({"type":"bulletList","content":[item("second")]})
+    );
+    assert_eq!(
+        editor.selection,
+        Selection::caret(caret_at(&editor, &[0, 1, 0], 2))
+    );
+    editor.undo().unwrap();
+    assert_eq!(editor.document.root.value(), original);
+}
+
+#[test]
 fn heading_on_a_list_item_is_refused_and_typed_hashes_stay() {
     let original = json!({"type":"doc","content":[{"type":"bulletList","content":[
         {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"row"}]}]}

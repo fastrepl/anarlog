@@ -3500,7 +3500,7 @@ impl EditorPane {
             BlockCommand::Heading(level) => model.set_block("heading", Some(level)),
             BlockCommand::BulletList => model.set_list("bulletList"),
             BlockCommand::OrderedList => model.set_list("orderedList"),
-            BlockCommand::TaskList => model.wrap_block("taskList"),
+            BlockCommand::TaskList => model.set_list("taskList"),
             BlockCommand::Table => model.insert_table(),
             BlockCommand::Quote => model.wrap_block("blockquote"),
             BlockCommand::Code => model.set_block("codeBlock", None),

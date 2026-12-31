@@ -2640,13 +2640,18 @@ impl EditorModel {
                 .document
                 .node(&item_path[..item_path.len() - 1])
                 .expect("list");
-            if matches!(list.kind(), "bulletList" | "orderedList") {
+            if list.kind() == kind || list.kind() != "taskList" {
                 return self.transaction(|model| {
                     if resolved.node.kind() != "paragraph" {
                         model.set_block_at(&resolved, "paragraph", None)?;
                     }
                     if list.kind() != kind {
                         let item = model.document.node(item_path).expect("item");
+                        let item = if kind == "taskList" {
+                            fresh_task(item.children.clone())
+                        } else {
+                            item
+                        };
                         let empty_list = list_as(&list, kind).with_children(Sequence::default());
                         model.move_item_to_list(item_path, item, empty_list, resolved.offset);
                     }
@@ -3854,7 +3859,7 @@ fn fresh_task_with_status(content: Sequence<NodeRef>, checked: bool) -> NodeRef 
 fn list_as(list: &NodeRef, kind: &str) -> NodeRef {
     let mut fields = (*list.fields).clone();
     fields.insert("type".into(), json!(kind));
-    if kind == "bulletList"
+    if kind != "orderedList"
         && let Some(mut attrs) = list.attrs().cloned()
     {
         attrs.remove("start");

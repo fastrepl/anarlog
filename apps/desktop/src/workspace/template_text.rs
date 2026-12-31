@@ -463,6 +463,26 @@ mod tests {
     }
 
     #[test]
+    fn a_nested_row_made_a_task_keeps_its_indent_and_the_rows_below_it() {
+        let mut editor = crate::editor::model::EditorModel::new(
+            document("- Top\n    - First\n    - Second\n    - Third").unwrap(),
+        );
+        let row = (0..editor.document.units())
+            .find(|&position| {
+                editor.document.resolve(position).is_ok_and(|row| {
+                    crate::editor::document::inline_text(&row.node.children) == "Second"
+                })
+            })
+            .unwrap();
+        editor.select(crate::editor::model::Selection::caret(row));
+        editor.set_list("taskList").unwrap();
+        assert_eq!(
+            text(&editor.document.root.value()),
+            "- Top\n    - First\n    - [ ] Second\n    - Third"
+        );
+    }
+
+    #[test]
     fn a_typed_highlight_saves_as_typed_and_reopens_highlighted() {
         let mut editor =
             crate::editor::model::EditorModel::new(document("Ask for ==note=").unwrap());
