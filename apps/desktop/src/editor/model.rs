@@ -856,9 +856,9 @@ impl EditorModel {
         let start = resolved.start;
         if resolved.path.len() >= 3 {
             let item_path = resolved.path[..resolved.path.len() - 1].to_vec();
-            let list_path = item_path[..item_path.len() - 1].to_vec();
+            let list_path = &item_path[..item_path.len() - 1];
             let item_node = self.document.node(&item_path)?;
-            let list_node = self.document.node(&list_path)?;
+            let list_node = self.document.node(list_path)?;
             if item_node.kind() == "listItem"
                 && matches!(list_node.kind(), "bulletList" | "orderedList")
                 && *resolved.path.last()? == 0
@@ -871,88 +871,12 @@ impl EditorModel {
                         Sequence::one(new_first_para).concat(&rest_children),
                         checked,
                     );
-                    let item_index = *item_path.last().expect("item index");
-                    let (items_before, tail) = list_node.children.split(item_index);
-                    let items_after = tail.split(1).1;
-
-                    let gp_path = &list_path[..list_path.len() - 1];
-                    let list_index = *list_path.last().expect("list index");
-                    let gp = model.document.node(gp_path).expect("grandparent");
-                    let prev_sibling = (list_index > 0)
-                        .then(|| gp.children.get(list_index - 1).cloned())
-                        .flatten();
-                    let next_sibling = gp.children.get(list_index + 1).cloned();
-                    let merge_prev = items_before.len() == 0
-                        && prev_sibling
-                            .as_ref()
-                            .is_some_and(|n| n.kind() == "taskList");
-                    let merge_next = items_after.len() == 0
-                        && next_sibling
-                            .as_ref()
-                            .is_some_and(|n| n.kind() == "taskList");
-
-                    let replace_start_idx = if merge_prev {
-                        list_index - 1
-                    } else {
-                        list_index
-                    };
-                    let replace_end_idx = if merge_next {
-                        list_index + 2
-                    } else {
-                        list_index + 1
-                    };
-                    let mut new_nodes = Vec::new();
-                    let mut leading_units = 0usize;
-                    if items_before.len() > 0 {
-                        let before_list = list_node.with_children(items_before);
-                        leading_units += before_list.units();
-                        new_nodes.push(before_list);
-                    }
-                    let mut task_children = Sequence::default();
-                    let mut prev_task_units = 0usize;
-                    if merge_prev && let Some(prev) = &prev_sibling {
-                        prev_task_units = prev.children.units();
-                        task_children = task_children.concat(&prev.children);
-                    }
-                    task_children = task_children.concat(&Sequence::one(new_task_item));
-                    if merge_next && let Some(next) = &next_sibling {
-                        task_children = task_children.concat(&next.children);
-                    }
-                    new_nodes.push(Node::fresh("taskList", task_children));
-                    if items_after.len() > 0 {
-                        let mut after_list = list_node.with_children(items_after);
-                        if list_node.kind() == "orderedList" {
-                            let old_start =
-                                list_node.attr("start").and_then(Value::as_u64).unwrap_or(1);
-                            let mut fields = (*after_list.fields).clone();
-                            let mut attrs = after_list.attrs().cloned().unwrap_or_default();
-                            attrs.insert(
-                                "start".into(),
-                                json!(
-                                    old_start
-                                        .saturating_add(item_index as u64)
-                                        .saturating_add(1)
-                                ),
-                            );
-                            fields.insert("attrs".into(), attrs.into());
-                            after_list = after_list.with_fields(fields);
-                        }
-                        new_nodes.push(after_list);
-                    }
-                    let replace_pos = model.document.position_at_path(gp_path).expect("gp")
-                        + usize::from(gp.kind() != "doc")
-                        + gp.children.prefix(replace_start_idx);
-                    let before = model.checkpoint();
-                    model.document.replace_node(
-                        gp_path,
-                        gp.with_children(gp.children.splice(
-                            replace_start_idx..replace_end_idx,
-                            &Sequence::from_items(new_nodes),
-                        )),
+                    model.move_item_to_list(
+                        &item_path,
+                        new_task_item,
+                        Node::fresh("taskList", Sequence::default()),
+                        0,
                     );
-                    let caret = replace_pos + leading_units + 1 + prev_task_units + 1 + 1;
-                    model.selection = Selection::caret(caret);
-                    model.record(before, 16384);
                     Ok(())
                 }));
             }
@@ -977,6 +901,70 @@ impl EditorModel {
             model.record(before, 8192);
             Ok(())
         }))
+    }
+
+    fn move_item_to_list(
+        &mut self,
+        item_path: &[usize],
+        item: NodeRef,
+        empty_list: NodeRef,
+        caret_offset: usize,
+    ) {
+        let (&item_index, list_path) = item_path.split_last().expect("item");
+        let (&list_index, container_path) = list_path.split_last().expect("list");
+        let list = self.document.node(list_path).expect("list");
+        let container = self.document.node(container_path).expect("container");
+        let leading = list.children.split(item_index).0;
+        let has_trailing = item_index + 1 < list.children.len();
+        let kind = empty_list.kind();
+        let previous = (leading.len() == 0 && list_index > 0)
+            .then(|| container.children.get(list_index - 1).cloned())
+            .flatten()
+            .filter(|previous| previous.kind() == kind);
+        let target = previous.clone().unwrap_or_else(|| empty_list.clone());
+        let next = (!has_trailing)
+            .then(|| container.children.get(list_index + 1).cloned())
+            .flatten()
+            .filter(|next| {
+                next.kind() == kind
+                    && (kind != "orderedList"
+                        || first_number(next)
+                            == first_number(&target)
+                                .saturating_add(target.children.len() as u64)
+                                .saturating_add(1))
+            });
+        let start = list_index - usize::from(previous.is_some());
+        let end = list_index + 1 + usize::from(next.is_some());
+        let mut lists = Sequence::default();
+        if leading.len() > 0 {
+            lists = Sequence::one(list.with_children(leading));
+        }
+        let caret = self
+            .document
+            .position_at_path(container_path)
+            .expect("container position")
+            + usize::from(container.kind() != "doc")
+            + container.children.prefix(start)
+            + lists.units()
+            + 1
+            + target.children.units()
+            + 2
+            + caret_offset;
+        let mut items = target.children.concat(&Sequence::one(item));
+        if let Some(next) = next {
+            items = items.concat(&next.children);
+        }
+        lists = lists.concat(&Sequence::one(target.with_children(items)));
+        if has_trailing {
+            lists = lists.concat(&Sequence::one(rows_after(&list, item_index)));
+        }
+        let before = self.checkpoint();
+        self.document.replace_node(
+            container_path,
+            container.with_children(container.children.splice(start..end, &lists)),
+        );
+        self.selection = Selection::caret(caret);
+        self.record(before, 16384);
     }
 
     fn try_inline_input_rule(
@@ -2012,7 +2000,7 @@ impl EditorModel {
     fn set_block_inner(&mut self, kind: &str, level: Option<u8>) -> EditResult<()> {
         self.ensure_editable()?;
         let range = self.selection.range();
-        if kind != "codeBlock" && self.spans_blocks(range.clone()) {
+        let mut rows = if kind != "codeBlock" && self.spans_blocks(range.clone()) {
             let mut blocks = super::transform::selected_blocks(&self.document, range.clone())?;
             blocks.retain(|block| {
                 let end = block.start + block.node.children.units();
@@ -2021,19 +2009,91 @@ impl EditorModel {
             if blocks.is_empty() {
                 return Ok(());
             }
-            blocks.retain(|block| kind == "paragraph" || !self.leads_list_item(&block.path));
-            if blocks.is_empty() {
+            blocks
+        } else {
+            let head = self.normalize_endpoint(self.selection.head, false);
+            vec![self.document.resolve(head)?]
+        };
+        if kind == "heading" {
+            rows.retain(|row| !self.leads_list_item(&row.path));
+            if rows.is_empty() {
                 return Err("Lists require a paragraph".into());
             }
-            return self.transaction(|model| {
-                blocks
-                    .iter()
-                    .try_for_each(|block| model.set_block_at(block, kind, level))
-            });
         }
-        let head = self.normalize_endpoint(self.selection.head, false);
-        let resolved = self.document.resolve(head)?;
-        self.set_block_at(&resolved, kind, level)
+        self.transaction(|model| {
+            if kind == "paragraph"
+                && !model.composing()
+                && let [row] = rows.as_slice()
+                && model.lift_row(row)
+            {
+                return Ok(());
+            }
+            rows.iter()
+                .try_for_each(|row| model.set_block_at(row, kind, level))
+        })
+    }
+
+    fn lift_row(&mut self, row: &Resolved) -> bool {
+        let Some((&index, parent_path)) = row.path.split_last() else {
+            return false;
+        };
+        let parent = self.document.node(parent_path).expect("parent");
+        let (wrapper_path, index) = match parent.kind() {
+            "blockquote" => (parent_path, index),
+            "listItem" if parent.children.len() == 1 => {
+                let (&item, list_path) = parent_path.split_last().expect("item");
+                (list_path, item)
+            }
+            _ => return false,
+        };
+        let (&wrapper_index, container_path) = wrapper_path.split_last().expect("wrapper");
+        let wrapper = self.document.node(wrapper_path).expect("wrapper");
+        let container = self.document.node(container_path).expect("container");
+        if row.node.kind() != "paragraph"
+            || (parent.kind() == "listItem" && matches!(container.kind(), "listItem" | "taskItem"))
+        {
+            return false;
+        }
+        let mut lifted = Sequence::default();
+        if index > 0 {
+            lifted = Sequence::one(wrapper.with_children(wrapper.children.split(index).0));
+        }
+        let start = self
+            .document
+            .position_at_path(wrapper_path)
+            .expect("wrapper position")
+            + lifted.units()
+            + 1;
+        lifted = lifted.concat(&Sequence::one(row.node.clone()));
+        if index + 1 < wrapper.children.len() {
+            lifted = lifted.concat(&Sequence::one(rows_after(&wrapper, index)));
+        }
+        let before = self.checkpoint();
+        let units = self.document.units();
+        self.document.replace_node(
+            container_path,
+            container.with_children(
+                container
+                    .children
+                    .splice(wrapper_index..wrapper_index + 1, &lifted),
+            ),
+        );
+        let row_end = row.start + row.node.children.units();
+        let remap = |position: usize| {
+            if position < row.start {
+                position
+            } else if position <= row_end {
+                position - row.start + start
+            } else {
+                position + self.document.units() - units
+            }
+        };
+        self.selection = Selection {
+            anchor: remap(before.selection.anchor),
+            head: remap(before.selection.head),
+        };
+        self.record(before, 8192);
+        true
     }
 
     fn leads_list_item(&self, path: &[usize]) -> bool {
@@ -2560,34 +2620,50 @@ impl EditorModel {
                     && matches!(list.kind(), "bulletList" | "orderedList")
                     && matches!(kind, "bulletList" | "orderedList")
                 {
-                    let mut fields = (*list.fields).clone();
-                    fields.insert("type".into(), json!(kind));
-                    if kind == "bulletList"
-                        && let Some(mut attrs) = list.attrs().cloned()
-                    {
-                        attrs.remove("start");
-                        if attrs.is_empty() {
-                            fields.remove("attrs");
-                        } else {
-                            fields.insert("attrs".into(), attrs.into());
-                        }
-                    }
                     let before = self.checkpoint();
-                    self.document
-                        .replace_node(list_path, list.with_fields(fields));
+                    self.document.replace_node(list_path, list_as(&list, kind));
                     self.record(before, 4096);
                     return Ok(());
                 }
             }
         }
-        if resolved.node.kind() != "paragraph" {
-            self.transaction(|model| {
-                model.set_block_at(&resolved, "paragraph", None)?;
-                model.wrap_block(kind)
-            })
-        } else {
-            self.wrap_block(kind)
+        self.wrap_row_in_list(&resolved, kind)
+    }
+
+    pub fn set_list(&mut self, kind: &str) -> EditResult<()> {
+        self.ensure_editable()?;
+        let head = self.normalize_endpoint(self.selection.head, false);
+        let resolved = self.document.resolve(head)?;
+        if self.leads_list_item(&resolved.path) {
+            let item_path = &resolved.path[..resolved.path.len() - 1];
+            let list = self
+                .document
+                .node(&item_path[..item_path.len() - 1])
+                .expect("list");
+            if matches!(list.kind(), "bulletList" | "orderedList") {
+                return self.transaction(|model| {
+                    if resolved.node.kind() != "paragraph" {
+                        model.set_block_at(&resolved, "paragraph", None)?;
+                    }
+                    if list.kind() != kind {
+                        let item = model.document.node(item_path).expect("item");
+                        let empty_list = list_as(&list, kind).with_children(Sequence::default());
+                        model.move_item_to_list(item_path, item, empty_list, resolved.offset);
+                    }
+                    Ok(())
+                });
+            }
         }
+        self.wrap_row_in_list(&resolved, kind)
+    }
+
+    fn wrap_row_in_list(&mut self, row: &Resolved, kind: &str) -> EditResult<()> {
+        self.transaction(|model| {
+            if row.node.kind() != "paragraph" {
+                model.set_block_at(row, "paragraph", None)?;
+            }
+            model.wrap_block(kind)
+        })
     }
 
     pub fn move_list_item(&mut self, up: bool) -> EditResult<bool> {
@@ -3773,6 +3849,45 @@ fn fresh_task_with_status(content: Sequence<NodeRef>, checked: bool) -> NodeRef 
         }),
     );
     node.with_fields(fields)
+}
+
+fn list_as(list: &NodeRef, kind: &str) -> NodeRef {
+    let mut fields = (*list.fields).clone();
+    fields.insert("type".into(), json!(kind));
+    if kind == "bulletList"
+        && let Some(mut attrs) = list.attrs().cloned()
+    {
+        attrs.remove("start");
+        if attrs.is_empty() {
+            fields.remove("attrs");
+        } else {
+            fields.insert("attrs".into(), attrs.into());
+        }
+    }
+    list.with_fields(fields)
+}
+
+fn first_number(list: &NodeRef) -> u64 {
+    list.attr("start").and_then(Value::as_u64).unwrap_or(1)
+}
+
+fn rows_after(list: &NodeRef, index: usize) -> NodeRef {
+    let rows = list.with_children(list.children.split(index + 1).1);
+    if list.kind() != "orderedList" {
+        return rows;
+    }
+    let mut attrs = list.attrs().cloned().unwrap_or_default();
+    attrs.insert(
+        "start".into(),
+        json!(
+            first_number(list)
+                .saturating_add(index as u64)
+                .saturating_add(1)
+        ),
+    );
+    let mut fields = (*list.fields).clone();
+    fields.insert("attrs".into(), attrs.into());
+    rows.with_fields(fields)
 }
 
 fn task_nodes(node: &NodeRef, tasks: &mut HashSet<NodeId>) {

@@ -3498,8 +3498,8 @@ impl EditorPane {
         match command {
             BlockCommand::Paragraph => model.set_block("paragraph", None),
             BlockCommand::Heading(level) => model.set_block("heading", Some(level)),
-            BlockCommand::BulletList => model.wrap_block("bulletList"),
-            BlockCommand::OrderedList => model.wrap_block("orderedList"),
+            BlockCommand::BulletList => model.set_list("bulletList"),
+            BlockCommand::OrderedList => model.set_list("orderedList"),
             BlockCommand::TaskList => model.wrap_block("taskList"),
             BlockCommand::Table => model.insert_table(),
             BlockCommand::Quote => model.wrap_block("blockquote"),

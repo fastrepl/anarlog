@@ -3952,6 +3952,140 @@ fn heading_leaves_an_empty_row_unchanged_at_either_end_of_the_selection() {
 }
 
 #[test]
+fn text_command_lifts_one_list_or_quote_row_and_keeps_its_neighbors() {
+    let paragraph = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let item = |content: Vec<Value>| json!({"type":"listItem","content":content});
+    let numbered = |start, content: Vec<Value>| json!({"type":"orderedList","attrs":{"start":start},"content":content});
+    let quote = |content: Vec<Value>| json!({"type":"blockquote","content":content});
+    let row = json!({"type":"paragraph","content":[
+        {"type":"text","text":"회의 🚀 "},
+        {"type":"text","text":"link","marks":[{"type":"link","attrs":{"href":"https://example.com"}}]}
+    ]});
+    let nested = item(vec![
+        paragraph("one"),
+        numbered(1, vec![item(vec![paragraph("nested")])]),
+    ]);
+    for (before, path, after) in [
+        (
+            json!([numbered(
+                3,
+                vec![
+                    nested.clone(),
+                    item(vec![row.clone()]),
+                    item(vec![paragraph("three")])
+                ]
+            )]),
+            vec![0, 1, 0],
+            json!([
+                numbered(3, vec![nested.clone()]),
+                row.clone(),
+                numbered(5, vec![item(vec![paragraph("three")])])
+            ]),
+        ),
+        (
+            json!([quote(vec![
+                paragraph("one"),
+                row.clone(),
+                paragraph("three")
+            ])]),
+            vec![0, 1],
+            json!([
+                quote(vec![paragraph("one")]),
+                row.clone(),
+                quote(vec![paragraph("three")])
+            ]),
+        ),
+        (
+            json!([numbered(1, vec![nested.clone()])]),
+            vec![0, 0, 0],
+            json!([numbered(1, vec![nested.clone()])]),
+        ),
+    ] {
+        let before = json!({"type":"doc","content":before});
+        let mut editor = fixture(before.clone());
+        editor.select(Selection {
+            anchor: caret_at(&editor, &path, 3),
+            head: caret_at(&editor, &path, 1),
+        });
+        let selected = |editor: &EditorModel| {
+            crate::editor::clipboard::text_for_range(&editor.document, editor.selection.range())
+        };
+        let text = selected(&editor).unwrap();
+        editor.set_block("paragraph", None).unwrap();
+        assert_eq!(editor.document.root.value()["content"], after);
+        assert!(editor.selection.anchor > editor.selection.head);
+        assert_eq!(selected(&editor).unwrap(), text);
+        editor.undo().unwrap();
+        assert_eq!(editor.document.root.value(), before);
+        editor.redo().unwrap();
+        assert_eq!(editor.document.root.value()["content"], after);
+    }
+}
+
+#[test]
+fn list_command_on_one_item_keeps_the_other_rows_and_their_numbers() {
+    let paragraph = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let item = |content: Vec<Value>| json!({"type":"listItem","content":content});
+    let numbered = |start, content: Vec<Value>| json!({"type":"orderedList","attrs":{"start":start},"content":content});
+    let bullets = |content: Vec<Value>| json!({"type":"bulletList","content":content});
+    let row = item(vec![
+        paragraph("four"),
+        bullets(vec![item(vec![paragraph("nested")])]),
+    ]);
+    let original = json!({"type":"doc","content":[numbered(3, vec![
+        item(vec![paragraph("three")]),
+        row.clone(),
+        item(vec![paragraph("five")])
+    ])]});
+    let split = json!({"type":"doc","content":[
+        numbered(3, vec![item(vec![paragraph("three")])]),
+        bullets(vec![row]),
+        numbered(5, vec![item(vec![paragraph("five")])])
+    ]});
+    let mut editor = fixture(original.clone());
+    editor.select(Selection::caret(caret_at(&editor, &[0, 1, 0], 2)));
+    editor.set_list("bulletList").unwrap();
+    assert_eq!(editor.document.root.value(), split);
+    assert_eq!(
+        editor.selection,
+        Selection::caret(caret_at(&editor, &[1, 0, 0], 2))
+    );
+    editor.undo().unwrap();
+    assert_eq!(editor.document.root.value(), original);
+    editor.redo().unwrap();
+    assert_eq!(editor.document.root.value(), split);
+    editor.set_list("orderedList").unwrap();
+    assert_eq!(editor.document.root.value(), original);
+    assert_eq!(
+        editor.selection,
+        Selection::caret(caret_at(&editor, &[0, 1, 0], 2))
+    );
+}
+
+#[test]
+fn heading_on_a_list_item_is_refused_and_typed_hashes_stay() {
+    let original = json!({"type":"doc","content":[{"type":"bulletList","content":[
+        {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"row"}]}]}
+    ]}]});
+    let mut editor = fixture(original.clone());
+    for (anchor, head) in [(1, 1), (0, 2)] {
+        editor.select(Selection {
+            anchor: caret_at(&editor, &[0, 0, 0], anchor),
+            head: caret_at(&editor, &[0, 0, 0], head),
+        });
+        assert!(editor.set_block("heading", Some(1)).is_err());
+        assert_eq!(editor.document.root.value(), original);
+        assert!(!editor.has_history());
+    }
+    let start = caret_at(&editor, &[0, 0, 0], 0);
+    editor.type_text(start..start, "#").unwrap();
+    editor.type_text(start + 1..start + 1, " ").unwrap();
+    let mut typed = original;
+    typed["content"][0]["content"][0]["content"][0]["content"][0]["text"] = json!("# row");
+    assert_eq!(editor.document.root.value(), typed);
+}
+
+#[test]
 fn list_shortcut_on_selected_headings_keeps_the_other_heading() {
     let heading = |text| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
     let mut editor = fixture(json!({"type":"doc","content":[heading("one"),heading("two")]}));
