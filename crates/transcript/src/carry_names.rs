@@ -99,7 +99,7 @@ pub fn carry_manual_names(
         .map(|index| gather(index, &next, &heard, &turns, &spoken, &known, &names))
         .collect();
     let mut carried = resolve(&next, &evidence, &names);
-    known.unname_rival_copies(&next, &heard, &names, &mut carried);
+    known.unname_unclear_words(&next, &heard, &names, &mut carried);
 
     for (evidence, carried) in evidence.iter().zip(&carried) {
         if carried.is_none() {
@@ -335,6 +335,10 @@ impl Known {
                 .iter()
                 .any(|word| word.timed && compatible(word.channel, channel))
         });
+        let separate = [MIC_CHANNEL, REMOTE_CHANNEL, MIXED_CHANNEL].map(|channel| {
+            next.iter()
+                .any(|word| word.timed && !word.restored && word.channel == channel)
+        });
         let (on_both, follows): (Vec<_>, Vec<_>) = words
             .iter()
             .map(|old| {
@@ -403,35 +407,39 @@ impl Known {
             gone,
             disputed,
             follows,
-            separate: [MIC_CHANNEL, REMOTE_CHANNEL, MIXED_CHANNEL].map(|channel| {
-                next.iter()
-                    .any(|word| word.timed && !word.restored && word.channel == channel)
-            }),
+            separate,
         }
     }
 
-    fn unname_rival_copies(
+    fn unname_unclear_words(
         &self,
         next: &[Speech<'_>],
         heard: &Timeline,
         names: &[Name],
         carried: &mut [Option<Carried<'_>>],
     ) {
-        let at_once = |left: (f64, f64), right: (f64, f64)| {
-            substantial(
-                left.1.min(right.1) - left.0.max(right.0),
-                left.1 - left.0,
-                right.1 - right.0,
-            )
-        };
         for (index, old) in self.same.iter().enumerate() {
+            let word = &next[index];
             let Some(old) = old.map(|old| &self.words[old]) else {
+                carried[index].take_if(|name| {
+                    word.usable
+                        && self
+                            .times
+                            .over(word.start - TEXT_WINDOW_MS, word.end + TEXT_WINDOW_MS)
+                            .map(|(other, _)| &self.words[other])
+                            .any(|other| {
+                                other.text == word.text
+                                    && other
+                                        .owner
+                                        .is_none_or(|owner| names[owner].human_id != name.human_id)
+                                    && unheard(other, word, next, heard, &self.separate)
+                            })
+                });
                 continue;
             };
             let Some(owner) = old.owner else {
                 continue;
             };
-            let word = &next[index];
             let said = (old.start, old.end);
             if !word.usable || !at_once((word.start, word.end), said) {
                 continue;
@@ -446,18 +454,10 @@ impl Known {
                     && at_once(time, said)
                     && self.times.over(copy.start, copy.end).any(|(other, _)| {
                         let other = &self.words[other];
-                        let theirs = (other.start, other.end);
-                        other.channel != MIXED_CHANNEL
-                            && !self.separate[other.channel as usize]
-                            && !(compatible(word.channel, other.channel)
-                                && compatible(copy.channel, other.channel))
-                            && at_once(time, theirs)
-                            && !heard.over(other.start, other.end).any(|(index, _)| {
-                                let word = &next[index];
-                                word.text != old.text
-                                    && compatible(word.channel, other.channel)
-                                    && at_once((word.start, word.end), theirs)
-                            })
+                        at_once(time, (other.start, other.end))
+                            && [word, copy]
+                                .into_iter()
+                                .any(|word| unheard(other, word, next, heard, &self.separate))
                     })
                 {
                     for copy in [index, at] {
@@ -567,6 +567,33 @@ fn covered(parts: impl Iterator<Item = (f64, f64)>, start: f64, end: f64) -> f64
             added
         })
         .sum()
+}
+
+fn at_once(left: (f64, f64), right: (f64, f64)) -> bool {
+    substantial(
+        left.1.min(right.1) - left.0.max(right.0),
+        left.1 - left.0,
+        right.1 - right.0,
+    )
+}
+
+fn unheard(
+    other: &Old,
+    word: &Speech<'_>,
+    next: &[Speech<'_>],
+    heard: &Timeline,
+    separate: &[bool; 3],
+) -> bool {
+    let theirs = (other.start, other.end);
+    other.channel != MIXED_CHANNEL
+        && !separate[other.channel as usize]
+        && !compatible(word.channel, other.channel)
+        && !heard.over(other.start, other.end).any(|(index, _)| {
+            let near = &next[index];
+            near.text != word.text
+                && compatible(near.channel, other.channel)
+                && at_once((near.start, near.end), theirs)
+        })
 }
 
 fn repeats(word: &Speech<'_>, old: &Old) -> bool {
@@ -2309,6 +2336,48 @@ mod tests {
         assert_eq!(
             again([mic("plan", 26, 249), far("plan", 49, 255)]),
             ("me - me -".to_owned(), Vec::new())
+        );
+    }
+
+    #[test]
+    fn a_word_only_the_missing_voice_said_stays_unnamed() {
+        let far = |text, start, end| (text, start, end, REMOTE, Some(0));
+        let mic = |text, start, end| (text, start, end, MIC, None);
+        let said = [
+            mic("plan", 0, 206),
+            mic("launch", 3_000, 3_400),
+            far("yes", 0, 223),
+            far("review", 6_000, 6_400),
+        ];
+        let old = [named(transcript("o", &said), &[voice("me", MIC, None)])];
+        let again = |text, channel, restored: bool| {
+            let mut next = transcript(
+                "n",
+                &[
+                    mic(text, 10, 230),
+                    mic("launch", 3_000, 3_400),
+                    ("review", 6_000, 6_400, channel, Some(1)),
+                ],
+            );
+            next.words[2].metadata = Some(json!({"source_channel_restored": restored}));
+            let (shown, unmatched, _) = carry(&old, &next);
+            (shown, unmatched)
+        };
+        for (channel, restored) in [(REMOTE, true), (MIXED, false)] {
+            assert_eq!(
+                again("yes", channel, restored),
+                ("- me -".to_owned(), vec!["me".to_owned()])
+            );
+            for mine in ["plan", "plans"] {
+                assert_eq!(
+                    again(mine, channel, restored),
+                    ("me me -".to_owned(), Vec::new())
+                );
+            }
+        }
+        assert_eq!(
+            again("yes", REMOTE, false),
+            ("me me -".to_owned(), Vec::new())
         );
     }
 
