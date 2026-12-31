@@ -8127,8 +8127,8 @@ msgid "Enable Screen Recording for Anarlog in System Settings"
 msgstr "Activatz l'enregistrament de l'ecran per Anarlog dins los paramètres del sistèma"
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Activatz l'autorizacion del microfòn dins Paramètres > Confidencialitat > Autorizacions del sistèma abans de dictar."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Activatz l'autorizacion del microfòn dins Paramètres > Autorizacions abans de dictar."
 
 #: src/product/local/developers_view.rs
 msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."

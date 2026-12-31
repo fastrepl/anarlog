@@ -7891,8 +7891,8 @@ msgid "The focused field changed. Copy your last dictation from Settings > Dicta
 msgstr "Aktiv sahə dəyişib. Son diktənizi Parametrlər > Diktə bölməsindən kopyalayın."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Diktədən əvvəl Parametrlər > Məxfilik və məlumat > Sistem icazələri bölməsində mikrofon icazəsini aktiv edin."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Diktədən əvvəl Parametrlər > İcazələr bölməsində mikrofon icazəsini aktiv edin."
 
 #: src/dictation/shortcut.rs
 #: src/recording_shortcut.rs

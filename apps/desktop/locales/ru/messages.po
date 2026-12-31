@@ -8525,8 +8525,8 @@ msgid "Empty selection"
 msgstr "Ничего не выделено"
 
 #: src/dictation/mod.rs:1833
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Перед диктовкой разрешите доступ к микрофону в разделе «Настройки > Защита данных > Системные разрешения»."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Перед диктовкой разрешите доступ к микрофону в разделе «Настройки > Разрешения»."
 
 #: src/editor/document.rs:442
 msgid "Expected a nonempty ProseMirror document; original retained"

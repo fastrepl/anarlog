@@ -7273,6 +7273,7 @@ fn settings_navigation_and_controls_are_named() {
             "Team, Requires Anarlog Pro",
             "General",
             "Notifications",
+            "Permissions",
             "Shortcuts",
             "Meetings",
             "Dictation, Requires Anarlog Pro",
@@ -7479,6 +7480,48 @@ fn privacy_consent_rows_change_only_from_their_own_switch() {
         app.settle();
         assert_ne!(app.tree().find(Role::Switch, label).toggled(), saved);
     }
+}
+
+#[test]
+fn system_permissions_have_a_page_apart_from_privacy_and_data() {
+    let app = Harness::start();
+    pin_language(&app, "ko");
+    let text = |label| desktop_gpui::i18n::t_static("ko", label);
+    let microphone = |tree: &crate::tree::Tree| {
+        tree.all()
+            .iter()
+            .any(|node| {
+                node.role() == Role::Button
+                    && node
+                        .label()
+                        .starts_with(&format!("{}, ", text("Microphone")))
+            })
+            .then_some(())
+    };
+
+    app.open(Route::Settings("permissions".into()));
+    app.until("the microphone permission", microphone);
+    let tree = app.tree();
+    let headings = tree.root().items(Role::Heading);
+    assert_eq!(
+        headings.iter().map(|node| node.label()).collect::<Vec<_>>(),
+        [text("Permissions")]
+    );
+    let nav = tree.find(Role::Navigation, text("Settings"));
+    assert_eq!(
+        nav.items(Role::Button)
+            .iter()
+            .filter(|row| row.selected() == Some(true))
+            .map(|row| row.label())
+            .collect::<Vec<_>>(),
+        [text("Permissions")]
+    );
+
+    app.open(Route::Settings("privacy".into()));
+    let tree = app.tree();
+    tree.find(Role::Heading, text("Privacy and data"));
+    tree.find(Role::Switch, text("Share usage data"));
+    assert!(microphone(&tree).is_none(), "{}", tree.outline());
 }
 
 #[test]

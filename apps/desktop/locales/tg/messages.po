@@ -7028,8 +7028,8 @@ msgid "Dictation is unavailable while Anarlog is recording a meeting."
 msgstr "Ҳангоми сабти вохӯрӣ дар Anarlog диктовка дастрас нест."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Пеш аз диктовка иҷозати микрофонро дар Танзимот > Махфият ва маълумот > Иҷозатҳои система фаъол кунед."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Пеш аз диктовка иҷозати микрофонро дар Танзимот > Иҷозатҳо фаъол кунед."
 
 #: src/dictation/mod.rs
 msgid "No speech detected. Please try again."

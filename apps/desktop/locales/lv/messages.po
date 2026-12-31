@@ -6673,8 +6673,8 @@ msgid "The focused field changed. Copy your last dictation from Settings > Dicta
 msgstr "Fokusētais lauks ir mainījies. Kopējiet pēdējo diktējumu sadaļā Iestatījumi > Diktēšana."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Pirms diktēšanas iespējojiet mikrofona atļauju sadaļā Iestatījumi > Privātums un dati > Sistēmas atļaujas."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Pirms diktēšanas iespējojiet mikrofona atļauju sadaļā Iestatījumi > Atļaujas."
 
 #: src/dictation/overlay.rs
 msgid "Press {key} to finish"

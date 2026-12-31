@@ -8395,8 +8395,8 @@ msgid "Dictation is unavailable while Anarlog is recording a meeting."
 msgstr "La dettatura non è disponibile mentre Anarlog registra una riunione."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Attiva l'autorizzazione del microfono in Impostazioni > Privacy e dati > Autorizzazioni di sistema prima di dettare."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Attiva l'autorizzazione del microfono in Impostazioni > Autorizzazioni prima di dettare."
 
 #: src/dictation/mod.rs
 msgid "No speech detected. Please try again."

@@ -6875,8 +6875,8 @@ msgid "This field can't take dictation right now. Copy your last dictation from 
 msgstr "Ne c'hall ket ar vaezienn-mañ degemer un diktadenn evit poent. Eilit ho tiktadenn ziwezhañ en Arventennoù > Diktañ."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Gweredekait an aotre evit ar mikro en Arventennoù > Prevezded > Aotreoù ar reizhiad a-raok diktañ."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Gweredekait an aotre evit ar mikro en Arventennoù > Aotreoù a-raok diktañ."
 
 #: src/dictation/overlay.rs
 msgid "Finishing…"

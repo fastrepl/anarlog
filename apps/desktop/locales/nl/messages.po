@@ -9934,8 +9934,8 @@ msgid "Empty selection"
 msgstr "Lege selectie"
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Schakel toestemming voor de microfoon in via Instellingen > Privacy en gegevens > Systeemtoestemmingen voordat je dicteert."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Schakel toestemming voor de microfoon in via Instellingen > Rechten voordat je dicteert."
 
 #: src/editor/document.rs
 msgid "Expected a nonempty ProseMirror document; original retained"

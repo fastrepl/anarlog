@@ -3918,8 +3918,8 @@ msgid "Enable dictation"
 msgstr "Włącz dyktowanie"
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Przed dyktowaniem włącz uprawnienie do mikrofonu w Ustawieniach > Prywatność i dane > Uprawnienia systemowe."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Przed dyktowaniem włącz uprawnienie do mikrofonu w Ustawieniach > Uprawnienia."
 
 #: src/platform/permissions.rs
 #: src/product/local/view.rs

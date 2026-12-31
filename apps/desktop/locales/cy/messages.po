@@ -6918,8 +6918,8 @@ msgid "This field can't take dictation right now. Copy your last dictation from 
 msgstr "Ni all y maes hwn dderbyn arddweud ar hyn o bryd. Copïwch eich arddweud diwethaf o Gosodiadau > Arddweud."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Trowch ganiatâd y microffon ymlaen yn Gosodiadau > Preifatrwydd a data > Caniatadau'r system cyn arddweud."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Trowch ganiatâd y microffon ymlaen yn Gosodiadau > Caniatadau cyn arddweud."
 
 #: src/dictation/overlay.rs
 msgid "Finishing…"

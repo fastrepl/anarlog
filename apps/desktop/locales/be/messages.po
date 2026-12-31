@@ -6714,8 +6714,8 @@ msgid "The focused field changed. Copy your last dictation from Settings > Dicta
 msgstr "Актыўнае поле змянілася. Скапіюйце апошнюю дыктоўку: Налады > Дыктоўка."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Перш чым дыктаваць, дазвольце доступ да мікрафона: Налады > Прыватнасць і даныя > Сістэмныя дазволы."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Перш чым дыктаваць, дазвольце доступ да мікрафона: Налады > Дазволы."
 
 #: src/dictation/overlay.rs
 msgid "Press {key} to finish"

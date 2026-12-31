@@ -10339,8 +10339,8 @@ msgid "Empty selection"
 msgstr "未选择任何内容"
 
 #: src/dictation/mod.rs:1833
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "听写前，请在“设置 > 隐私和数据 > 系统权限”中开启麦克风权限。"
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "听写前，请在“设置 > 权限”中开启麦克风权限。"
 
 #: src/editor/document.rs:442
 msgid "Expected a nonempty ProseMirror document; original retained"

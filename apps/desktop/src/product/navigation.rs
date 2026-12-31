@@ -100,6 +100,24 @@ pub const PAGES: &[Page] = &[
         false,
     ),
     page_entry(
+        "permissions",
+        "App",
+        "Permissions",
+        "product/HandIcon.svg",
+        &[
+            "System permissions",
+            "Microphone",
+            "System audio",
+            #[cfg(target_os = "macos")]
+            "Screen recording (optional)",
+            #[cfg(target_os = "macos")]
+            "Accessibility",
+            #[cfg(target_os = "macos")]
+            "Calendar",
+        ],
+        false,
+    ),
+    page_entry(
         "shortcuts",
         "App",
         "Shortcuts",
@@ -266,14 +284,6 @@ pub const PAGES: &[Page] = &[
             "Data location",
             "Notes database",
             "Export location",
-            "Permissions",
-            "System permissions",
-            "Microphone",
-            "System audio",
-            #[cfg(target_os = "macos")]
-            "Screen recording (optional)",
-            "Accessibility",
-            "Calendar",
         ],
         false,
     ),
@@ -530,7 +540,7 @@ pub fn former_labels(page: Page) -> &'static [&'static str] {
         "app" => &["Appearance"],
         "profile" => &["Account and billing"],
         "plan" => &["Account and billing"],
-        "privacy" => &["Permissions"],
+        "permissions" => &["System permissions"],
         "sync" => &["Notes and sync"],
         "developers" => &["Developers"],
         "transcription" => &["AI", "Transcription", "Dictionary"],
@@ -557,7 +567,6 @@ pub fn page(id: &str) -> Page {
         "audio" => "meetings",
         "appearance" => "app",
         "stats" => "insights",
-        "permissions" => "privacy",
         "account" => "profile",
         "billing" => "plan",
         "keyboard" | "hotkeys" => "shortcuts",
@@ -657,13 +666,13 @@ mod tests {
             ("audio", "meetings"),
             ("appearance", "app"),
             ("stats", "insights"),
-            ("permissions", "privacy"),
             ("account", "profile"),
             ("billing", "plan"),
             ("keyboard", "shortcuts"),
         ] {
             assert_eq!(page(alias), page(canonical));
         }
+        assert_eq!(page("permissions").id, "permissions");
         assert_eq!(page("unknown").id, "app");
     }
 
@@ -687,13 +696,17 @@ mod tests {
         assert_eq!(found("brief"), ["meetings"]);
         assert_eq!(found("app lock"), ["privacy"]);
         assert_eq!(found("cuts"), ["shortcuts"]);
-        assert_eq!(found("phone"), ["meetings", "dictation", "privacy"]);
+        assert_eq!(found("phone"), ["permissions", "meetings", "dictation"]);
         assert_eq!(found("retention"), ["privacy"]);
         assert_eq!(found("data location"), ["privacy"]);
         assert_eq!(found("speech-to-text"), ["dictation"]);
         assert_eq!(found("notes and sync"), ["sync"]);
         assert_eq!(found("policies"), ["team"]);
-        assert_eq!(found("microphone"), ["meetings", "dictation", "privacy"]);
+        assert_eq!(
+            found("microphone"),
+            ["permissions", "meetings", "dictation"]
+        );
+        assert_eq!(found("system permissions"), ["permissions"]);
         assert!(found("no such setting").is_empty());
         assert_eq!(found("").len(), PAGES.len());
     }

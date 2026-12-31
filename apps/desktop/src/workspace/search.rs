@@ -492,7 +492,8 @@ mod tests {
             ("Billing", "plan"),
             ("account and billing", "profile"),
             ("account and billing", "plan"),
-            ("permissions", "privacy"),
+            ("permissions", "permissions"),
+            ("system permissions", "permissions"),
             ("notes and sync", "sync"),
             ("developers", "developers"),
             ("transcription", "transcription"),
@@ -533,7 +534,7 @@ mod tests {
             ["All Notes", "Shared roadmap"]
         );
         let settings = rows(&library(), &[], "settings");
-        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 19);
+        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 20);
         assert_eq!(
             settings[1].destination(),
             Some((Route::Settings("app".into()), true))
