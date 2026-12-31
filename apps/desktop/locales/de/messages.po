@@ -125,6 +125,10 @@ msgstr "Einrichten"
 msgid "Share this folder"
 msgstr "Diesen Ordner teilen"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Melden Sie sich mit einem Tarif an, für den Sie bereits bezahlen. Aufrufe zählen zu den Limits dieses Tarifs."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Ein Teil des Audios wurde möglicherweise bereits an Ihren Transkriptionsanbieter gesendet. Anarlog sendet ihn daher nicht noch einmal, es sei denn, Sie versuchen es erneut."
@@ -4857,6 +4861,10 @@ msgstr "Teilen Sie ein Element mit einem Gast oder fügen Sie es für alle zu ei
 msgid "Share usage data"
 msgstr "Nutzungsdaten teilen"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Gelten gemeinsam für Cloud-Synchronisierung und Ihre Workspaces."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Freigabelink · Nur ansehen"
@@ -5533,6 +5541,10 @@ msgstr "Das Update konnte nicht heruntergeladen werden"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Design"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Diese Regeln gelten für alle Mitglieder. Im Zweifel lehnt der Server Freigabeänderungen ab."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
@@ -8443,6 +8455,10 @@ msgstr "Modellanbieter"
 #: src/product/providers.rs
 msgid "Reasoning effort saved."
 msgstr "Denkaufwand gespeichert."
+
+#: src/product/providers.rs
+msgid "Picking a model downloads it. Downloaded models are listed under On-device models."
+msgstr "Durch das Auswählen eines Modells wird es heruntergeladen. Heruntergeladene Modelle werden unter „Modelle auf dem Gerät“ aufgeführt."
 
 #: src/product/providers/antigravity.rs
 msgid "Uses the Gemini models in your Google AI plan through Google's own Antigravity agent, signed in with your Google account. Summaries and chat send the note's transcript and your messages to Google. Google's Antigravity terms let Google use what you send to improve its products, with human reviewers, and ask you not to send confidential information."

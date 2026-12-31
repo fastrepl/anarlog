@@ -93,6 +93,10 @@ msgstr "Konfigurera"
 msgid "Share this folder"
 msgstr "Dela den här mappen"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Logga in med en plan som du redan betalar för. Anrop räknas av mot planens gränser."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "En del av ljudet kan redan ha skickats till din transkriptionsleverantör, så Anarlog skickar det inte igen om du inte försöker igen."
@@ -4825,6 +4829,10 @@ msgstr "Dela ett objekt med en gäst eller lägg till det i ett team för alla."
 msgid "Share usage data"
 msgstr "Dela användningsdata"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Delas mellan molnsynkronisering och dina arbetsytor."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Delad länk · Endast visning"
@@ -5502,6 +5510,10 @@ msgstr "Det gick inte att ladda ned uppdateringen"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Tema"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "De här reglerna gäller alla medlemmar. Om servern inte kan kontrollera en delningsändring blockeras den."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

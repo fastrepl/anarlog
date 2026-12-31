@@ -125,6 +125,10 @@ msgstr "Gosod"
 msgid "Share this folder"
 msgstr "Rhannu'r ffolder hon"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Mewngofnodwch gyda chynllun rydych eisoes yn talu amdano. Mae ceisiadau'n cyfrif tuag at derfynau'r cynllun hwnnw."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Efallai fod peth sain eisoes wedi'i hanfon at eich darparwr trawsgrifio, felly ni fydd Anarlog yn ei hanfon eto oni bai eich bod yn ceisio eto."
@@ -4881,6 +4885,10 @@ msgstr "Rhannwch un eitem â gwestai, neu ei hychwanegu at Dîm i bawb."
 msgid "Share usage data"
 msgstr "Rhannu data defnydd"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Wedi'u rhannu rhwng cysoni â'r cwmwl a'ch mannau gwaith."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Dolen rannu · Gweld yn unig"
@@ -5550,6 +5558,10 @@ msgstr "Methwyd â lawrlwytho'r diweddariad"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Thema"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Mae'r rheolau hyn yn berthnasol i bob aelod. Os na ellir gwirio newid rhannu, mae'r gweinydd yn ei wrthod."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

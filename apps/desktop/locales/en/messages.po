@@ -125,6 +125,10 @@ msgstr "Set up"
 msgid "Share this folder"
 msgstr "Share this folder"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Sign in with a plan you already pay for. Calls count against that plan's limits."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
@@ -4935,6 +4939,10 @@ msgstr "Share one item with a guest, or add it to a Team for everyone."
 msgid "Share usage data"
 msgstr "Share usage data"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Shared across cloud sync and your workspaces."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Shared link · View only"
@@ -5619,6 +5627,10 @@ msgstr "Theme"
 #: src/settings/automations/workflow-builder.tsx
 msgid "Then"
 msgstr "Then"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "These rules apply to every member. Sharing changes fail closed on the server."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

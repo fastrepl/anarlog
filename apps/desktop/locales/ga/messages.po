@@ -125,6 +125,10 @@ msgstr "Socraigh"
 msgid "Share this folder"
 msgstr "Comhroinn an fillteán seo"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Sínigh isteach le plean a n-íocann tú as cheana. Áirítear iarratais i dteorainneacha an phlean sin."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "B'fhéidir gur seoladh cuid den fhuaim chuig do sholáthraí tras-scríofa cheana féin, mar sin ní sheolfaidh Anarlog arís í mura dtriaileann tú arís."
@@ -4889,6 +4893,10 @@ msgstr "Comhroinn mír amháin le haoi, nó cuir le Foireann í do gach duine."
 msgid "Share usage data"
 msgstr "Comhroinn sonraí úsáide"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Roinnte idir an sioncronú néil agus do spásanna oibre."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Nasc comhroinnte · Féachaint amháin"
@@ -5558,6 +5566,10 @@ msgstr "Theip ar íoslódáil an nuashonraithe"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Téama"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Baineann na rialacha seo le gach ball. Mura féidir athrú comhroinnte a sheiceáil, diúltaíonn an freastalaí dó."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

@@ -125,6 +125,10 @@ msgstr "Sozlash"
 msgid "Share this folder"
 msgstr "Bu jildni ulashish"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Allaqachon haq to'layotgan tarifingiz bilan kiring. So'rovlar o'sha tarif chegaralariga kiradi."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Audioning bir qismi transkripsiya provayderingizga allaqachon yuborilgan bo'lishi mumkin, shuning uchun o'zingiz qayta urinmaguningizcha Anarlog uni yana yubormaydi."
@@ -4889,6 +4893,10 @@ msgstr "Bitta elementni mehmon bilan ulashing yoki hamma uchun jamoaga qo'shing.
 msgid "Share usage data"
 msgstr "Foydalanish ma'lumotlarini ulashish"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Bulutli sinxronlash va ish maydonlaringiz uchun umumiy."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Ulashilgan havola · Faqat ko'rish"
@@ -5558,6 +5566,10 @@ msgstr "Yangilanishni yuklab olib bo'lmadi"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Mavzu"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Bu qoidalar har bir a'zoga tegishli. Ulashishdagi o'zgarishlarni server tekshira olmasa, rad etadi."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

@@ -3598,6 +3598,13 @@ impl TeamsView {
                 .flex()
                 .flex_col()
                 .gap_6()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(note("These rules apply to every member. Sharing changes fail closed on the server.", cx)),
+                )
                 .child(controls::setting_row(
                     allow_link_label.text,
                     None,

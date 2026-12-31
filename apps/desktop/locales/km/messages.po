@@ -4488,6 +4488,10 @@ msgstr ""
 msgid "Share usage data"
 msgstr "ចែករំលែកទិន្នន័យការប្រើប្រាស់"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr ""
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr ""
@@ -5109,6 +5113,10 @@ msgstr ""
 #: src/settings/appearance/theme.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
+msgstr ""
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
 msgstr ""
 
 #: src/resource-sharing/share-dialog.tsx

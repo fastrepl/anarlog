@@ -125,6 +125,10 @@ msgstr "Issettja"
 msgid "Share this folder"
 msgstr "Aqsam dan il-folder"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Idħol bi pjan li diġà tħallas għalih. It-talbiet jgħoddu mal-limiti ta' dak il-pjan."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Jista' jkun li parti mill-awdjo diġà ntbagħtet lill-fornitur tat-traskrizzjoni tiegħek, għalhekk Anarlog mhux se jerġa' jibgħatha sakemm ma terġax tipprova int."
@@ -4881,6 +4885,10 @@ msgstr "Aqsam element wieħed ma' mistieden, jew żidu ma' Tim għal kulħadd."
 msgid "Share usage data"
 msgstr "Aqsam id-dejta tal-użu"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Maqsuma bejn is-sinkronizzazzjoni fil-cloud u l-ispazji tax-xogħol tiegħek."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Link maqsum · Biex tara biss"
@@ -5550,6 +5558,10 @@ msgstr "It-tniżżil tal-aġġornament falla"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Tema"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Dawn ir-regoli japplikaw għal kull membru. Jekk is-server ma jkunx jista' jivverifikahom, it-tibdiliet fil-kondiviżjoni jiġu rrifjutati."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

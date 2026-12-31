@@ -125,6 +125,10 @@ msgstr "დაყენება"
 msgid "Share this folder"
 msgstr "ამ საქაღალდის გაზიარება"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "შედით გეგმით, რომელშიც უკვე იხდით. გამოძახებები ამ გეგმის ლიმიტებში ითვლება."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "აუდიოს ნაწილი შესაძლოა უკვე გაგზავნილი იყოს თქვენს ტრანსკრიფციის პროვაიდერთან, ამიტომ Anarlog მას ხელახლა არ გაგზავნის, თუ თქვენ ხელახლა არ სცდით."
@@ -4881,6 +4885,10 @@ msgstr "გაუზიარეთ ერთი ელემენტი სტ
 msgid "Share usage data"
 msgstr "გამოყენების მონაცემების გაზიარება"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "საერთოა ღრუბლოვანი სინქრონიზაციისა და თქვენი სამუშაო სივრცეებისთვის."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "გაზიარების ბმული · მხოლოდ ნახვა"
@@ -5550,6 +5558,10 @@ msgstr "განახლება ვერ ჩამოიტვირთა"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "თემა"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "ეს წესები ყველა წევრზე ვრცელდება. თუ სერვერი წესებს ვერ შეამოწმებს, გაზიარების ცვლილებები იბლოკება."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

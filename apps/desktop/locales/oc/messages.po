@@ -125,6 +125,10 @@ msgstr "Configurar"
 msgid "Share this folder"
 msgstr "Partejar aqueste dossièr"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Connectatz-vos amb un abonament que pagatz ja. Las requèstas comptan dins los limits d'aquel abonament."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Benlèu qu'una partida de l'àudio es ja estada mandada a vòstre provesidor de transcripcion, doncas Anarlog la tornarà pas mandar levat se tornatz ensajar."
@@ -4881,6 +4885,10 @@ msgstr "Partejatz un element amb un convidat, o apondètz-lo a una equipa per to
 msgid "Share usage data"
 msgstr "Partejar las donadas d'utilizacion"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Partejats entre la sincronizacion cloud e vòstres espacis de trabalh."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Ligam partejat · Lectura sola"
@@ -5550,6 +5558,10 @@ msgstr "Lo telecargament de la mesa a jorn a fracassat"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Tèma"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Aquestas règlas s'aplican a cada membre. Se lo servidor pòt pas validar un cambiament de partiment, lo refusa."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

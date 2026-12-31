@@ -125,6 +125,10 @@ msgstr "설정"
 msgid "Share this folder"
 msgstr "이 폴더 공유"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "이미 결제 중인 플랜으로 로그인하세요. 요청은 해당 플랜의 사용 한도에 포함돼요."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "오디오 일부가 사용 중인 전사 제공업체로 이미 전송됐을 수 있어요. 그래서 직접 다시 시도하지 않는 한 Anarlog가 그 오디오를 다시 보내지 않아요."
@@ -4883,6 +4887,10 @@ msgstr "항목 하나를 게스트와 공유하거나, 팀에 추가해 모든 �
 msgid "Share usage data"
 msgstr "사용 데이터 공유"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "클라우드 동기화와 워크스페이스에 공통으로 적용돼요."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "공유 링크 · 보기 전용"
@@ -5563,6 +5571,10 @@ msgstr "테마"
 #: src/settings/automations/workflow-builder.tsx
 msgid "Then"
 msgstr "그다음"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "이 규칙은 모든 멤버에게 적용돼요. 서버에서 확인할 수 없으면 공유 변경은 거부돼요."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

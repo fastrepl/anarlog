@@ -4610,6 +4610,10 @@ msgstr "Deelt een Element mat engem Gaascht oder setzt et bei enger Equipe fir j
 msgid "Share usage data"
 msgstr "Notzungsdaten deelen"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Gëllt zesumme fir d'Cloud-Synchroniséierung an Är Aarbechtsberäicher."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Gedeelte Link · Nëmme kucken"
@@ -5235,6 +5239,10 @@ msgstr "Den Download vum Update ass feelgeschloen"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Erschéinungsbild"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Dës Reegele gëlle fir all Member. Ännerunge beim Deelen, déi de Server net bestätege kann, gi refuséiert."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
@@ -9393,6 +9401,10 @@ msgstr "Abonnementer"
 #: src/meeting/upload.rs
 msgid "Transcription stopped"
 msgstr "Transkriptioun gestoppt"
+
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Loggt Iech mat enger Offer an, déi Dir scho bezuelt. D'Ufroen ziele fir d'Limitte vun där Offer."
 
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."

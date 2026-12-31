@@ -121,6 +121,10 @@ msgstr "Configura"
 msgid "Share this folder"
 msgstr "Condividi questa cartella"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Accedi con un piano che paghi già. Le chiamate vengono conteggiate nei limiti di quel piano."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Una parte dell'audio potrebbe essere già stata inviata al tuo provider di trascrizione, quindi Anarlog non la invierà di nuovo a meno che tu non riprovi."
@@ -4844,6 +4848,10 @@ msgstr "Condividi un elemento con un ospite o aggiungilo a un team per condivide
 msgid "Share usage data"
 msgstr "Condividi dati di utilizzo"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Condivisi tra la sincronizzazione cloud e le tue aree di lavoro."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Link condiviso · Sola lettura"
@@ -5520,6 +5528,10 @@ msgstr "Download dell'aggiornamento non riuscito"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Tema"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Queste regole si applicano a tutti i membri. In caso di errore, il server rifiuta le modifiche alla condivisione."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
@@ -12091,6 +12103,10 @@ msgstr "Incolla il codice di autorizzazione per continuare."
 #: src/product/providers.rs
 msgid "Paste the coding API key from your Kimi Code membership."
 msgstr "Incolla la chiave API per la programmazione del tuo abbonamento Kimi Code."
+
+#: src/product/providers.rs
+msgid "Picking a model downloads it. Downloaded models are listed under On-device models."
+msgstr "Scegliendo un modello, questo viene scaricato. I modelli scaricati sono elencati in Modelli sul dispositivo."
 
 #: src/product/providers.rs
 msgid "Press Return to save the provider, or clear the API key field."

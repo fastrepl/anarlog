@@ -8624,6 +8624,10 @@ msgstr "Udostępnij ten folder"
 msgid "Share usage data"
 msgstr "Udostępniaj dane o użytkowaniu"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Wspólne dla synchronizacji z chmurą i Twoich obszarów roboczych."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Udostępniony link · Tylko wyświetlanie"
@@ -8930,6 +8934,10 @@ msgstr "Zaloguj się na swoje konto"
 #: src/product/providers.rs
 msgid "Sign-in was declined or failed."
 msgstr "Logowanie zostało odrzucone lub nie powiodło się."
+
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Zaloguj się przy użyciu planu, za który już płacisz. Wywołania wliczają się do limitów tego planu."
 
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
@@ -9930,6 +9938,10 @@ msgstr "Te zmiany nie są już dostępne."
 #: src/product/sharing/popover.rs
 msgid "These people will get access to this note: {names}"
 msgstr "Te osoby otrzymają dostęp do tej notatki: {names}"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Te zasady obowiązują wszystkich członków. Jeśli serwer nie może ich potwierdzić, zmiany udostępniania są blokowane."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

@@ -125,6 +125,10 @@ msgstr "Kefluniañ"
 msgid "Share this folder"
 msgstr "Rannañ an teuliad-mañ"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Kevreit gant ur steuñv a baeit dija. Kontet e vez ar rekedoù e bevennoù ar steuñv-se."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Marteze ez eus bet kaset un tamm eus ar son d'ho pourchaser treuzskrivañ dija, setu ne gaso ket Anarlog anezhañ ur wech ouzhpenn ma ne esaeit ket adarre."
@@ -4889,6 +4893,10 @@ msgstr "Rannit un elfenn gant ur c'houviad, pe ouzhpennit anezhi d'ur skipailh e
 msgid "Share usage data"
 msgstr "Rannañ roadennoù implij"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Rannet etre ar goubredañ er c'houmoul hag ho takadoù labour."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Ere rannet · Gwelet hepken"
@@ -5558,6 +5566,10 @@ msgstr "C'hwitet eo pellgargadenn an hizivadenn"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Tem"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Talvezout a ra ar reolennoù-mañ evit pep ezel. Stanket e vez ar c'hemmoù rannañ gant ar servijer ma n'hall ket gwiriañ anezho."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

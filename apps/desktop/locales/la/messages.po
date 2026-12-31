@@ -4602,6 +4602,10 @@ msgstr "Communica unam rem cum hospite, aut adde eam ad turmam pro omnibus."
 msgid "Share usage data"
 msgstr "Data usus communicare"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Communes synchronizationi per nubem et spatiis operandi tuis."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Nexus communicatus · Videre tantum licet"
@@ -5227,6 +5231,10 @@ msgstr "Renovatio depromi non potuit"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Thema"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Hae regulae ad omnes sodales pertinent. Mutationes communicationis quas servitorium confirmare non potest negantur."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
@@ -9385,6 +9393,10 @@ msgstr "Subscriptiones"
 #: src/meeting/upload.rs
 msgid "Transcription stopped"
 msgstr "Transcriptio desiit"
+
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Intra cum ordine pro quo iam solvis. Petitiones in limitibus illius ordinis numerantur."
 
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."

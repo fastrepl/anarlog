@@ -125,6 +125,10 @@ msgstr "Stel op"
 msgid "Share this folder"
 msgstr "Deel hierdie vouer"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Meld aan met 'n plan waarvoor jy reeds betaal. Versoeke tel mee vir daardie plan se limiete."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Van die klank is dalk reeds na jou transkripsieverskaffer gestuur, so Anarlog sal dit nie weer stuur nie, tensy jy weer probeer."
@@ -4881,6 +4885,10 @@ msgstr "Deel een item met 'n gas, of voeg dit by 'n span vir almal."
 msgid "Share usage data"
 msgstr "Deel gebruiksdata"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Gedeel tussen wolksinkronisering en jou werkruimtes."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Gedeelde skakel · Net bekyk"
@@ -5550,6 +5558,10 @@ msgstr "Kon nie die opdatering aflaai nie"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Tema"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Hierdie reëls geld vir elke lid. As die bediener nie 'n deelverandering kan nagaan nie, weier dit die verandering."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

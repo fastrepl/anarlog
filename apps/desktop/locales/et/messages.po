@@ -125,6 +125,10 @@ msgstr "Seadista"
 msgid "Share this folder"
 msgstr "Jagage seda kausta"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Logige sisse paketiga, mille eest juba maksate. Päringud lähevad arvesse selle paketi piirangutes."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Osa helist võib olla juba teie transkribeerimisteenusele saadetud, seega ei saada Anarlog seda uuesti, kui te just uuesti ei proovi."
@@ -4833,6 +4837,10 @@ msgstr "Jagage üht üksust külalisega või lisage see meeskonda kõigi jaoks."
 msgid "Share usage data"
 msgstr "Kasutusandmete jagamine"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Ühised pilvesünkroonimise ja teie tööruumide jaoks."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Jagamislink · Ainult vaatamine"
@@ -5502,6 +5510,10 @@ msgstr "Värskenduse allalaadimine ebaõnnestus"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Teema"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Need reeglid kehtivad kõigile liikmetele. Kui server ei saa neid kontrollida, siis jagamise muudatused blokeeritakse."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

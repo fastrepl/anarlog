@@ -125,6 +125,10 @@ msgstr "Танзим кардан"
 msgid "Share this folder"
 msgstr "Мубодилаи ин ҷузвдон"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Бо тарифе ворид шавед, ки аллакай барояш пардохт мекунед. Дархостҳо ба ҳудуди ҳамон тариф ҳисоб мешаванд."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Шояд як қисми аудио аллакай ба провайдери транскрипсияи шумо фиристода шудааст, бинобар ин Anarlog онро дубора намефиристад, магар ин ки худатон аз нав кӯшиш кунед."
@@ -4881,6 +4885,10 @@ msgstr "Як чизро бо меҳмон мубодила кунед ё онр�
 msgid "Share usage data"
 msgstr "Мубодилаи маълумоти истифода"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Дар ҳамоҳангсозии абрӣ ва фазоҳои кории шумо муштарак аст."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Пайванди мубодила · Танҳо дидан"
@@ -5550,6 +5558,10 @@ msgstr "Навсозӣ боргирӣ нашуд"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Мавзӯи ороиш"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Ин қоидаҳо ба ҳар як аъзо дахл доранд. Агар қоидаро санҷидан мумкин набошад, сервер тағйироти мубодиларо рад мекунад."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

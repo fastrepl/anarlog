@@ -125,6 +125,10 @@ msgstr "Тохируулах"
 msgid "Share this folder"
 msgstr "Энэ хавтсыг хуваалцах"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Аль хэдийн төлж байгаа багцаараа нэвтэрнэ үү. Хүсэлтүүд тэр багцын хязгаарт тооцогдоно."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Аудионы зарим хэсэг таны бичвэрт буулгах үйлчилгээ үзүүлэгч рүү аль хэдийн илгээгдсэн байж магадгүй тул та дахин оролдохгүй бол Anarlog үүнийг дахин илгээхгүй."
@@ -4889,6 +4893,10 @@ msgstr "Нэг зүйлийг зочинтой хуваалцах эсвэл б�
 msgid "Share usage data"
 msgstr "Ашиглалтын өгөгдлийг хуваалцах"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Үүлэн синк болон таны ажлын орон зайнуудад хамтад нь ашиглагдана."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Хуваалцсан холбоос · Зөвхөн үзэх"
@@ -5558,6 +5566,10 @@ msgstr "Шинэчлэлтийг татаж чадсангүй"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Өнгөний загвар"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Эдгээр дүрэм гишүүн бүрд үйлчилнэ. Шалгаж чадахгүй тохиолдолд хуваалцах өөрчлөлтийг сервер хориглоно."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

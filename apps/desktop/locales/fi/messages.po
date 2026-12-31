@@ -125,6 +125,10 @@ msgstr "Määritä"
 msgid "Share this folder"
 msgstr "Jaa tämä kansio"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Kirjaudu paketilla, josta maksat jo. Pyynnöt lasketaan kyseisen paketin rajoihin."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Osa äänestä on saatettu jo lähettää litterointipalvelullesi, joten Anarlog ei lähetä sitä uudelleen, ellet yritä uudelleen."
@@ -4833,6 +4837,10 @@ msgstr "Jaa yksi kohde vieraalle tai lisää se tiimiin kaikkien käyttöön."
 msgid "Share usage data"
 msgstr "Jaa käyttötiedot"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Yhteiset pilvisynkronoinnille ja työtiloillesi."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Jakolinkki · Vain katselu"
@@ -5502,6 +5510,10 @@ msgstr "Päivityksen lataaminen epäonnistui"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Teema"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Nämä säännöt koskevat kaikkia jäseniä. Jos palvelin ei voi tarkistaa niitä, jakamismuutokset estetään."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

@@ -8631,6 +8631,10 @@ msgstr "Поділитися цією папкою"
 msgid "Share usage data"
 msgstr "Надсилати дані про використання"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Спільні для хмарної синхронізації та ваших робочих просторів."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Посилання спільного доступу · Лише перегляд"
@@ -8937,6 +8941,10 @@ msgstr "Увійдіть у свій обліковий запис"
 #: src/product/providers.rs
 msgid "Sign-in was declined or failed."
 msgstr "Вхід відхилено або не вдалося виконати."
+
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Увійдіть із планом, за який уже платите. Запити враховуються в лімітах цього плану."
 
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
@@ -9937,6 +9945,10 @@ msgstr "Ці зміни більше недоступні."
 #: src/product/sharing/popover.rs
 msgid "These people will get access to this note: {names}"
 msgstr "Ці люди отримають доступ до цієї нотатки: {names}"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Ці правила діють для всіх учасників. Якщо сервер не може їх перевірити, зміни спільного доступу блокуються."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

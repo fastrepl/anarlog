@@ -125,6 +125,10 @@ msgstr "Nastavi"
 msgid "Share this folder"
 msgstr "Deli to mapo"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Prijavite se s paketom, ki ga že plačujete. Klici se štejejo v omejitve tega paketa."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Del zvoka je bil morda že poslan vašemu ponudniku transkripcije, zato ga Anarlog ne bo znova poslal, razen če poskusite znova."
@@ -4889,6 +4893,10 @@ msgstr "En element delite z gostom ali ga dodajte v ekipo za vse."
 msgid "Share usage data"
 msgstr "Deli podatke o uporabi"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Skupno za sinhronizacijo v oblaku in vaše delovne prostore."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Povezava za deljenje · Samo ogled"
@@ -5558,6 +5566,10 @@ msgstr "Prenos posodobitve ni uspel"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Tema"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Ta pravila veljajo za vsakega člana. Če spremembe deljenja ni mogoče preveriti, jo strežnik zavrne."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

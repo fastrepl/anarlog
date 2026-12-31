@@ -4602,6 +4602,10 @@ msgstr "Partekatu elementu bat gonbidatu batekin, edo gehitu talde batera guztie
 msgid "Share usage data"
 msgstr "Partekatu erabilera-datuak"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Hodeiko sinkronizazioaren eta zure lan-eremuen artean partekatuta."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Esteka partekatua · Ikusi soilik"
@@ -5227,6 +5231,10 @@ msgstr "Eguneratzearen deskargak huts egin du"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Gaia"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Arau hauek kide guztiei aplikatzen zaizkie. Zerbitzariak partekatze-aldaketa bat egiaztatu ezin badu, blokeatu egiten du."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
@@ -9385,6 +9393,10 @@ msgstr "Harpidetzak"
 #: src/meeting/upload.rs
 msgid "Transcription stopped"
 msgstr "Transkripzioa gelditu da"
+
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Hasi saioa jada ordaintzen duzun plan batekin. Eskaerak plan horren mugetarako zenbatzen dira."
 
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."

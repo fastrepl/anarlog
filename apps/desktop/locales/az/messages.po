@@ -125,6 +125,10 @@ msgstr "Qurun"
 msgid "Share this folder"
 msgstr "Bu qovluğu paylaşın"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Artıq ödədiyiniz planla daxil olun. Sorğular həmin planın limitlərindən çıxılır."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Audionun bir hissəsi artıq transkripsiya provayderinizə göndərilmiş ola bilər, buna görə siz yenidən cəhd etməsəniz, Anarlog onu təkrar göndərməyəcək."
@@ -4881,6 +4885,10 @@ msgstr "Bir elementi qonaqla paylaşın və ya hamı üçün Komandaya əlavə e
 msgid "Share usage data"
 msgstr "İstifadə məlumatlarını göndərin"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Bulud sinxronlaşdırması və iş sahələriniz arasında bölünür."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Paylaşım keçidi · Yalnız baxış"
@@ -5550,6 +5558,10 @@ msgstr "Yeniləməni endirmək alınmadı"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Tema"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Bu qaydalar bütün üzvlərə aiddir. Qaydanı yoxlamaq mümkün olmasa, server paylaşım dəyişikliklərini bloklayır."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

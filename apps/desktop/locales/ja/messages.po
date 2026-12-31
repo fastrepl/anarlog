@@ -125,6 +125,10 @@ msgstr "セットアップ"
 msgid "Share this folder"
 msgstr "このフォルダを共有"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "すでに契約しているプランでサインインします。利用分はそのプランの上限にカウントされます。"
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "一部の音声が、ご利用の文字起こしプロバイダーにすでに送信されている可能性があるため、ご自身で再試行しない限り、Anarlogがその音声を再送信することはありません。"
@@ -4883,6 +4887,10 @@ msgstr "1つの項目をゲストと共有するか、チームに追加して�
 msgid "Share usage data"
 msgstr "使用状況データを共有"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "クラウド同期とワークスペース全体で共通です。"
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "共有リンク · 閲覧のみ"
@@ -5563,6 +5571,10 @@ msgstr "テーマ"
 #: src/settings/automations/workflow-builder.tsx
 msgid "Then"
 msgstr "その後"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "これらのルールはすべてのメンバーに適用されます。サーバーで確認できない場合、共有の変更は拒否されます。"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

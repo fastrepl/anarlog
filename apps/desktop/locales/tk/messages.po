@@ -93,6 +93,10 @@ msgstr "Sazlaň"
 msgid "Share this folder"
 msgstr "Bu bukjany paýlaşyň"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Eýýäm töleýän tarifiňiz bilen giriň. Ýüz tutmalar şol tarifiň çäklerine goşulýar."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Sesiň bir bölegi eýýäm transkripsiýa üpjün edijiňize iberilen bolmagy mümkin, şonuň üçin siz gaýtadan synanyşmasaňyz, Anarlog ony gaýtadan ibermez."
@@ -4849,6 +4853,10 @@ msgstr "Bir elementi myhman bilen paýlaşyň ýa-da ony hemmeler üçin topara 
 msgid "Share usage data"
 msgstr "Ulanyş maglumatlaryny paýlaşmak"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Bulut sinhronlaşdyrmasy we iş giňişlikleriňiz üçin umumy."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Paýlaşylan salgy · Diňe görmek"
@@ -5514,6 +5522,10 @@ msgstr "Täzelenmäni ýükläp alyp bolmady"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Tema"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Bu düzgünler her agza degişli. Barlap bolmasa, serwer paýlaşma üýtgeşmelerini gadagan edýär."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

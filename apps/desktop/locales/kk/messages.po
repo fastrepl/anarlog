@@ -125,6 +125,10 @@ msgstr "Баптау"
 msgid "Share this folder"
 msgstr "Бұл қалтаны бөлісу"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Төлеп жүрген тарифіңізбен кіріңіз. Сұраулар сол тарифтің шектеулеріне есептеледі."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Аудионың бір бөлігі транскрипция провайдеріңізге жіберіліп қойған болуы мүмкін, сондықтан өзіңіз қайталап көрмесеңіз, Anarlog оны қайта жібермейді."
@@ -4881,6 +4885,10 @@ msgstr "Бір элементті қонақпен бөлісіңіз немес
 msgid "Share usage data"
 msgstr "Пайдалану деректерін бөлісу"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Бұлттық синхрондау мен жұмыс кеңістіктеріңізге ортақ."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Ортақ сілтеме · Тек көру"
@@ -5550,6 +5558,10 @@ msgstr "Жаңарту жүктеп алынбады"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Тақырып"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Бұл ережелер әр мүшеге қолданылады. Сервер бөлісу өзгерісін тексере алмаса, оны қабылдамайды."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

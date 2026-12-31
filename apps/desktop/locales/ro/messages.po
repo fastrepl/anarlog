@@ -125,6 +125,10 @@ msgstr "Configurați"
 msgid "Share this folder"
 msgstr "Partajați acest dosar"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Intrați în cont cu un plan pe care îl plătiți deja. Solicitările sunt incluse în limitele acelui plan."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Este posibil ca o parte din sunet să fi fost deja trimisă furnizorului dvs. de transcriere, așa că Anarlog nu o va trimite din nou decât dacă reîncercați."
@@ -4889,6 +4893,10 @@ msgstr "Partajați un element cu un invitat sau adăugați-l într-o echipă pen
 msgid "Share usage data"
 msgstr "Partajați datele de utilizare"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Partajate între sincronizarea în cloud și spațiile dvs. de lucru."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Link partajat · Doar vizualizare"
@@ -5558,6 +5566,10 @@ msgstr "Descărcarea actualizării a eșuat"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Temă"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Aceste reguli se aplică tuturor membrilor. În caz de eroare, serverul refuză modificările de partajare."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

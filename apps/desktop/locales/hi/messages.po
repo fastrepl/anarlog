@@ -93,6 +93,10 @@ msgstr "सेट अप करें"
 msgid "Share this folder"
 msgstr "यह फ़ोल्डर साझा करें"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "जिस प्लान के लिए आप पहले से भुगतान करते हैं, उससे साइन इन करें। अनुरोध उस प्लान की सीमा में गिने जाते हैं।"
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "हो सकता है कि कुछ ऑडियो आपके ट्रांसक्रिप्शन प्रदाता को पहले ही भेजा जा चुका हो, इसलिए जब तक आप फिर से कोशिश नहीं करते, Anarlog उसे दोबारा नहीं भेजेगा।"
@@ -4853,6 +4857,10 @@ msgstr "किसी मेहमान के साथ एक आइटम स
 msgid "Share usage data"
 msgstr "उपयोग डेटा साझा करें"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "क्लाउड सिंक और आपके सभी वर्कस्पेस में साझा।"
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "साझा लिंक · केवल देख सकते हैं"
@@ -5522,6 +5530,10 @@ msgstr "अपडेट डाउनलोड नहीं हो सका"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "थीम"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "ये नियम हर सदस्य पर लागू होते हैं। साझा करने के बदलावों की पुष्टि न हो पाने पर सर्वर उन्हें ब्लॉक कर देता है।"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

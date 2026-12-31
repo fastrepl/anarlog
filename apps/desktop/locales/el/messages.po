@@ -125,6 +125,10 @@ msgstr "Ρύθμιση"
 msgid "Share this folder"
 msgstr "Κοινή χρήση αυτού του φακέλου"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Συνδεθείτε με ένα πρόγραμμα που ήδη πληρώνετε. Οι κλήσεις υπολογίζονται στα όρια αυτού του προγράμματος."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Μέρος του ήχου ίσως έχει ήδη σταλεί στον πάροχο μεταγραφής σας, οπότε το Anarlog δεν θα το στείλει ξανά, εκτός αν επαναλάβετε την προσπάθεια."
@@ -4889,6 +4893,10 @@ msgstr "Μοιραστείτε ένα στοιχείο με έναν επισκ�
 msgid "Share usage data"
 msgstr "Κοινή χρήση δεδομένων χρήσης"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Κοινά για τον συγχρονισμό στο cloud και τους χώρους εργασίας σας."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Κοινόχρηστος σύνδεσμος · Μόνο προβολή"
@@ -5558,6 +5566,10 @@ msgstr "Η λήψη της ενημέρωσης απέτυχε"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Θέμα"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Αυτοί οι κανόνες ισχύουν για κάθε μέλος. Αν δεν είναι δυνατός ο έλεγχος μιας αλλαγής κοινής χρήσης, ο διακομιστής την απορρίπτει."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

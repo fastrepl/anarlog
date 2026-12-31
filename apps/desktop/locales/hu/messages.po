@@ -125,6 +125,10 @@ msgstr "Beállítás"
 msgid "Share this folder"
 msgstr "Mappa megosztása"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Jelentkezzen be egy olyan csomaggal, amelyért már fizet. A kérések beleszámítanak annak a csomagnak a korlátaiba."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Előfordulhat, hogy a hang egy része már el lett küldve az átírási szolgáltatójának, ezért az Anarlog nem küldi el újra, hacsak Ön nem próbálja újra."
@@ -4889,6 +4893,10 @@ msgstr "Osszon meg egy elemet egy vendéggel, vagy adja hozzá egy csapathoz, ho
 msgid "Share usage data"
 msgstr "Használati adatok megosztása"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Közös a felhőszinkronizálásra és a munkaterületeire."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Megosztott hivatkozás · Csak megtekintés"
@@ -5558,6 +5566,10 @@ msgstr "A frissítés letöltése nem sikerült"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Téma"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Ezek a szabályok minden tagra vonatkoznak. Hiba esetén a kiszolgáló elutasítja a megosztási módosításokat."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

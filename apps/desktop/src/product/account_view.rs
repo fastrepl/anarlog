@@ -1469,7 +1469,10 @@ impl ProductPane {
             div()
                 .child(section(
                     crate::i18n::t_resolved("Plan limits", cx),
-                    None,
+                    Some(crate::i18n::t_resolved(
+                        "Shared across cloud sync and your workspaces.",
+                        cx,
+                    )),
                     colors,
                 ))
                 .child(

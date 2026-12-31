@@ -4611,6 +4611,10 @@ msgstr "可与访客共享单项内容，也可将内容添加到团队，供所
 msgid "Share usage data"
 msgstr "共享使用数据"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "在云同步和你的工作区之间共享。"
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "共享链接 · 仅供查看"
@@ -5243,6 +5247,10 @@ msgstr "更新下载失败"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "主题"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "这些规则适用于所有成员。如果服务器无法验证权限，将拒绝更改共享设置。"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
@@ -8253,6 +8261,10 @@ msgstr "显示更多"
 #: src/product/cloud/auth.rs
 msgid "Sign in to continue"
 msgstr "登录以继续"
+
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "使用你已付费的订阅登录。请求会计入该订阅的用量限制。"
 
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."

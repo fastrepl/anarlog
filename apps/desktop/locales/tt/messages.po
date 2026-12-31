@@ -93,6 +93,10 @@ msgstr "Көйләү"
 msgid "Share this folder"
 msgstr "Бу папканы бүлешү"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Инде түли торган тарифыгыз белән керегез. Мөрәҗәгатьләр шул тарифның чикләренә керә."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Аудионың бер өлеше транскрипция провайдерыгызга инде җибәрелгән булырга мөмкин, шуңа күрә сез кабатлап карамасагыз, Anarlog аны яңадан җибәрмәячәк."
@@ -4841,6 +4845,10 @@ msgstr "Бер элементны кунак белән бүлешегез як�
 msgid "Share usage data"
 msgstr "Куллану мәгълүматларын бүлешү"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Болыт синхронлаштыруы һәм эш мәйданнарыгыз өчен уртак."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Уртак сылтама · Карау гына"
@@ -5506,6 +5514,10 @@ msgstr "Яңартуны йөкләп алып булмады"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Тема"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Бу кагыйдәләр һәр әгъзага кагыла. Тикшереп булмаса, сервер бүлешү үзгәрешләрен тыя."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

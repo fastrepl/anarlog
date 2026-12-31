@@ -125,6 +125,10 @@ msgstr "Nustatyti"
 msgid "Share this folder"
 msgstr "Bendrinti šį aplanką"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Prisijunkite su planu, už kurį jau mokate. Užklausos įskaičiuojamos į to plano ribas."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Dalis garso galbūt jau išsiųsta jūsų transkribavimo teikėjui, todėl „Anarlog“ jos dar kartą nesiųs, nebent bandysite dar kartą."
@@ -4841,6 +4845,10 @@ msgstr "Bendrinkite vieną elementą su svečiu arba pridėkite jį prie komando
 msgid "Share usage data"
 msgstr "Bendrinti naudojimo duomenis"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Bendri debesijos sinchronizavimui ir jūsų darbo sritims."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Bendrinimo nuoroda · Tik peržiūra"
@@ -5510,6 +5518,10 @@ msgstr "Nepavyko atsisiųsti naujinio"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Tema"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Šios taisyklės taikomos visiems nariams. Jei bendrinimo pakeitimo patikrinti nepavyksta, serveris jį atmeta."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

@@ -125,6 +125,10 @@ msgstr "Iestatīt"
 msgid "Share this folder"
 msgstr "Kopīgot šo mapi"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Pierakstieties ar plānu, par kuru jau maksājat. Izsaukumi tiek ieskaitīti šī plāna ierobežojumos."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Daļa audio, iespējams, jau ir nosūtīta jūsu transkribēšanas nodrošinātājam, tāpēc Anarlog to nesūtīs vēlreiz, ja vien jūs nemēģināsiet vēlreiz."
@@ -4841,6 +4845,10 @@ msgstr "Kopīgojiet vienu vienumu ar viesi vai pievienojiet to komandai, lai tas
 msgid "Share usage data"
 msgstr "Kopīgot lietojuma datus"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Kopīgi mākoņa sinhronizācijai un jūsu darbtelpām."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Kopīgota saite · Tikai skatīšana"
@@ -5510,6 +5518,10 @@ msgstr "Atjauninājumu neizdevās lejupielādēt"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Motīvs"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Šie noteikumi attiecas uz visiem dalībniekiem. Ja kopīgošanas izmaiņas nevar pārbaudīt, serveris tās noraida."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

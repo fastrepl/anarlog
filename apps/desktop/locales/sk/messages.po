@@ -125,6 +125,10 @@ msgstr "Nastaviť"
 msgid "Share this folder"
 msgstr "Zdieľať tento priečinok"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Prihláste sa pomocou plánu, ktorý už platíte. Volania sa započítavajú do jeho limitov."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Časť zvuku už mohla byť odoslaná vášmu poskytovateľovi prepisu, preto ju Anarlog znova neodošle, kým to neskúsite znova."
@@ -4833,6 +4837,10 @@ msgstr "Zdieľajte jednu položku s hosťom alebo ju pridajte do Tímu pre všet
 msgid "Share usage data"
 msgstr "Zdieľať údaje o používaní"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Spoločné pre synchronizáciu s cloudom a vaše pracovné priestory."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Zdieľaný odkaz · Len zobrazenie"
@@ -5502,6 +5510,10 @@ msgstr "Aktualizáciu sa nepodarilo stiahnuť"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Motív"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Tieto pravidlá platia pre všetkých členov. Zmeny zdieľania, ktoré nemožno overiť, server odmietne."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."

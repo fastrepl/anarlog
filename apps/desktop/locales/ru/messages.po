@@ -4759,6 +4759,10 @@ msgstr "Поделитесь одним элементом с гостем ил�
 msgid "Share usage data"
 msgstr "Поделиться данными об использовании"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Используется для облачной синхронизации и рабочих пространств."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Общая ссылка · Только просмотр"
@@ -5431,6 +5435,10 @@ msgstr "Тема"
 #: src/settings/automations/workflow-builder.tsx
 msgid "Then"
 msgstr "Затем"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Эти правила действуют для каждого участника. Если проверка изменений общего доступа на сервере не проходит, доступ не расширяется."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
@@ -6386,6 +6394,10 @@ msgstr "Показать изменения"
 #: src/workspace/folders_view.rs
 msgid "Show more"
 msgstr "Показать ещё"
+
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Войдите с подпиской, за которую вы уже платите. Запросы учитываются в лимитах этой подписки."
 
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."

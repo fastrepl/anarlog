@@ -125,6 +125,10 @@ msgstr "Instellen"
 msgid "Share this folder"
 msgstr "Deze map delen"
 
+#: src/product/providers.rs
+msgid "Sign in with a plan you already pay for. Calls count against that plan's limits."
+msgstr "Log in met een abonnement waarvoor je al betaalt. Aanroepen tellen mee voor de limieten van dat abonnement."
+
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Er is mogelijk al audio naar je transcriptieprovider verzonden, dus Anarlog verzendt die audio niet opnieuw, tenzij je het opnieuw probeert."
@@ -4865,6 +4869,10 @@ msgstr "Deel één item met een gast of voeg het toe aan een team voor iedereen.
 msgid "Share usage data"
 msgstr "Gebruiksgegevens delen"
 
+#: src/settings/general/billing.tsx
+msgid "Shared across cloud sync and your workspaces."
+msgstr "Gedeeld tussen cloudsynchronisatie en je werkruimtes."
+
 #: src/shared-notes/index.tsx
 msgid "Shared link · View only"
 msgstr "Gedeelde link · Alleen bekijken"
@@ -5541,6 +5549,10 @@ msgstr "Downloaden van de update is mislukt"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
 msgstr "Thema"
+
+#: src/settings/team/index.tsx
+msgid "These rules apply to every member. Sharing changes fail closed on the server."
+msgstr "Deze regels gelden voor elk lid. Bij fouten worden wijzigingen in het delen door de server geweigerd."
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "They already have another shared item. Invite them to your Team for folders, templates, and automations."
@@ -8451,6 +8463,10 @@ msgstr "Modelproviders"
 #: src/product/providers.rs
 msgid "Reasoning effort saved."
 msgstr "Redeneerniveau opgeslagen."
+
+#: src/product/providers.rs
+msgid "Picking a model downloads it. Downloaded models are listed under On-device models."
+msgstr "Als je een model kiest, wordt het gedownload. Gedownloade modellen staan bij Modellen op het apparaat."
 
 #: src/product/providers/antigravity.rs
 msgid "Uses the Gemini models in your Google AI plan through Google's own Antigravity agent, signed in with your Google account. Summaries and chat send the note's transcript and your messages to Google. Google's Antigravity terms let Google use what you send to improve its products, with human reviewers, and ask you not to send confidential information."

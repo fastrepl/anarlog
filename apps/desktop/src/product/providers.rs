@@ -7036,6 +7036,10 @@ impl Render for ProviderView {
             Vec::new()
         };
         let no_match = !query.is_empty() && key_rows.is_empty() && subscription_rows.is_empty();
+        let subscriptions = crate::i18n::t_resolved(
+            "Sign in with a plan you already pay for. Calls count against that plan's limits.",
+            cx,
+        );
         div()
             .flex()
             .flex_col()
@@ -7103,7 +7107,17 @@ impl Render for ProviderView {
                     })
                     .when_some(standalone_flow, |view, flow| {
                         view.child(self.render_connect_flow(flow, &colors, cx))
-                    }),
+                    })
+                    .when(
+                        self.kind == ProviderKind::Stt
+                            && matches!(provider.as_str(), "soniqo" | "apple_speech" | "local_file"),
+                        |view| {
+                            view.child(controls::description(
+                                "Picking a model downloads it. Downloaded models are listed under On-device models.",
+                                &colors,
+                            ))
+                        },
+                    ),
             )
             .child(
                 div()
@@ -7152,7 +7166,17 @@ impl Render for ProviderView {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(heading(crate::i18n::t_resolved("Subscriptions", cx)))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(heading(crate::i18n::t_resolved("Subscriptions", cx)))
+                                .child(
+                                    controls::description(subscriptions.text, &colors)
+                                        .a11y_language(subscriptions.locale),
+                                ),
+                        )
                         .child(group(&colors).children(divided(subscription_rows, &colors))),
                 )
             })
