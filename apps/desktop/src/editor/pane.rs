@@ -7663,7 +7663,11 @@ impl Render for EditorPane {
                                 {
                                     let before = model.revision;
                                     let result = model.replace_all_plain_text(&text);
+                                    let replaced = result.is_ok();
                                     this.edited(before, result, cx);
+                                    if replaced {
+                                        this.slash = None;
+                                    }
                                 }
                             });
                         }
