@@ -16040,7 +16040,7 @@ fn a_refused_edit_does_not_make_a_note_forget_that_it_stopped_updating() {
 fn slash_commands_leave_another_slash_alone_after_a_merge_or_a_removed_attachment() {
     const MERGE: &str = "Merge nonoverlapping remote changes";
     for (target, texts) in [
-        (MERGE, ["See             /", "", "Mine /"]),
+        (MERGE, ["See             /", "Mine /", ""]),
         ("Remove attachment", ["Mine /", "See /code", ""]),
     ] {
         let app = Harness::start();

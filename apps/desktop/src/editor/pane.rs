@@ -5668,7 +5668,6 @@ impl EditorPane {
                                     this.slash_dismissed =
                                         this.find_slash().map(|menu| menu.start);
                                 }
-                                this.update_slash();
                                 this.update_mention(cx);
                                 this.adopt_document_snapshot(remote);
                                 this.pending_composition_publish = false;
