@@ -3,7 +3,7 @@ use std::{future::Future, sync::Arc, time::Duration};
 use desktop_runtime::Result;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
-    Focusable, KeyDownEvent, MouseButton, Render, ScrollHandle, SharedString, Stateful,
+    Focusable, KeyDownEvent, MouseButton, Pixels, Render, ScrollHandle, SharedString, Stateful,
     Subscription, Task, Window, div,
     prelude::{FluentBuilder, *},
     px,
@@ -20,6 +20,7 @@ use super::{
 use crate::{
     application::{team_invitations, toasts},
     i18n,
+    meeting::speaker::self_display_label,
     product::{
         PlanRequired,
         account::{self, WorkspaceTier},
@@ -31,6 +32,7 @@ use crate::{
         components::Button,
         input::{InputEvent, TextInput},
         theme::{MEDIUM, Theme, radius, theme},
+        wrapped_text::wrapped_text,
     },
     workspace::{contacts::facehash, resource_list as list},
 };
@@ -40,6 +42,7 @@ pub(super) use crate::ui::components::ButtonVariant as Variant;
 type Load<T> = Option<std::result::Result<T, String>>;
 
 const POLL: Duration = Duration::from_secs(30);
+const MEMBER_TABLE_MIN_WINDOW: Pixels = px(960.);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Caps {
@@ -1933,6 +1936,14 @@ fn logo_mark(logo: Option<&str>, size: f32, colors: &Theme) -> Div {
         ))
 }
 
+fn email_text(email: &str) -> Div {
+    let (user, domain) = email.split_at(email.rfind('@').unwrap_or(email.len()));
+    div()
+        .flex()
+        .flex_wrap()
+        .children([user, domain].map(|part| div().min_w_0().child(part.to_owned())))
+}
+
 fn menu_item(
     id: impl Into<gpui::ElementId>,
     icon: Option<&'static str>,
@@ -2552,10 +2563,10 @@ impl TeamsView {
                 .border_color(colors.border)
                 .p_3()
                 .text_sm()
-                .child(i18n::t(
+                .child(div().min_w_0().child(i18n::t(
                     "Ownership transfer Pending. Current ownership and permissions remain unchanged until the proposed owner accepts.",
                     cx,
-                ))
+                )))
                 .when(target, |view| {
                     view.child(self.opener(
                         button("review-transfer", i18n::t_resolved("Review transfer", cx), Variant::Primary, true, None, enabled, colors),
@@ -2952,54 +2963,75 @@ impl TeamsView {
     ) -> Div {
         let viewer = self.viewer_id();
         let border = colors.border;
-        let cell = || {
+        let tabular = window.viewport_size().width >= MEMBER_TABLE_MIN_WINDOW;
+        let columns = |[name, email, permissions, actions]: [Div; 4]| {
+            let cell = |content: Div| {
+                div()
+                    .px_4()
+                    .py_3()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .child(content)
+            };
+            let column = |content: Div| cell(content).border_r_1().border_color(border);
             div()
-                .px_4()
-                .py_3()
-                .whitespace_nowrap()
                 .flex()
-                .flex_col()
-                .justify_center()
+                .child(column(name).flex_1().min_w_0())
+                .child(column(email).flex_1().min_w_0())
+                .child(column(permissions).w(px(192.)).flex_shrink_0())
+                .child(cell(actions).w(px(64.)).flex_shrink_0())
         };
-        let narrow = window.viewport_size().width < px(880.);
-        let row = |cells: [Div; 4]| {
-            let [name, email, permissions, actions] = cells;
-            let actions = actions.w(px(64.)).flex_shrink_0();
-            let row = div().flex().items_stretch();
-            if narrow {
-                return row
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .border_r_1()
-                            .border_color(border)
-                            .child(name.pb_0())
-                            .child(email.pt_2())
-                            .child(permissions.pt_0().whitespace_normal()),
-                    )
-                    .child(actions);
+        let entry = |avatar: Div, name: Option<Div>, email: Div, permissions: Div, actions: Div| {
+            let email = email.text_color(colors.muted_foreground);
+            let person = |details: Div| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(avatar)
+                    .child(details.flex_1().min_w_0())
+            };
+            if tabular {
+                let name = name.unwrap_or_else(|| div().child("—"));
+                return columns([
+                    person(name.text_sm().line_height(px(20.))),
+                    email.text_sm().line_height(px(20.)),
+                    permissions,
+                    actions,
+                ]);
             }
-            row.child(name.flex_auto().min_w_0().border_r_1().border_color(border))
+            div()
+                .pl_4()
+                .pr_2()
+                .py_3()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x_3()
+                .gap_y_2()
                 .child(
-                    email
-                        .flex_auto()
-                        .min_w_0()
-                        .border_r_1()
-                        .border_color(border),
+                    person(
+                        div()
+                            .children(name.map(|name| name.text_sm().line_height(px(20.))))
+                            .child(email.text_xs().line_height(px(16.))),
+                    )
+                    .flex_1()
+                    .flex_basis(px(204.))
+                    .min_w_0(),
                 )
                 .child(
-                    permissions
-                        .w(px(192.))
-                        .flex_shrink_0()
-                        .whitespace_normal()
-                        .border_r_1()
-                        .border_color(border),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(permissions.w(px(160.)))
+                        .child(actions.size(px(32.)).flex_shrink_0()),
                 )
-                .child(actions)
         };
         let head = |label: &'static str| {
-            cell()
+            div()
+                .debug_selector(|| format!("members-head-{label}"))
                 .text_xs()
                 .line_height(px(16.))
                 .font(crate::ui::theme::heading_font())
@@ -3008,18 +3040,14 @@ impl TeamsView {
         let transfer_disabled = panel.ownership.as_ref().is_none_or(|value| value.is_err())
             || ownership.is_some()
             || panel.busy == Some(Busy::Transfer);
-        let headings = if narrow {
-            div().child(head("Name"))
-        } else {
-            row([head("Name"), head("Email"), head("Permissions"), cell()])
-        };
-        let mut rows = vec![
-            headings
-                .bg(colors.muted.opacity(0.4))
-                .text_color(colors.muted_foreground)
-                .border_b_1()
-                .border_color(border),
-        ];
+        let mut rows = Vec::new();
+        if tabular {
+            rows.push(
+                columns([head("Name"), head("Email"), head("Permissions"), div()])
+                    .bg(colors.muted.opacity(0.4))
+                    .text_color(colors.muted_foreground),
+            );
+        }
         for member in members {
             let member_primary = member.user_id == panel.workspace.owner_user_id;
             let is_viewer = viewer.as_ref() == Some(&member.user_id);
@@ -3032,40 +3060,17 @@ impl TeamsView {
                 caps.manage_members,
             );
             let label = member.name.clone().unwrap_or_else(|| member.email.clone());
-            let name = cell().child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(facehash(&label, 32.))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .line_height(px(20.))
-                                    .font_weight(MEDIUM)
-                                    .truncate()
-                                    .child(member.name.as_deref().unwrap_or("—").to_owned()),
-                            )
-                            .when(is_viewer, |view| {
-                                view.child(
-                                    div()
-                                        .text_xs()
-                                        .line_height(px(16.))
-                                        .text_color(colors.muted_foreground)
-                                        .child(i18n::t("You", cx)),
-                                )
-                            }),
-                    ),
-            );
-            let email = cell()
-                .text_sm()
-                .line_height(px(20.))
-                .text_color(colors.muted_foreground)
-                .child(div().truncate().child(member.email.to_string()));
-            let permissions = cell()
+            let name = if is_viewer {
+                Some(self_display_label(member.name.as_deref(), cx))
+            } else {
+                member.name.as_deref().map(str::to_owned)
+            }
+            .map(|name| div().font_weight(MEDIUM).child(wrapped_text(name)));
+            let email = div()
+                .debug_selector(|| format!("member-email-{}", member.user_id))
+                .child(email_text(&member.email));
+            let permissions = div()
+                .debug_selector(|| format!("member-role-{}", member.user_id))
                 .child(self.render_role(
                     panel,
                     member,
@@ -3092,7 +3097,7 @@ impl TeamsView {
                         )
                     },
                 );
-            let actions = cell().when(controls.remove, |view| {
+            let actions = div().when(controls.remove, |view| {
                 let menu = Menu::Member(member.user_id.clone());
                 let open = panel.menu.as_ref() == Some(&menu);
                 let target = member.clone();
@@ -3134,7 +3139,13 @@ impl TeamsView {
                         )),
                 )
             });
-            rows.push(row([name, email, permissions, actions]));
+            rows.push(entry(
+                facehash(&label, 32.),
+                name,
+                email,
+                permissions,
+                actions,
+            ));
         }
         if caps.manager {
             for invitation in panel.invitations.iter() {
@@ -3170,32 +3181,24 @@ impl TeamsView {
                         this.open_dialog(Dialog::CancelInvite(cancel.clone()), cx)
                     })),
                 );
-                rows.push(row([
-                    cell().child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(facehash(&invitation.email, 32.))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .text_sm()
-                                    .whitespace_normal()
-                                    .text_color(colors.muted_foreground)
-                                    .child(i18n::t("Invitation pending", cx)),
-                            ),
-                    ),
-                    cell()
-                        .text_sm()
-                        .line_height(px(20.))
-                        .text_color(colors.muted_foreground)
-                        .child(div().truncate().child(invitation.email.to_string())),
-                    cell()
+                let pending = div()
+                    .text_color(colors.muted_foreground)
+                    .child(i18n::t("Invitation pending", cx));
+                let (name, permissions) = if tabular {
+                    let none = div()
                         .text_sm()
                         .text_color(colors.muted_foreground)
-                        .child("—"),
-                    cell().child(
+                        .child("—");
+                    (Some(pending), none)
+                } else {
+                    (None, pending.text_xs().line_height(px(16.)))
+                };
+                rows.push(entry(
+                    facehash(&invitation.email, 32.),
+                    name,
+                    email_text(&invitation.email),
+                    permissions,
+                    div().child(
                         div()
                             .relative()
                             .child(self.dots(
@@ -3223,7 +3226,7 @@ impl TeamsView {
                                 cx,
                             )),
                     ),
-                ]));
+                ));
             }
         }
         let count = rows.len();
@@ -3233,7 +3236,7 @@ impl TeamsView {
             .border_1()
             .border_color(border)
             .children(rows.into_iter().enumerate().map(|(index, row)| {
-                row.when(index > 0 && index + 1 < count, |row| {
+                row.when(index + 1 < count, |row| {
                     row.border_b_1().border_color(border)
                 })
             }))
@@ -4273,6 +4276,56 @@ mod tests {
             );
             assert_eq!(confirm.top() >= cancel.bottom(), wraps, "{locale}");
         }
+    }
+
+    #[gpui::test]
+    fn member_columns_line_up_and_role_pickers_stay_clear_of_long_names(cx: &mut TestAppContext) {
+        let cloud = Cloud::holding(&["list_workspace_members_with_profiles"]);
+        open(cx, cloud.clone());
+        cloud.held.lock().unwrap().clear();
+        let calls = cloud.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| TeamsView::new(calls, cx));
+        cx.run_until_parked();
+        let long = "Maximiliana Wolfeschlegelsteinhausenbergerdorff";
+        cloud
+            .take("list_workspace_members_with_profiles")
+            .send(json!([
+                {"user_id": VIEWER, "user_email": "alex@acme.co", "user_name": "Alex Rivera",
+                    "role": "owner"},
+                {"user_id": "long", "user_name": long, "role": "admin",
+                    "user_email": "maximiliana.wolfeschlegelsteinhausenbergerdorff@acme.co"},
+            ]))
+            .unwrap();
+        cx.run_until_parked();
+
+        let emails = [format!("member-email-{VIEWER}"), "member-email-long".into()];
+        let roles = [format!("member-role-{VIEWER}"), "member-role-long".into()];
+        for width in [1040., 960., 500., 460., 275.] {
+            cx.simulate_resize(gpui::size(px(width), px(900.)));
+            cx.run_until_parked();
+            let mut at = |selector: &str| cx.debug_bounds(selector.to_owned().leak());
+            let column = emails.each_ref().map(|email| at(email).unwrap());
+            let picker = roles.each_ref().map(|role| at(role).unwrap());
+            assert_eq!(column[0].left(), column[1].left(), "{width}");
+            assert_eq!(picker[0].left(), picker[1].left(), "{width}");
+            for (email, role) in column.into_iter().zip(picker) {
+                assert!(role.right() + px(32.) < px(width), "{width}: {role:?}");
+                assert!(!email.intersects(&role), "{width}: {email:?} {role:?}");
+            }
+            let heads = ["members-head-Email", "members-head-Permissions"].map(at);
+            let tabular = width >= 960.;
+            assert_eq!(
+                heads.map(|head| head.map(|head| head.left())),
+                [column[0].left(), picker[0].left()].map(|left| tabular.then_some(left)),
+                "{width}"
+            );
+        }
+
+        let role = cx.debug_bounds("member-role-long").unwrap().center();
+        cx.simulate_click(role, gpui::Modifiers::none());
+        view.read_with(cx, |view, _| {
+            assert!(view.panel.as_ref().unwrap().menu == Some(Menu::Role("long".into())));
+        });
     }
 
     #[test]
