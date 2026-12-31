@@ -2089,13 +2089,19 @@ fn forget_row_press_outside(
     gpui::canvas(
         |_, _, _| {},
         move |button, (), window, cx| {
-            let guarded = button.dilate(DOUBLE_CLICK_DISTANCE / crate::zoom::factor(cx));
+            let distance = DOUBLE_CLICK_DISTANCE / crate::zoom::factor(cx);
+            let guarded = button.dilate(distance);
             view.update(cx, |view, _| {
                 press(view).take_if(|press| !guarded.contains(press));
             });
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                 if phase == gpui::DispatchPhase::Capture && !guarded.contains(&event.position) {
-                    view.update(cx, |view, _| *press(view) = None);
+                    view.update(cx, |view, _| {
+                        press(view).take_if(|press| {
+                            let moved = event.position - *press;
+                            moved.x.abs() > distance || moved.y.abs() > distance
+                        });
+                    });
                 }
             });
         },
@@ -4763,8 +4769,13 @@ mod tests {
         }
         view.read_with(cx, |view, _| assert_eq!(view.selected, HashSet::from([id])));
 
-        for (first, moved, second, count) in [(-2., 2., -2., 1), (2., 2., -2., 1), (4., 6., -1., 2)]
-        {
+        for (first, moved, second, count) in [
+            (-2., 2., -2., 1),
+            (2., 2., -2., 1),
+            (4., 6., -1., 1),
+            (4., 6., -1., 2),
+            (4., 12., -1., 2),
+        ] {
             let at = |x| gpui::point(delete.right() + px(x), blank.y);
             cx.simulate_keystrokes("escape");
             click(at(first), 1, cx);
@@ -4838,9 +4849,13 @@ mod tests {
             view.read_with(cx, |view, _| assert_eq!(view.selected.len(), 2));
         }
         let merge = cx.debug_bounds("transcript-selection-merge").unwrap();
-        for (pressed, moved, second, click_count) in
-            [(-2., 2., -2., 1), (2., 2., -2., 1), (4., 6., -1., 2)]
-        {
+        for (pressed, moved, second, click_count) in [
+            (-2., 2., -2., 1),
+            (2., 2., -2., 1),
+            (4., 6., -1., 1),
+            (4., 6., -1., 2),
+            (4., 12., -1., 2),
+        ] {
             let at = |x| gpui::point(merge.right() + px(x), blank.y);
             cx.simulate_keystrokes("escape");
             click(first, none, cx);
