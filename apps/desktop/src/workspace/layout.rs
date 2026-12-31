@@ -18,9 +18,14 @@ use crate::ui::theme::{monospace_font, radius, system_font, theme};
 const HOME_COLUMN_WIDTH: f32 = 640.;
 const SIDEBAR_GAP: f32 = 4.;
 const PAGE_DIVIDER: f32 = 1.;
+const NAVIGATION_COLUMN_WIDTH: f32 = 225.;
 
 pub(super) fn sidebar_column_width(cx: &gpui::App) -> f32 {
     f32::from(crate::zoom::sidebar_min_width(cx)) + 2. * SIDEBAR_GAP + PAGE_DIVIDER
+}
+
+pub(crate) fn navigation_column_width(cx: &gpui::App) -> f32 {
+    sidebar_column_width(cx).max(NAVIGATION_COLUMN_WIDTH)
 }
 
 impl WorkspaceView {
@@ -388,8 +393,13 @@ impl Render for WorkspaceView {
         if self.calendar_covered(window, cx) && self.calendar.read(cx).header_focused(window, cx) {
             self.focus.focus(window, cx);
         }
-        let sidebar_width = f32::from(crate::zoom::sidebar_min_width(cx));
-        let column_width = if column { sidebar_column_width(cx) } else { 0. };
+        let full_column_width = if route.custom_sidebar() {
+            sidebar_column_width(cx)
+        } else {
+            navigation_column_width(cx)
+        };
+        let sidebar_width = full_column_width - 2. * SIDEBAR_GAP - PAGE_DIVIDER;
+        let column_width = if column { full_column_width } else { 0. };
         let column_shown = column_width * shown;
         self.chat.update(cx, |chat, _| {
             chat.set_sidebar_width(column_width, column_shown)

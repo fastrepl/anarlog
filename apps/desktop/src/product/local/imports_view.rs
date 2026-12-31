@@ -1489,9 +1489,9 @@ mod tests {
     fn narrow_import_settings_keep_provider_names_and_controls_in_view(cx: &mut TestAppContext) {
         struct Page(gpui::Entity<ImportsView>);
         impl Render for Page {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 div()
-                    .pl(crate::product::navigation_width() + px(20.))
+                    .pl(crate::product::navigation_width(cx) + px(20.))
                     .pr(px(20.))
                     .child(self.0.clone())
             }

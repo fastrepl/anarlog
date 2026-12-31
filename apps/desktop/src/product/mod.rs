@@ -794,12 +794,11 @@ impl EventEmitter<OpenWorkspaceSection> for ProductPane {}
 impl EventEmitter<OpenContact> for ProductPane {}
 impl EventEmitter<RestartToUpdate> for ProductPane {}
 
-const SIDEBAR_WIDTH: Pixels = px(224.);
 const DIVIDER_WIDTH: Pixels = px(1.);
 const CONTENT_TOP: Pixels = px(18.);
 
-pub(crate) fn navigation_width() -> Pixels {
-    SIDEBAR_WIDTH + DIVIDER_WIDTH
+pub(crate) fn navigation_width(cx: &gpui::App) -> Pixels {
+    px(crate::workspace::navigation_column_width(cx))
 }
 
 fn search_settings(cx: &gpui::App) -> crate::i18n::LocalizedText {
@@ -1028,7 +1027,7 @@ impl ProductPane {
                     }))
             }));
         div()
-            .w(SIDEBAR_WIDTH)
+            .w(navigation_width(cx) - DIVIDER_WIDTH)
             .h_full()
             .flex_shrink_0()
             .px_2()

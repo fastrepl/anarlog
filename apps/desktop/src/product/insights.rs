@@ -675,8 +675,8 @@ fn patterns(stats: &Stats, narrow: bool, colors: &Theme, cx: &gpui::App) -> gpui
         )))
 }
 
-fn content_width(window: &Window) -> gpui::Pixels {
-    window.viewport_size().width - super::navigation_width() - px(40.)
+fn content_width(window: &Window, cx: &gpui::App) -> gpui::Pixels {
+    window.viewport_size().width - super::navigation_width(cx) - px(40.)
 }
 
 fn more_activity(locale: &str) -> &'static str {
@@ -705,7 +705,7 @@ fn heatmap(
     let weeks = stats.days.chunks(7).collect::<Vec<_>>();
     let short = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     let first = u32::from(monday);
-    let width = f32::from(content_width(window)) - 40. + 3.;
+    let width = f32::from(content_width(window, cx)) - 40. + 3.;
     let rows = (weeks.len() as f32 * 7.9 / width).ceil().max(1.) as usize;
     let columns = weeks.len().div_ceil(rows);
     let pitch = width / columns as f32;
@@ -890,7 +890,7 @@ impl InsightsView {
                 )
         });
         let try_again = i18n::t_resolved("Try again", cx);
-        let columns = ((f32::from(content_width(window)) + 12.) / 120.).clamp(1., 3.) as u16;
+        let columns = ((f32::from(content_width(window, cx)) + 12.) / 120.).clamp(1., 3.) as u16;
         div()
             .flex()
             .flex_col()
@@ -1265,7 +1265,7 @@ mod tests {
         impl Render for Grid {
             fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 div()
-                    .pl(crate::product::navigation_width() + px(20.))
+                    .pl(crate::product::navigation_width(cx) + px(20.))
                     .pr(px(20.))
                     .child(heatmap(&self.0, false, &theme(window), window, cx))
             }
