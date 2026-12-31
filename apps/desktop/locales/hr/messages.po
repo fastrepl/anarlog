@@ -5330,6 +5330,17 @@ msgstr "Zaustavi automatsko dodavanje"
 msgid "Stop listening"
 msgstr "Prestani slušati"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Zaustavi snimanje"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Nastavi snimati"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Zaustavi snimanje kad sastanak završi"
@@ -8962,8 +8973,8 @@ msgstr "{0} min prije početka"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog će prestati slušati za {seconds} s."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog će zaustaviti snimanje za {seconds} s."
 
 #: src/workspace/automations/view.rs
 msgid "When to generate"
@@ -9228,8 +9239,8 @@ msgstr "Daj zvjezdicu na GitHubu"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Bilješka koju ste napustili nije spremljena; ponovno je otvorite za novi pokušaj."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Jedan je sudionik odbio snimanje. Anarlog je prestao slušati."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Jedan je sudionik odbio snimanje. Anarlog je zaustavio snimanje."
 
 msgid "Account refresh: {error}"
 msgstr "Osvježavanje računa: {error}"

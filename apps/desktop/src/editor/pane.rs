@@ -26,8 +26,9 @@ use gpui::{
 use super::{
     clipboard,
     comment_anchors::{
-        CommentAnchor, EditorCommentEvent, EditorExternalEvent, ResolvedCommentAnchor,
-        capture_comment_anchor, remap_anchors_through_mapping,
+        CommentAnchor, CommentAnchorHistory, EditorCommentEvent, EditorExternalEvent,
+        ResolvedCommentAnchor, capture_comment_anchor, remap_anchors_through_change,
+        remap_anchors_through_mapping, remap_anchors_through_replacements,
     },
     document::{
         Document, EditResult, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH, image_accessible_label,
@@ -39,14 +40,14 @@ use super::{
         BlockCommand, EditorRequest, MentionCandidate, MentionMenu, MentionResults, MentionTarget,
         SlashMenu,
     },
-    model::{EditorModel, Selection},
+    model::{EditorModel, Mapping, Selection},
     persistence::{ApplyMergeOutcome, Flush, JournalStatus, RebaseOutcome, SaveEvent, SaveJournal},
     sequence::Measured,
     surface::{self, BlockStyle, ProjectedBlock, RowPlace, VisibleLayout},
 };
 use crate::{
     contracts::{EditorEvent, EditorInit, LaneContext},
-    platform::spellcheck::SpellChecker,
+    platform::{context_menu::NativeMenu, spellcheck::SpellChecker},
     product::trial::{KEY_REPEAT_DELAY, KEY_REPEAT_GAP},
     ui::{
         a11y::Accessible,
@@ -315,6 +316,7 @@ pub struct EditorPane {
     pending_reveal: Option<usize>,
     rows_changed: bool,
     clipboard_generation: u64,
+    clipboard_edits: Rc<()>,
     pub(super) external_generation: u64,
     in_flight_external_reload: Option<ExternalRevision>,
     pub(super) watch_cancel: CancellationToken,
@@ -360,6 +362,8 @@ pub struct EditorPane {
     a11y_scale: Rc<Cell<f32>>,
     pub(super) a11y_map: Rc<RefCell<super::accessibility::A11yEditorMap>>,
     pub(super) comment_anchors: Vec<ResolvedCommentAnchor>,
+    comment_root: Option<super::document::NodeRef>,
+    comment_history: CommentAnchorHistory,
     pub(super) active_comment_id: Option<Arc<str>>,
     can_comment: bool,
 }
@@ -581,6 +585,7 @@ impl EditorPane {
             this.dragging = false;
             this.drag_scroll = None;
             this.close_text_menu();
+            this.slash = None;
             this.dismiss_mention();
             cx.notify();
         })
@@ -663,6 +668,7 @@ impl EditorPane {
             pending_reveal: None,
             rows_changed: false,
             clipboard_generation: 0,
+            clipboard_edits: Rc::default(),
             external_generation: 0,
             in_flight_external_reload: None,
             watch_cancel: CancellationToken::new(),
@@ -708,6 +714,8 @@ impl EditorPane {
             a11y_scale: Rc::new(Cell::new(1.0)),
             a11y_map: Rc::new(RefCell::new(super::accessibility::A11yEditorMap::default())),
             comment_anchors: Vec::new(),
+            comment_root: None,
+            comment_history: CommentAnchorHistory::default(),
             active_comment_id: None,
             can_comment: false,
         }
@@ -773,6 +781,7 @@ impl EditorPane {
             this.dragging = false;
             this.drag_scroll = None;
             this.close_text_menu();
+            this.slash = None;
             this.dismiss_mention();
             this.maybe_load_deferred_external(cx);
             cx.notify();
@@ -1065,6 +1074,7 @@ impl EditorPane {
             pending_reveal: None,
             rows_changed: false,
             clipboard_generation: 0,
+            clipboard_edits: Rc::default(),
             external_generation: 0,
             in_flight_external_reload: None,
             watch_cancel,
@@ -1110,6 +1120,8 @@ impl EditorPane {
             a11y_scale: Rc::new(Cell::new(1.0)),
             a11y_map: Rc::new(RefCell::new(super::accessibility::A11yEditorMap::default())),
             comment_anchors: Vec::new(),
+            comment_root: None,
+            comment_history: CommentAnchorHistory::default(),
             active_comment_id: None,
             can_comment: false,
         }
@@ -2016,12 +2028,24 @@ impl EditorPane {
             vec![current.clone()]
         };
         let before = model.revision;
+        let document = model.document.clone();
+        let mut mappings = Vec::new();
         let result = model.transaction(|model| {
-            ranges
-                .iter()
-                .rev()
-                .try_for_each(|range| model.replace(range.clone(), replacement))
+            ranges.iter().rev().try_for_each(|range| {
+                model.replace(range.clone(), replacement)?;
+                mappings.extend(model.last_mapping.take());
+                Ok(())
+            })
         });
+        if result.is_ok() && self.comment_root.is_some() {
+            self.comment_anchors = remap_anchors_through_replacements(
+                &self.comment_anchors,
+                &document,
+                &mappings,
+                replacement,
+            );
+            self.comment_root = Some(model.document.root.clone());
+        }
         self.edited(before, result, cx);
         self.refresh_find();
         let resume = current.start + replacement.encode_utf16().count();
@@ -2978,11 +3002,19 @@ impl EditorPane {
             .map(|changes| &changes.id)
     }
 
+    pub fn set_comments(&mut self, ids: impl Iterator<Item = Arc<str>>) {
+        self.comment_history.set_comments(ids);
+    }
+
     pub fn set_comment_anchors(
         &mut self,
         anchors: Vec<ResolvedCommentAnchor>,
         cx: &mut Context<Self>,
     ) {
+        self.comment_root = self.model.as_ref().map(|model| model.document.root.clone());
+        if let Some(root) = &self.comment_root {
+            self.comment_history.remember(root, &anchors);
+        }
         if self.comment_anchors != anchors {
             self.comment_anchors = anchors;
             cx.notify();
@@ -3343,13 +3375,44 @@ impl EditorPane {
             self.brief_preview_base_model = None;
             self.spell_menu = None;
             self.text_menu = None;
-            if !self.comment_anchors.is_empty()
-                && let Some(mapping) = &model.last_mapping
-            {
-                self.comment_anchors =
-                    remap_anchors_through_mapping(&self.comment_anchors, mapping);
-            }
             model.ensure_image_trailing_paragraphs();
+            let mapping = model.last_mapping.take();
+            if let Some(root) = &mut self.comment_root {
+                let new = &model.document.root;
+                let complete = |mapping: &Mapping| {
+                    model.revision == before + 1
+                        && root.children.units() + mapping.inserted
+                            == new.children.units() + mapping.old.len()
+                };
+                let recalled = self.comment_history.recall(new, &self.comment_anchors);
+                self.comment_anchors = if let Some(mapping) = mapping.filter(complete) {
+                    remap_anchors_through_mapping(&self.comment_anchors, &mapping)
+                } else if let Some(mut recalled) = recalled {
+                    let mut inserted = 0..0;
+                    if recalled.has_new_comments || !recalled.moving.is_empty() {
+                        let caret = model.selection.range().end;
+                        let (moved, added) =
+                            remap_anchors_through_change(&recalled.moving, root, new, caret);
+                        recalled.add_moved(moved, root, new);
+                        if recalled.has_new_comments {
+                            inserted = added;
+                        }
+                    }
+                    cx.emit(EditorCommentEvent::AnchorsRecalled(inserted));
+                    recalled.anchors
+                } else {
+                    let caret = model.selection.range().end;
+                    let (anchors, inserted) =
+                        remap_anchors_through_change(&self.comment_anchors, root, new, caret);
+                    if !inserted.is_empty() {
+                        cx.emit(EditorCommentEvent::TextInserted(inserted));
+                    }
+                    anchors
+                };
+                self.comment_history.sort(&mut self.comment_anchors);
+                self.comment_history.remember(new, &self.comment_anchors);
+                *root = new.clone();
+            }
             match &mut self.lifecycle {
                 DocumentLifecycle::Loaded(SyncState::Clean) => {
                     self.lifecycle
@@ -3454,15 +3517,35 @@ impl EditorPane {
         let Some(menu) = self.slash.take() else {
             return;
         };
-        let Some((command, _)) = menu.items().get(menu.selected).copied() else {
+        cx.notify();
+        if self
+            .find_slash()
+            .is_none_or(|current| current.start != menu.start || current.query != menu.query)
+        {
+            return;
+        }
+        let Some(end) = self.slash_end() else {
             return;
         };
+        let Some((command, _)) = menu
+            .items(crate::i18n::current_locale(cx))
+            .get(menu.selected)
+            .copied()
+        else {
+            return;
+        };
+        if let Some(model) = &mut self.model
+            && model.selection != Selection::caret(end)
+        {
+            model.select(Selection::caret(end));
+        }
+        self.finish_composition(cx);
         let Some(model) = &mut self.model else {
             return;
         };
         let before = model.revision;
         let result = model.transaction(|model| {
-            model.replace(menu.start..model.selection.head, "")?;
+            model.replace(menu.start..end, "")?;
             Self::apply_command(model, command)
         });
         self.edited(before, result, cx);
@@ -3477,17 +3560,27 @@ impl EditorPane {
         }
     }
 
+    fn slash_end(&self) -> Option<usize> {
+        let model = self.model.as_ref()?;
+        let selected = model.selection.range();
+        model
+            .marked_range()
+            .filter(|marked| marked.start <= selected.start && selected.end <= marked.end)
+            .or_else(|| selected.is_empty().then_some(selected))
+            .map(|query| query.end)
+    }
+
     fn find_slash(&self) -> Option<SlashMenu> {
         let model = self.model.as_ref()?;
-        if model.composing() || !model.selection.is_empty() {
+        let end = self.slash_end()?;
+        if model.read_only {
             return None;
         }
-        let resolved = model.document.resolve(model.selection.head).ok()?;
+        let resolved = model.document.resolve(end).ok()?;
         if resolved.node.kind() == "codeBlock" {
             return None;
         }
-        let text = clipboard::text_for_range(&model.document, resolved.start..model.selection.head)
-            .ok()?;
+        let text = clipboard::text_for_range(&model.document, resolved.start..end).ok()?;
         let (slash, query) = super::menu::slash_query(&text)?;
         let start = resolved.start + text[..slash].encode_utf16().count();
         let (selected, scroll) = self
@@ -3502,6 +3595,32 @@ impl EditorPane {
             selected,
             scroll,
         })
+    }
+
+    pub(super) fn slash_shortcut(
+        &self,
+        start: usize,
+        command: BlockCommand,
+    ) -> Option<&'static str> {
+        let document = &self.model.as_ref()?.document;
+        let line = document.resolve(start).ok()?;
+        let (_, parent) = line.path.split_last()?;
+        let in_list = document
+            .node(parent)
+            .is_some_and(|parent| matches!(parent.kind(), "listItem" | "taskItem"));
+        let is_list = matches!(
+            command,
+            BlockCommand::BulletList | BlockCommand::OrderedList | BlockCommand::TaskList
+        );
+        let in_code = line
+            .node
+            .children
+            .locate(0)
+            .is_some_and(|(_, _, text)| text.marks().iter().any(|mark| mark["type"] == "code"));
+        if line.node.kind() != "paragraph" || line.offset != 0 || in_code || (in_list && is_list) {
+            return None;
+        }
+        command.shortcut()
     }
 
     pub fn enable_mentions(&mut self, enabled: bool) {
@@ -5244,6 +5363,7 @@ impl EditorPane {
         let source = self.init.document.id.0.clone();
         self.clipboard_generation += 1;
         let generation = self.clipboard_generation;
+        let edit = cut.then(|| self.clipboard_edits.clone());
         let job = cx
             .background_executor()
             .spawn(async move { clipboard::copy(&document, selection, &source) });
@@ -5287,6 +5407,7 @@ impl EditorPane {
                 }
                 cx.notify();
             });
+            drop(edit);
         })
         .detach();
     }
@@ -5311,6 +5432,7 @@ impl EditorPane {
         let source = model.document.original.clone();
         self.clipboard_generation += 1;
         let generation = self.clipboard_generation;
+        let edit = self.clipboard_edits.clone();
         let code = model
             .document
             .resolve(selection.head)
@@ -5369,6 +5491,7 @@ impl EditorPane {
                 this.edited(revision, result, cx);
                 this.typed(Some(revision), cx);
             });
+            drop(edit);
         }).detach();
     }
 
@@ -5538,6 +5661,7 @@ impl EditorPane {
                                 }
                                 this.list_count = model.document.root.children.render_blocks();
                                 this.model = Some(model);
+                                this.slash = None;
                                 this.brief_preview_base_model = None;
                                 this.reset_list(cx);
                                 if this.slash_dismissed.is_some() {
@@ -5761,6 +5885,49 @@ impl EditorPane {
             || self.is_dirty()
             || self.link_input.is_some()
             || self.model.as_ref().is_some_and(EditorModel::composing)
+    }
+
+    fn can_append_move(&self, snapshot: &DocumentSnapshot, cx: &App) -> bool {
+        !self.is_dirty()
+            && self.brief_preview_base_model.is_none()
+            && self.link_input.is_none()
+            && self.text_menu.is_none()
+            && !NativeMenu::active(cx)
+            && Rc::strong_count(&self.clipboard_edits) == 1
+            && self.model.as_ref().is_some_and(|model| !model.composing())
+            && self
+                .journal
+                .as_ref()
+                .is_some_and(|journal| journal.wrote_move(snapshot))
+    }
+
+    fn append_move(
+        &mut self,
+        document: &Document,
+        snapshot: &DocumentSnapshot,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (Some(model), Some(journal)) = (&mut self.model, &self.journal) else {
+            return false;
+        };
+        let Some(blocks) = model.blocks_appended_in(document) else {
+            return false;
+        };
+        if !journal.adopt_move(snapshot.clone(), model.revision) {
+            return false;
+        }
+        model.append_to_every_version(&blocks);
+        let rows = self.list_count;
+        self.list_count = model.document.root.children.render_blocks();
+        let handles: Vec<_> = (rows..self.list_count)
+            .map(|index| self.block_attachment_focus(index, cx))
+            .collect();
+        self.list.splice_focusable(rows..rows, handles);
+        self.init.document = snapshot.clone();
+        self.pending_composition_publish = false;
+        self.enter(SyncState::Clean);
+        cx.notify();
+        true
     }
 
     fn set_deferred_external(&mut self, external: ExternalRevision) {
@@ -6012,7 +6179,7 @@ impl EditorPane {
                 return;
             }
             DocumentLifecycle::Loaded(SyncState::Clean | SyncState::ExternalUpdateDeferred(_)) => {
-                if self.defers_external_revision() {
+                if self.defers_external_revision() && !self.can_append_move(&snapshot, cx) {
                     let generation = self.next_external_generation();
                     self.enter(SyncState::ExternalUpdateDeferred(ExternalRevision {
                         generation,
@@ -6132,6 +6299,12 @@ impl EditorPane {
                     return;
                 }
                 if this.defers_external_revision() {
+                    if this.can_append_move(&snapshot, cx)
+                        && let Ok(document) = &parsed
+                        && this.append_move(document, &snapshot, cx)
+                    {
+                        return;
+                    }
                     this.set_deferred_external(ExternalRevision {
                         generation,
                         snapshot,
@@ -7031,6 +7204,10 @@ impl Render for EditorPane {
             self.pending_attachment_backup_focus = None;
         }
         self.refresh_find();
+        if let Some(start) = self.slash.as_ref().map(|menu| menu.start) {
+            self.update_slash();
+            self.slash.take_if(|menu| menu.start != start);
+        }
         if self.backend == EditorBackend::External
             && !self.read_only
             && let Some(model) = &self.model
@@ -7112,15 +7289,9 @@ impl Render for EditorPane {
                     gpui::point(px(12.), px(40.))
                 }
             };
-        let trigger = self
-            .slash
-            .as_ref()
-            .map(|menu| menu.start)
-            .or(self.mention.as_ref().map(|menu| menu.start));
-        let menu_position = popup_position(trigger.and_then(anchor_at).or(caret), 280., 256., 4.);
-        let slash_height = self.viewport.map_or(px(256.), |viewport| {
-            (viewport.size.height - menu_position.y).clamp(px(64.), px(256.))
-        });
+        let mention_start = self.mention.as_ref().map(|menu| menu.start);
+        let menu_position =
+            popup_position(mention_start.and_then(anchor_at).or(caret), 280., 256., 4.);
         self.prune_projection();
         self.layouts.clear();
         self.a11y_layouts.borrow_mut().clear();
@@ -7142,44 +7313,30 @@ impl Render for EditorPane {
             px(0.)
         };
         let menu =
-            self.slash.as_ref().and_then(|menu| {
-                let items = menu.items();
-                if items.is_empty() {
-                    return None;
-                }
-                Some(
-                    div()
+            self.slash
+                .as_ref()
+                .map(|menu| (menu, menu.items(crate::i18n::current_locale(cx))))
+                .filter(|(_, items)| !items.is_empty())
+                .map(|(menu, items)| {
+                    let popup = div()
                         .id("slash-menu")
                         .a11y_group(gpui::Role::ListBox, "Commands")
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                        .absolute()
-                        .left(menu_position.x)
-                        .top(menu_position.y)
-                        .w(px(224.))
-                        .max_h(slash_height)
+                        .occlude()
+                        .min_w(px(224.))
+                        .max_w(px(320.))
                         .overflow_y_scroll()
                         .track_scroll(&menu.scroll)
-                        .p_1()
-                        .rounded(crate::ui::theme::radius::LG)
+                        .p(crate::ui::theme::inset::MENU)
+                        .rounded(crate::ui::theme::radius::FLOATING)
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.popover)
                         .text_color(colors.popover_foreground)
                         .shadow_lg()
-                        .when(!items.is_empty(), |view| {
-                            view.child(
-                                div()
-                                    .px_2()
-                                    .pb(px(2.))
-                                    .text_size(px(10.))
-                                    .line_height(px(15.))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(colors.muted_foreground)
-                                    .child("COMMANDS"),
-                            )
-                        })
                         .children(items.into_iter().enumerate().map(
                             |(index, (command, label))| {
+                                let label = crate::i18n::t(label, cx);
                                 div()
                                     .id(("slash-option", index))
                                     .a11y_option(label, index == menu.selected)
@@ -7231,10 +7388,88 @@ impl Render for EditorPane {
                                             .line_height(px(32.))
                                             .child(label),
                                     )
+                                    .children(self.slash_shortcut(menu.start, command).map(
+                                        |shortcut| {
+                                            div()
+                                                .flex_shrink_0()
+                                                .pl_2()
+                                                .font_family(crate::ui::theme::monospace_font(cx))
+                                                .text_xs()
+                                                .line_height(px(32.))
+                                                .text_color(colors.muted_foreground)
+                                                .child(shortcut)
+                                        },
+                                    ))
                             },
-                        )),
-                )
-            });
+                        ));
+                    let start = menu.start;
+                    let entity = cx.entity();
+                    canvas(
+                        move |_, window, cx| {
+                            let pane = entity.read(cx);
+                            let viewport = pane.viewport.unwrap_or_default();
+                            let Some(trigger) = pane
+                                .layouts
+                                .values()
+                                .find_map(|layout| layout.bounds_for(start..start))
+                                .filter(|line| {
+                                    line.bottom() > viewport.top() && line.top() < viewport.bottom()
+                                })
+                            else {
+                                let revealing = pane.pending_reveal.is_some_and(|head| {
+                                    !pane.layouts.values().any(|layout| {
+                                        layout.caret_bounds(head, pane.wrap_end).is_some_and(
+                                            |caret| {
+                                                caret.bottom() > viewport.top()
+                                                    && caret.top() < viewport.bottom()
+                                            },
+                                        )
+                                    })
+                                });
+                                entity.update(cx, |pane, _| {
+                                    if !revealing {
+                                        pane.slash = None;
+                                    } else if let Some(menu) = &mut pane.slash {
+                                        menu.scroll = Default::default();
+                                    }
+                                });
+                                return None;
+                            };
+                            let above = trigger.top() - viewport.top();
+                            let below = viewport.bottom() - trigger.bottom();
+                            let all = px(32.) * BlockCommand::ALL.len() as f32 + px(22.);
+                            let (corner, anchor, gap, room) = if below >= all.min(above) {
+                                (gpui::Anchor::BottomLeft, gpui::Anchor::TopLeft, 4., below)
+                            } else {
+                                (gpui::Anchor::TopLeft, gpui::Anchor::BottomLeft, -4., above)
+                            };
+                            let mut popup = gpui::anchored()
+                                .attach(trigger, corner)
+                                .anchor(anchor)
+                                .offset(gpui::point(px(0.), px(gap)))
+                                .snap_to_window_with_margin(px(8.))
+                                .child(popup.max_h((room - px(12.)).max(px(64.))))
+                                .into_any_element();
+                            popup.prepaint_as_root(
+                                Point::default(),
+                                gpui::size(
+                                    gpui::AvailableSpace::MaxContent,
+                                    gpui::AvailableSpace::MaxContent,
+                                ),
+                                window,
+                                cx,
+                            );
+                            Some(popup)
+                        },
+                        |_, popup, window, cx| {
+                            if let Some(mut popup) = popup {
+                                popup.paint(window, cx);
+                            }
+                        },
+                    )
+                    .absolute()
+                    .size_0()
+                });
         let mentions = self
             .mention
             .as_ref()
@@ -7450,7 +7685,11 @@ impl Render for EditorPane {
                                 {
                                     let before = model.revision;
                                     let result = model.replace_all_plain_text(&text);
+                                    let replaced = result.is_ok();
                                     this.edited(before, result, cx);
+                                    if replaced {
+                                        this.slash = None;
+                                    }
                                 }
                             });
                         }

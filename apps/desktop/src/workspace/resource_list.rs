@@ -95,7 +95,7 @@ fn spawn_watch<T: 'static>(
     .detach();
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Hash, PartialEq)]
 pub enum Glyph {
     Icon { key: Arc<str>, color: u32 },
     Emoji(Arc<str>),

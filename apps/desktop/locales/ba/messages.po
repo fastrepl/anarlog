@@ -5330,6 +5330,17 @@ msgstr "Автоматик өҫтәүҙе туҡтатыу"
 msgid "Stop listening"
 msgstr "Яҙҙырыуҙы туҡтатыу"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Яҙҙырыуҙы туҡтатыу"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Яҙҙырыуҙы дауам итеү"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Осрашыу тамамланғас яҙҙырыуҙы туҡтатыу"
@@ -7290,7 +7301,7 @@ msgstr "Башланырға {0} мин"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog {seconds} секундтан яҙҙырыуҙы туҡтатасаҡ."
 
 #: src/workspace/automations/view.rs
@@ -9683,7 +9694,7 @@ msgstr "Был тәҡдим иҫкергән. Осрашыу тәҡдим бул
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Һеҙ ҡалдырып киткән яҙма һаҡланманы; ҡабатлап ҡарау өсөн уны яңынан асығыҙ."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Ҡатнашыусы яҙҙырыуға ризалыҡ бирмәне. Anarlog яҙҙырыуҙы туҡтатты."
 
 msgid "Account refresh: {error}"

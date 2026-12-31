@@ -5338,6 +5338,17 @@ msgstr "Автоматаар нэмэхийг зогсоох"
 msgid "Stop listening"
 msgstr "Бичлэгийг зогсоох"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Бичлэгийг зогсоох"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Бичлэгийг үргэлжлүүлэх"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Уулзалт дуусахад бичлэгийг зогсоох"
@@ -6462,7 +6473,7 @@ msgstr "Энэ хуваалцсан хавтасны нэг тэмдэглэл �
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Таны орхисон тэмдэглэл хадгалагдаагүй; дахин оролдохын тулд дахин нээнэ үү."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Оролцогч бичлэг хийхээс татгалзсан. Anarlog бичлэгийг зогсоосон."
 
 #: src/application/lifecycle.rs
@@ -11685,7 +11696,7 @@ msgstr "Эхлэхээс {0} мин өмнө"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog {seconds} секундийн дараа бичлэгийг зогсооно."
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.

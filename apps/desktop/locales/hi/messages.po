@@ -5302,6 +5302,17 @@ msgstr "अपने आप जोड़ना बंद करें"
 msgid "Stop listening"
 msgstr "रिकॉर्डिंग रोकें"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "रिकॉर्डिंग रोकें"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "रिकॉर्डिंग फिर से शुरू करें"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "मीटिंग खत्म होने पर रिकॉर्डिंग रोकें"
@@ -7386,7 +7397,7 @@ msgstr "शुरू होने से {0} मिनट पहले"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog {seconds} सेकंड में रिकॉर्डिंग बंद कर देगा।"
 
 #: src/meeting/schedule/capture.rs
@@ -7470,7 +7481,7 @@ msgstr "साझा किए गए इस फ़ोल्डर का एक
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "आप जिस नोट से बाहर गए थे, वह सेव नहीं हुआ; फिर से कोशिश करने के लिए उसे दोबारा खोलें।"
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "किसी प्रतिभागी ने रिकॉर्डिंग से इनकार किया। Anarlog ने रिकॉर्डिंग बंद कर दी।"
 
 #. Error or status message shown in Local settings.

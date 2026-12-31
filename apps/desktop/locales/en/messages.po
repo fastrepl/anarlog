@@ -5396,6 +5396,12 @@ msgstr "Stop auto-add"
 msgid "Stop listening"
 msgstr "Stop listening"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Stop recording"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Stop recording when the meeting ends"
@@ -7229,8 +7235,8 @@ msgid "Restarting in {0}s"
 msgstr "Restarting in {0}s"
 
 #: src/editor/transcript.rs
-msgid "Resume listening"
-msgstr "Resume listening"
+msgid "Resume recording"
+msgstr "Resume recording"
 
 #: src/chat/tools_view.rs
 msgid "Reverted"
@@ -7614,8 +7620,8 @@ msgstr "{0} minutes before start"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog will stop recording in {seconds} seconds."
 
 #: src/meeting/config.rs
 msgid "{0} The audio is saved, so you can transcribe it after the meeting."
@@ -7634,8 +7640,8 @@ msgid "Share meeting"
 msgstr "Share meeting"
 
 #: src/application/meeting_schedule.rs
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "A participant declined, so Anarlog stopped recording."
 
 #: src/application/account_refresh.rs
 msgid "Account refresh: {error}"
@@ -8250,6 +8256,42 @@ msgstr "open this note"
 #: src/application/lock.rs
 msgid "show this note's folder"
 msgstr "show this note's folder"
+
+#: src/editor/menu.rs
+msgid "Text"
+msgstr "Text"
+
+#: src/editor/menu.rs
+msgid "Heading 1"
+msgstr "Heading 1"
+
+#: src/editor/menu.rs
+msgid "Heading 2"
+msgstr "Heading 2"
+
+#: src/editor/menu.rs
+msgid "Heading 3"
+msgstr "Heading 3"
+
+#: src/editor/menu.rs
+msgid "Bullet List"
+msgstr "Bullet List"
+
+#: src/editor/menu.rs
+msgid "Numbered List"
+msgstr "Numbered List"
+
+#: src/editor/menu.rs
+msgid "Task List"
+msgstr "Task List"
+
+#: src/editor/menu.rs
+msgid "Code Block"
+msgstr "Code Block"
+
+#: src/editor/menu.rs
+msgid "Divider"
+msgstr "Divider"
 
 #: src/editor/pane/toolbar.rs
 msgid "Code"

@@ -73,6 +73,7 @@ struct InputRuleUndo {
     trigger_range: Range<usize>,
     trigger_text: String,
     stored_marks: Option<Vec<Value>>,
+    marks_chosen: bool,
     revision: u64,
 }
 
@@ -244,6 +245,40 @@ impl EditorModel {
         {
             self.history_bytes -= self.undo.pop_front().expect("nonempty history").bytes;
         }
+    }
+
+    pub fn blocks_appended_in(&self, document: &Document) -> Option<Sequence<NodeRef>> {
+        let (shown, stored) = (&self.document.root.children, &document.root.children);
+        let (before, appended) = stored.split(shown.len());
+        (0..shown.len())
+            .all(|index| {
+                matches!((shown.get(index), before.get(index)),
+                    (Some(shown), Some(stored)) if shown.value() == stored.value())
+            })
+            .then_some(appended)
+    }
+
+    pub fn append_to_every_version(&mut self, blocks: &Sequence<NodeRef>) {
+        let mut document = self.document.clone();
+        let mut append = |root: &mut NodeRef, selection: &mut Selection| {
+            document.root = root.clone();
+            let units = document.units();
+            for end in [&mut selection.anchor, &mut selection.head] {
+                if *end >= units {
+                    *end = document.normalize_caret(*end, true);
+                }
+            }
+            *root = root.with_children(root.children.concat(blocks));
+        };
+        append(&mut self.document.root, &mut self.selection);
+        for entry in self.undo.iter_mut().chain(&mut self.redo) {
+            append(&mut entry.before.root, &mut entry.before.selection);
+            append(&mut entry.after.root, &mut entry.after.selection);
+        }
+        self.last_mapping = None;
+        self.last_input_rule = None;
+        self.typing = None;
+        self.erased_composition = None;
     }
 
     pub fn select(&mut self, selection: Selection) {
@@ -551,6 +586,7 @@ impl EditorModel {
                 trigger_range: range.clone(),
                 trigger_text: text.to_owned(),
                 stored_marks,
+                marks_chosen: false,
                 revision: self.revision,
             });
         }
@@ -569,12 +605,12 @@ impl EditorModel {
             let before = model.checkpoint();
             model.document.root = rule.before.root;
             model.selection = rule.before.selection;
-            model.stored_marks = None;
-            if model.joins_code(rule.trigger_range.start)? {
-                model.stored_marks = rule.stored_marks;
-            }
+            let chosen = model.stored_marks.take();
+            model.stored_marks = rule.stored_marks;
             model.replace(rule.trigger_range, &rule.trigger_text)?;
-            model.stored_marks = None;
+            if rule.marks_chosen {
+                model.stored_marks = chosen;
+            }
             model.record(before, 4096);
             Ok(())
         })?;
@@ -1384,18 +1420,11 @@ impl EditorModel {
     }
 
     fn replace_shortcut(&mut self, range: Range<usize>, replacement: &str) -> EditResult<()> {
-        if !self.joins_code(range.start)? {
-            return self.replace(range, replacement);
-        }
-        self.stored_marks = Some(self.insertion_marks(range.end)?);
+        let marks = self.insertion_marks(range.end)?;
+        let stored_marks = self.stored_marks.replace(marks);
         let result = self.replace(range, replacement);
-        self.stored_marks = None;
+        self.stored_marks = stored_marks;
         result
-    }
-
-    fn joins_code(&self, position: usize) -> EditResult<bool> {
-        let marks = self.insertion_marks(position)?;
-        Ok(marks.iter().any(|mark| mark["type"] == "code"))
     }
 
     fn insertion_marks(&self, position: usize) -> EditResult<Vec<Value>> {
@@ -1681,6 +1710,9 @@ impl EditorModel {
                 .unwrap_or_default();
             toggle_marks(&mut marks, kind, None);
             self.stored_marks = Some(marks);
+            if let Some(rule) = &mut self.last_input_rule {
+                rule.marks_chosen = true;
+            }
             self.typing = None;
             return Ok(());
         }

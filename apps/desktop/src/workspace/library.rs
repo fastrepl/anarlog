@@ -1,7 +1,7 @@
 use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::Arc};
 
 use crate::ui::a11y::Accessible;
-use crate::ui::components::{Button, ButtonVariant};
+use crate::ui::components::{BUTTON_HEIGHT, Button, ButtonVariant};
 use chrono::{Datelike, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{LibraryPage, MeetingKind, SessionId};
@@ -911,12 +911,12 @@ impl LibraryView {
                 ))
             })
             .when_some(session.clone().filter(|_| live), |view, session| {
-                let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
+                let stop_recording = crate::i18n::t_resolved("Stop recording", cx);
                 view.child(
                     div()
                         .id("upcoming-live-stop")
-                        .a11y_button(stop_listening.text)
-                        .a11y_language(stop_listening.locale)
+                        .a11y_button(stop_recording.text)
+                        .a11y_language(stop_recording.locale)
                         .relative()
                         .size_5()
                         .flex_shrink_0()
@@ -1326,7 +1326,7 @@ impl LibraryView {
             })
             .when_some(session.clone().filter(|_| live), |view, session| {
                 let white = gpui::white();
-                let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
+                let stop_recording = crate::i18n::t_resolved("Stop recording", cx);
                 view.child(
                     div()
                         .absolute()
@@ -1338,8 +1338,8 @@ impl LibraryView {
                         .child(
                             div()
                                 .id("sidebar-live-stop")
-                                .a11y_button(stop_listening.text)
-                                .a11y_language(stop_listening.locale)
+                                .a11y_button(stop_recording.text)
+                                .a11y_language(stop_recording.locale)
                                 .size_5()
                                 .rounded(radius::FULL)
                                 .flex()
@@ -1382,7 +1382,8 @@ impl LibraryView {
     }
 
     pub(super) fn header_height(&self) -> Pixels {
-        self.title_row.map_or(px(40.), |(height, _)| height)
+        self.title_row
+            .map_or(px(40.), |(height, _)| height.max(BUTTON_HEIGHT))
     }
 
     fn title_label(&self, colors: Theme) -> Option<gpui::AnyElement> {
@@ -1470,13 +1471,16 @@ impl LibraryView {
             self.focus.focus(window, cx);
         }
         let label = crate::i18n::t_resolved(text, cx);
+        let ring = focus.is_focused(window) && window.last_input_was_keyboard();
         let button = Button::new(id, variant, &colors)
+            .still()
+            .debug_selector(|| id.into())
             .max_w_full()
             .a11y_button(label.text)
             .child(div().min_w_0().truncate().child(label.text))
             .a11y_language(label.locale)
             .track_focus(focus)
-            .focus_visible(|style| style.border_color(colors.ring))
+            .when(ring, |button| button.border_color(colors.ring))
             .block_mouse_except_scroll()
             .child(
                 svg()
@@ -1523,6 +1527,15 @@ impl LibraryView {
             &self.focus
         };
         self.menu.is_none() && edge.is_focused(window)
+    }
+
+    pub(super) fn focus_header(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let header = self.header_focus();
+        let reachable = self.menu.is_none() && header.is_rendered(window);
+        if reachable {
+            header.focus(window, cx);
+        }
+        reachable
     }
 
     fn tab_to_header(
@@ -1814,6 +1827,85 @@ impl Render for LibraryView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn pressing_the_top_edge_of_open_calendar_still_opens_it(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (library, cx) = cx.add_window_view(|_, cx| LibraryView::new(cx));
+        let opened = std::rc::Rc::new(std::cell::Cell::new(false));
+        let _subscription = cx.update(|_, cx| {
+            let opened = opened.clone();
+            cx.subscribe(&library, move |_, event, _| {
+                opened.set(matches!(event, OpenNote::Calendar))
+            })
+        });
+        let button = cx.debug_bounds("open-calendar").unwrap();
+        let edge = gpui::point(button.center().x, button.top() + px(0.5));
+        let modifiers = gpui::Modifiers::none();
+        cx.simulate_mouse_down(edge, gpui::MouseButton::Left, modifiers);
+        cx.simulate_mouse_up(edge, gpui::MouseButton::Left, modifiers);
+        assert!(opened.get());
+    }
+
+    #[gpui::test]
+    fn the_home_header_button_stays_whole_reachable_and_pressable(cx: &mut gpui::TestAppContext) {
+        use crate::workspace::{
+            navigation::Route,
+            shell::tests::{settle, shortcut_workspace},
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("zoom.json"), "3").unwrap();
+        cx.set_global(crate::zoom::Zoom::load(directory.path().join("zoom.json")));
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        let notes = "WITH RECURSIVE day(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM day WHERE n<60)
+            INSERT INTO sessions(id,title,created_at)
+            SELECT 'note-'||n,'Note '||n,strftime('%Y-%m-%dT%H:%M:%SZ','now','-'||n||' days') FROM day";
+        futures::executor::block_on(runtime.read_rows(notes.into(), vec![]).unwrap().receive())
+            .unwrap();
+        let library = workspace.read_with(window, |workspace, _| workspace.library.clone());
+        settle(window, |cx| {
+            library.read_with(cx, |library, _| library.visible_sessions().len() == 60)
+        });
+        let route = |cx: &mut gpui::VisualTestContext| {
+            workspace.read_with(cx, |workspace, _| workspace.current_route())
+        };
+        let press = |key: &'static str, cx: &mut gpui::VisualTestContext| {
+            let keystroke = gpui::Keystroke::parse(key).unwrap();
+            cx.simulate_event(gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        };
+
+        for tab in ["tab", "shift-tab"] {
+            press(tab, window);
+            press("enter", window);
+            assert_eq!(route(window), Route::Calendar, "{tab}");
+            workspace.update_in(window, |workspace, window, cx| {
+                workspace.open_route(Route::Home, false, cx);
+                workspace.focus.focus(window, cx);
+            });
+            window.run_until_parked();
+        }
+
+        library.update(window, |library, cx| {
+            library.set_active(Some(SessionId("note-60".into())), cx)
+        });
+        window.run_until_parked();
+        window.update(|window, cx| window.draw(cx).clear(cx));
+        let header = window.debug_bounds("home-header").unwrap();
+        let button = window.debug_bounds("timeline-scroll-top").unwrap();
+        assert!(button.top() >= px(0.) && button.bottom() <= header.bottom());
+        let edge = gpui::point(button.center().x, button.top() + px(0.5));
+        let modifiers = gpui::Modifiers::none();
+        window.simulate_mouse_down(edge, gpui::MouseButton::Left, modifiers);
+        window.simulate_mouse_up(edge, gpui::MouseButton::Left, modifiers);
+        assert!(library.read_with(window, |library, _| library.scrolling_to_top.is_some()));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
 
     #[gpui::test]
     fn opening_a_note_scrolls_only_a_hidden_timeline_row_into_view(cx: &mut gpui::TestAppContext) {

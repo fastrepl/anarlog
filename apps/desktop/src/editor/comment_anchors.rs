@@ -1,9 +1,15 @@
-use std::sync::Arc;
+use std::{
+    cell::LazyCell,
+    collections::{HashMap, HashSet},
+    ops::Range,
+    sync::{Arc, Weak},
+};
 
 use super::{
-    document::{Document, NodeRef},
+    clipboard::text_for_range,
+    document::{Document, Node, NodeId, NodeRef},
     model::Mapping,
-    sequence::Measured,
+    sequence::{Measured, Sequence},
 };
 
 pub const ANCHOR_BLOCK_SEPARATOR: &str = "\n";
@@ -12,6 +18,7 @@ pub const ANCHOR_CONTEXT_LENGTH: usize = 64;
 pub const MAX_ANCHOR_QUOTE_LENGTH: usize = 1024;
 pub const MAX_ANCHOR_EXACT_BYTES: usize = 4096;
 pub const MAX_ANCHOR_CONTEXT_BYTES: usize = 256;
+const REMEMBERED_VERSIONS: usize = 128;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommentAnchor {
@@ -42,6 +49,8 @@ pub enum EditorCommentEvent {
         comment_ids: Vec<Arc<str>>,
         position: usize,
     },
+    TextInserted(Range<usize>),
+    AnchorsRecalled(Range<usize>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,6 +84,10 @@ pub struct DocumentTextProjection {
 
 impl DocumentTextProjection {
     pub fn build(document: &Document) -> Self {
+        Self::of(&document.root.children)
+    }
+
+    fn of(blocks: &Sequence<NodeRef>) -> Self {
         fn is_inline_leaf(node: &NodeRef) -> bool {
             matches!(
                 node.kind(),
@@ -166,8 +179,7 @@ impl DocumentTextProjection {
         let mut segments = Vec::new();
         let mut first = true;
         let mut pos = 0usize;
-        for index in 0..document.root.children.len() {
-            let child = document.root.children.get(index).expect("child");
+        blocks.visit(&mut |child| {
             visit(
                 child,
                 pos,
@@ -177,7 +189,7 @@ impl DocumentTextProjection {
                 &mut segments,
             );
             pos += child.units();
-        }
+        });
         Self { text, segments }
     }
 
@@ -232,6 +244,51 @@ impl DocumentTextProjection {
             }
         }
         self.segments.first().map(|segment| segment.pos_start)
+    }
+
+    fn units(&self) -> usize {
+        self.segments.last().map_or(0, |segment| segment.utf16_end)
+    }
+
+    fn unit_at(&self, pos: usize) -> usize {
+        let index = self
+            .segments
+            .partition_point(|segment| segment.pos_start < pos && segment.pos_end <= pos);
+        self.segments.get(index).map_or(self.units(), |segment| {
+            if segment.kind == ProjectionSegmentKind::Text {
+                segment.utf16_start + pos.saturating_sub(segment.pos_start)
+            } else {
+                segment.utf16_start
+            }
+        })
+    }
+
+    fn pos_at_unit(&self, unit: usize) -> Option<usize> {
+        let index = self
+            .segments
+            .partition_point(|segment| segment.utf16_end <= unit);
+        let Some(segment) = self.segments.get(index) else {
+            return self.segments.last().map(|segment| segment.pos_end);
+        };
+        Some(if segment.kind == ProjectionSegmentKind::Text {
+            segment.pos_start + unit - segment.utf16_start
+        } else {
+            segment.pos_start
+        })
+    }
+
+    fn end_pos_at_unit(&self, unit: usize) -> Option<usize> {
+        let index = self
+            .segments
+            .partition_point(|segment| segment.utf16_start < unit);
+        let Some(segment) = index.checked_sub(1).map(|index| &self.segments[index]) else {
+            return self.segments.first().map(|segment| segment.pos_start);
+        };
+        Some(if segment.kind == ProjectionSegmentKind::Text {
+            segment.pos_start + unit - segment.utf16_start
+        } else {
+            segment.pos_end
+        })
     }
 
     pub fn is_separator_at_byte(&self, byte_index: usize) -> bool {
@@ -505,6 +562,127 @@ pub fn resolve_comment_anchors<'a>(
     resolved
 }
 
+type CommentOrder = Arc<HashMap<Arc<str>, usize>>;
+
+struct RememberedVersion {
+    root: Weak<Node>,
+    comments: CommentOrder,
+    anchors: Vec<ResolvedCommentAnchor>,
+}
+
+pub struct RecalledAnchors {
+    pub anchors: Vec<ResolvedCommentAnchor>,
+    pub moving: Vec<ResolvedCommentAnchor>,
+    pub has_new_comments: bool,
+    known: CommentOrder,
+}
+
+impl RecalledAnchors {
+    pub fn add_moved(&mut self, moved: Vec<ResolvedCommentAnchor>, old: &NodeRef, new: &NodeRef) {
+        let [before, after] =
+            [old, new].map(|root| LazyCell::new(|| DocumentTextProjection::of(&root.children)));
+        let words = |text: &DocumentTextProjection, anchor: &ResolvedCommentAnchor| {
+            text.text[text.byte_index_at(anchor.from)..text.byte_index_at(anchor.to)].to_owned()
+        };
+        let held: HashMap<_, _> = self
+            .moving
+            .iter()
+            .map(|anchor| (&anchor.comment_id, anchor))
+            .collect();
+        self.anchors.extend(moved.into_iter().filter(|anchor| {
+            !self.known.contains_key(&anchor.comment_id)
+                || held
+                    .get(&anchor.comment_id)
+                    .is_some_and(|held| words(&before, held) == words(&after, anchor))
+        }));
+    }
+}
+
+#[derive(Default)]
+pub struct CommentAnchorHistory {
+    comments: CommentOrder,
+    versions: Vec<RememberedVersion>,
+}
+
+impl CommentAnchorHistory {
+    pub fn set_comments(&mut self, ids: impl Iterator<Item = Arc<str>>) {
+        let comments = ids.enumerate().map(|(order, id)| (id, order)).collect();
+        if *self.comments != comments {
+            self.comments = Arc::new(comments);
+        }
+    }
+
+    pub fn remember(&mut self, root: &NodeRef, anchors: &[ResolvedCommentAnchor]) {
+        let root = Arc::downgrade(root);
+        let mut anchors = anchors.to_vec();
+        self.versions
+            .retain(|version| version.root.strong_count() > 0);
+        if let Some(index) = self.position(&root) {
+            let shown = comment_ids(&anchors);
+            let hidden = self.versions.remove(index).anchors.into_iter();
+            anchors.extend(hidden.filter(|anchor| !shown.contains(&anchor.comment_id)));
+        } else if self.versions.len() == REMEMBERED_VERSIONS {
+            self.versions.remove(0);
+        }
+        self.versions.push(RememberedVersion {
+            root,
+            comments: self.comments.clone(),
+            anchors,
+        });
+    }
+
+    pub fn recall(
+        &self,
+        root: &NodeRef,
+        held: &[ResolvedCommentAnchor],
+    ) -> Option<RecalledAnchors> {
+        let version = &self.versions[self.position(&Arc::downgrade(root))?];
+        let anchors: Vec<_> = version
+            .anchors
+            .iter()
+            .filter(|anchor| self.comments.contains_key(&anchor.comment_id))
+            .cloned()
+            .collect();
+        let recalled = comment_ids(&anchors);
+        let moving = held
+            .iter()
+            .filter(|anchor| !recalled.contains(&anchor.comment_id))
+            .cloned()
+            .collect();
+        let has_new_comments = !Arc::ptr_eq(&version.comments, &self.comments)
+            && self
+                .comments
+                .keys()
+                .any(|id| !version.comments.contains_key(id));
+        Some(RecalledAnchors {
+            anchors,
+            moving,
+            has_new_comments,
+            known: version.comments.clone(),
+        })
+    }
+
+    pub fn sort(&self, anchors: &mut [ResolvedCommentAnchor]) {
+        anchors.sort_by_key(|anchor| {
+            let order = self.comments.get(&anchor.comment_id);
+            (anchor.from, anchor.to, order.copied())
+        });
+    }
+
+    fn position(&self, root: &Weak<Node>) -> Option<usize> {
+        self.versions
+            .iter()
+            .position(|version| version.root.ptr_eq(root))
+    }
+}
+
+fn comment_ids(anchors: &[ResolvedCommentAnchor]) -> HashSet<Arc<str>> {
+    anchors
+        .iter()
+        .map(|anchor| anchor.comment_id.clone())
+        .collect()
+}
+
 pub fn remap_anchors_through_mapping(
     anchors: &[ResolvedCommentAnchor],
     mapping: &Mapping,
@@ -523,6 +701,258 @@ pub fn remap_anchors_through_mapping(
         .collect();
     remapped.sort_by_key(|anchor| (anchor.from, anchor.to));
     remapped
+}
+
+pub fn remap_anchors_through_replacements(
+    anchors: &[ResolvedCommentAnchor],
+    document: &Document,
+    mappings: &[Mapping],
+    replacement: &str,
+) -> Vec<ResolvedCommentAnchor> {
+    let map = |anchor: Range<usize>, mapping: &Mapping| {
+        let old = &mapping.old;
+        if anchor.start > old.end || anchor.end < old.start {
+            return mapping.map_anchor(anchor);
+        }
+        let was = text_for_range(document, old.clone()).unwrap_or_default();
+        let shared_start = |end: usize| {
+            shared_bytes(
+                was[..was.len() - end].chars(),
+                replacement[..replacement.len() - end].chars(),
+            )
+        };
+        let shared_end = |start: usize| {
+            shared_bytes(
+                was[start..].chars().rev(),
+                replacement[start..].chars().rev(),
+            )
+        };
+        let (prefix, suffix) = if anchor.end <= old.end {
+            let prefix = shared_start(0);
+            (prefix, shared_end(prefix))
+        } else {
+            let suffix = shared_end(0);
+            (shared_start(suffix), suffix)
+        };
+        let [prefix, suffix] =
+            [&was[..prefix], &was[was.len() - suffix..]].map(|kept| kept.encode_utf16().count());
+        Mapping {
+            old: old.start + prefix..old.end - suffix,
+            inserted: mapping.inserted.saturating_sub(prefix + suffix),
+        }
+        .map_anchor(anchor)
+    };
+    anchors
+        .iter()
+        .filter_map(|anchor| {
+            let range = mappings.iter().try_fold(anchor.from..anchor.to, map)?;
+            Some(ResolvedCommentAnchor {
+                comment_id: anchor.comment_id.clone(),
+                from: range.start,
+                to: range.end,
+            })
+        })
+        .collect()
+}
+
+pub fn remap_anchors_through_change(
+    anchors: &[ResolvedCommentAnchor],
+    old: &NodeRef,
+    new: &NodeRef,
+    caret: usize,
+) -> (Vec<ResolvedCommentAnchor>, Range<usize>) {
+    let (old, new) = (&old.children, &new.children);
+    let before = old.shared(new, false);
+    let after = old.shared(new, true).min(old.len().min(new.len()) - before);
+    let start = old.prefix(before);
+    let old_end = old.prefix(old.len() - after);
+    let new_end = new.prefix(new.len() - after);
+    let changed = |blocks: &Sequence<NodeRef>| {
+        let changed = blocks.split(before).1;
+        let len = changed.len() - after;
+        changed.split(len).0
+    };
+    let (old_blocks, new_blocks) = (changed(old), changed(new));
+    let same_layout = old_end == new_end && textblocks(&old_blocks) == textblocks(&new_blocks);
+    let [old_text, new_text] = [&old_blocks, &new_blocks].map(DocumentTextProjection::of);
+    let (was, now) = (old_text.text.as_str(), new_text.text.as_str());
+    let caret = new_text.byte_index_at(caret.clamp(start, new_end) - start);
+    let mut suffix = shared_bytes(was.chars().rev(), now[caret..].chars().rev());
+    let prefix = shared_bytes(
+        was[..was.len() - suffix].chars(),
+        now[..now.len() - suffix].chars(),
+    );
+    suffix += shared_bytes(
+        was[prefix..was.len() - suffix].chars().rev(),
+        now[prefix..now.len() - suffix].chars().rev(),
+    );
+    let removed = &was[prefix..was.len() - suffix];
+    let added = &now[prefix..now.len() - suffix];
+    let joined = removed
+        .strip_prefix(ANCHOR_BLOCK_SEPARATOR)
+        .filter(|row| added.strip_suffix(ANCHOR_BLOCK_SEPARATOR) == Some(row));
+    let split = removed
+        .strip_suffix(ANCHOR_BLOCK_SEPARATOR)
+        .filter(|row| added.strip_prefix(ANCHOR_BLOCK_SEPARATOR) == Some(row));
+    let [prefix, suffix] =
+        [&was[..prefix], &was[was.len() - suffix..]].map(|shared| shared.encode_utf16().count());
+    let mapping = Mapping {
+        old: prefix..old_text.units() - suffix,
+        inserted: new_text.units() - suffix - prefix,
+    };
+    let separator = ANCHOR_BLOCK_SEPARATOR.encode_utf16().count();
+    let step = |at: usize, old: usize, inserted: usize| Mapping {
+        old: at..at + old,
+        inserted,
+    };
+    let steps = if let Some(row) = joined {
+        let end = prefix + row.encode_utf16().count();
+        vec![step(prefix, separator, 0), step(end, 0, separator)]
+    } else if let Some(row) = split {
+        let end = prefix + separator + row.encode_utf16().count();
+        vec![step(prefix, 0, separator), step(end, separator, 0)]
+    } else {
+        vec![mapping.clone()]
+    };
+    let map = |position: usize, is_end: bool| {
+        if position < start {
+            return Some(position);
+        }
+        if position >= old_end {
+            return Some(position - old_end + new_end);
+        }
+        let unit = steps
+            .iter()
+            .fold(old_text.unit_at(position - start), |unit, step| {
+                step.map(unit, !is_end)
+            });
+        let position = if is_end {
+            new_text.end_pos_at_unit(unit)
+        } else {
+            new_text.pos_at_unit(unit)
+        };
+        position.map(|position| start + position)
+    };
+    let [old_units, new_units] =
+        [was, now].map(|text| LazyCell::new(move || text.encode_utf16().collect::<Vec<_>>()));
+    let unchanged = |anchor: &ResolvedCommentAnchor| {
+        same_layout && anchor.from >= start && anchor.to <= old_end && {
+            let words = |text: &DocumentTextProjection| {
+                text.unit_at(anchor.from - start)..text.unit_at(anchor.to - start)
+            };
+            old_units[words(&old_text)] == new_units[words(&new_text)]
+        }
+    };
+    let mut remapped: Vec<_> = anchors
+        .iter()
+        .filter_map(|anchor| {
+            if unchanged(anchor) {
+                return Some(anchor.clone());
+            }
+            let (from, to) = (map(anchor.from, false)?, map(anchor.to, true)?);
+            (from < to).then(|| ResolvedCommentAnchor {
+                comment_id: anchor.comment_id.clone(),
+                from,
+                to,
+            })
+        })
+        .collect();
+    remapped.sort_by_key(|anchor| (anchor.from, anchor.to));
+    let inserted = prefix..prefix + mapping.inserted;
+    let inserted = if inserted.is_empty() {
+        start..start
+    } else {
+        start + new_text.pos_at_unit(inserted.start).unwrap_or(0)
+            ..start + new_text.end_pos_at_unit(inserted.end).unwrap_or(0)
+    };
+    (remapped, inserted)
+}
+
+fn textblocks(blocks: &Sequence<NodeRef>) -> Vec<(usize, NodeId, usize)> {
+    fn visit(node: &NodeRef, start: usize, found: &mut Vec<(usize, NodeId, usize)>) {
+        if node.is_textblock() || node.is_atom() {
+            found.push((start, node.id, node.units()));
+            return;
+        }
+        let mut start = start + 1;
+        node.children.visit(&mut |child| {
+            visit(child, start, found);
+            start += child.units();
+        });
+    }
+    let mut found = Vec::new();
+    let mut start = 0;
+    blocks.visit(&mut |child| {
+        visit(child, start, &mut found);
+        start += child.units();
+    });
+    found
+}
+
+pub fn restore_comment_anchors<'a>(
+    document: &Document,
+    current_revision: Option<u64>,
+    items: impl IntoIterator<Item = (Arc<str>, &'a CommentAnchor, Option<u64>)>,
+    anchors: &[ResolvedCommentAnchor],
+    inserted: Range<usize>,
+    recalled: bool,
+) -> Vec<ResolvedCommentAnchor> {
+    let projection = DocumentTextProjection::build(document);
+    let text = projection.text.as_str();
+    let start = projection.byte_index_at(inserted.start);
+    let end = projection.byte_index_at(inserted.end);
+    let units = LazyCell::new(|| text.encode_utf16().collect::<Vec<_>>());
+    let held: HashMap<_, _> = anchors
+        .iter()
+        .map(|anchor| (&anchor.comment_id, anchor))
+        .collect();
+    let mut restored = Vec::new();
+    for (comment_id, anchor, snapshot_revision) in items {
+        let quote = anchor.quote_exact.as_str();
+        let nearby = text.floor_char_boundary(start.saturating_sub(quote.len()))
+            ..text.ceil_char_boundary(end + quote.len());
+        let intact = |held: &ResolvedCommentAnchor| {
+            let words = projection.unit_at(held.from)..projection.unit_at(held.to);
+            recalled
+                || held.to < inserted.start
+                || held.from > inserted.end
+                || units[words].iter().copied().eq(quote.encode_utf16())
+        };
+        let held = held.get(&comment_id).copied();
+        let found = if !text[nearby].contains(quote) || held.is_some_and(intact) {
+            None
+        } else {
+            resolve_comment_anchor_in_projection(
+                document,
+                &projection,
+                anchor,
+                current_revision,
+                snapshot_revision,
+            )
+            .filter(|range| {
+                range.from < inserted.end
+                    && range.to > inserted.start
+                    && held.is_none_or(|held| range.from < held.to && range.to > held.from)
+            })
+        };
+        let range = found.map(|range| (range.from, range.to));
+        if let Some((from, to)) = range.or(held.map(|held| (held.from, held.to))) {
+            restored.push(ResolvedCommentAnchor {
+                comment_id,
+                from,
+                to,
+            });
+        }
+    }
+    restored.sort_by_key(|anchor| (anchor.from, anchor.to));
+    restored
+}
+
+fn shared_bytes(left: impl Iterator<Item = char>, right: impl Iterator<Item = char>) -> usize {
+    left.zip(right)
+        .take_while(|(left, right)| left == right)
+        .map(|(shared, _)| shared.len_utf8())
+        .sum()
 }
 
 #[cfg(test)]
@@ -722,5 +1152,96 @@ mod tests {
         let delete_mapping = model.last_mapping.clone().unwrap();
         let deleted = remap_anchors_through_mapping(&shifted, &delete_mapping);
         assert!(deleted.is_empty());
+    }
+
+    #[test]
+    fn keeps_anchors_beside_a_character_swapped_with_an_unknown_node() {
+        let unknown = json!({"type": "futureAtom"});
+        let before = doc(json!([{"type": "paragraph", "content": [
+            {"type": "text", "text": "beta q"},
+            unknown,
+            {"type": "text", "text": " beta"}
+        ]}]));
+        let anchors = [(1, 5), (9, 13)].map(|(from, to)| ResolvedCommentAnchor {
+            comment_id: "beta".into(),
+            from,
+            to,
+        });
+        let mut model = EditorModel::new(before.clone());
+        model.select(Selection { anchor: 6, head: 7 });
+        let copied = doc(json!([{"type": "paragraph", "content": [unknown]}]));
+        model.insert_slice(copied, true).unwrap();
+        let after = &model.document;
+        assert_eq!(after.units(), before.units());
+
+        for (old, new) in [(&before, after), (after, &before)] {
+            let (remapped, _) = remap_anchors_through_change(&anchors, &old.root, &new.root, 7);
+            assert_eq!(remapped, anchors);
+        }
+    }
+
+    #[test]
+    fn restored_anchors_on_the_same_words_keep_comment_order() {
+        let ids = ["h", "c", "f", "a", "g", "b", "e", "d"];
+        let before = doc(json!([p("old beta")]));
+        let beta = capture_comment_anchor(&before, 5, 9).unwrap();
+        let comments = || ids.map(|id| (Arc::from(id), &beta, Some(1)));
+        let held = resolve_comment_anchors(&before, Some(1), comments());
+        let after = doc(json!([p("new old beta")]));
+
+        for held in [held, Vec::new()] {
+            let (held, _) = remap_anchors_through_change(&held, &before.root, &after.root, 5);
+            let restored = restore_comment_anchors(
+                &after,
+                Some(2),
+                comments(),
+                &held,
+                1..after.units(),
+                false,
+            );
+            let order: Vec<_> = restored.iter().map(|a| a.comment_id.as_ref()).collect();
+            assert_eq!(order, ids);
+            assert!(restored.iter().all(|a| (a.from, a.to) == (9, 13)));
+        }
+    }
+
+    #[test]
+    fn keeps_anchors_when_a_joined_row_leaves_an_empty_line() {
+        let item = |content: Value| json!({"type": "listItem", "content": content});
+        let list = |content: Value| json!({"type": "bulletList", "content": content});
+        let nested = list(json!([item(json!([p("nested beta")]))]));
+        let before = doc(json!([
+            p("first beta"),
+            list(json!([item(json!([p("row beta end"), nested]))])),
+            p("last beta")
+        ]));
+        let words = |document: &Document| {
+            let projection = DocumentTextProjection::build(document);
+            projection
+                .text
+                .match_indices("beta")
+                .map(|(byte, word)| ResolvedCommentAnchor {
+                    comment_id: "beta".into(),
+                    from: projection.pos_at_byte(byte).unwrap(),
+                    to: projection.end_pos_at_byte(byte + word.len()).unwrap(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let row = words(&before)[1].from - "row ".len();
+        let mut model = EditorModel::new(before.clone());
+        model.select(Selection::caret(row));
+        model.backspace_smart(false).unwrap();
+        let after = &model.document;
+        assert_eq!(
+            DocumentTextProjection::build(after).text,
+            "first betarow beta end\n\nnested beta\nlast beta"
+        );
+
+        let caret = model.selection.range().end;
+        for (old, new, caret) in [(&before, after, caret), (after, &before, row)] {
+            let (remapped, _) =
+                remap_anchors_through_change(&words(old), &old.root, &new.root, caret);
+            assert_eq!(remapped, words(new));
+        }
     }
 }

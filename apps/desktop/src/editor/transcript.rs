@@ -1997,7 +1997,9 @@ enum TabAction {
 
 fn tab_menu_label(action: TabAction, label: &'static str, cx: &App) -> crate::i18n::LocalizedText {
     match action {
-        TabAction::Copy | TabAction::Retranscribe => crate::i18n::t_resolved(label, cx),
+        TabAction::Copy | TabAction::ResumeListening | TabAction::Retranscribe => {
+            crate::i18n::t_resolved(label, cx)
+        }
         _ => crate::i18n::LocalizedText::english(label),
     }
 }
@@ -3855,7 +3857,7 @@ impl TranscriptView {
             .any(|segment| !segment.words.is_empty());
         let mut items = vec![(TabAction::Copy, "Copy", !has_words)];
         if inactive {
-            items.push((TabAction::ResumeListening, "Resume listening", false));
+            items.push((TabAction::ResumeListening, "Resume recording", false));
         }
         if self.audio.is_some() && inactive && !transcribing {
             items.push((TabAction::Retranscribe, "Re-transcribe", false));

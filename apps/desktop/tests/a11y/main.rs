@@ -435,6 +435,11 @@ impl Harness {
     }
 
     pub fn keys(&self, keys: &[&'static str]) {
+        self.keys_without_waiting(keys);
+        self.settle();
+    }
+
+    pub fn keys_without_waiting(&self, keys: &[&'static str]) {
         let window: AnyWindowHandle = self.window.into();
         for key in keys {
             self.app.update(|cx| {
@@ -448,7 +453,6 @@ impl Harness {
             });
             self.platform.dispatcher.run_until_parked();
         }
-        self.settle();
     }
 
     pub fn compose(&self, marked: Option<&str>) {

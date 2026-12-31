@@ -30,7 +30,7 @@ use super::{
 };
 use crate::ui::a11y::Accessible;
 use crate::ui::{
-    components::{Button, ButtonVariant, floating},
+    components::{Button, ButtonVariant, floating, raised, raised_fill},
     theme::{Theme, monospace_font, radius, theme},
     wrapped_text::wrapped_text,
 };
@@ -1299,6 +1299,7 @@ pub struct CalendarView {
     folder_at_open: Arc<str>,
     menu: Option<(Point<Pixels>, ChipMenu)>,
     focus: FocusHandle,
+    refresh_focus: FocusHandle,
     sync: Entity<CalendarSync>,
     snap: Option<Task<()>>,
     folder_picker: Entity<FolderPicker>,
@@ -1382,6 +1383,7 @@ impl CalendarView {
             folder_at_open: "".into(),
             menu: None,
             focus: cx.focus_handle(),
+            refresh_focus: cx.focus_handle().tab_stop(true),
             sync,
             snap: None,
             folder_picker,
@@ -1716,6 +1718,41 @@ impl CalendarView {
         self.menu = None;
         self.focus.focus(window, cx);
         cx.notify();
+    }
+
+    pub(super) fn contains_focused(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
+
+    pub(super) fn header_focused(&self, window: &Window, cx: &App) -> bool {
+        self.popover.is_none()
+            && !self.focus.is_focused(window)
+            && self.focus.contains_focused(window, cx)
+    }
+
+    pub(super) fn tab(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key != "tab"
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+            || modifiers.function
+            || self.popover.is_some()
+            || self.menu.is_some()
+        {
+            return;
+        }
+        if modifiers.shift {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        cx.stop_propagation();
     }
 
     fn dismiss_popover(&mut self, cx: &mut Context<Self>) {
@@ -2723,8 +2760,12 @@ impl CalendarView {
         day: NaiveDate,
         items: &[CalendarItem],
         colors: Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let room = window.viewport_size().height
+            - window.client_inset().unwrap_or_default() * 2.
+            - px(40.);
         let rows = items
             .iter()
             .map(|item| self.chip(day, item, colors, cx))
@@ -2739,7 +2780,8 @@ impl CalendarView {
                     floating::panel(colors).overflow_hidden().child(
                         div()
                             .id("calendar-more-list")
-                            .max_h(px(296.))
+                            .debug_selector(|| "calendar-more-list".into())
+                            .max_h(px(296.).min(room))
                             .overflow_y_scroll()
                             .p_2()
                             .child(
@@ -2763,6 +2805,7 @@ impl CalendarView {
         in_month: bool,
         cell_height: Option<f32>,
         colors: Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let items = self.days.get(&day).map(Vec::as_slice).unwrap_or_default();
@@ -2862,9 +2905,10 @@ impl CalendarView {
                                     )
                                 })
                                 .when(popover_here == Some(&Popover::More(day)), |more| {
-                                    more.child(
-                                        self.anchor(16., self.more_popover(day, items, colors, cx)),
-                                    )
+                                    more.child(self.anchor(
+                                        16.,
+                                        self.more_popover(day, items, colors, window, cx),
+                                    ))
                                 }),
                         )
                     }),
@@ -2872,17 +2916,40 @@ impl CalendarView {
     }
 
     fn header(&self, title: String, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let refresh_surface = |id: &'static str| {
+            raised(div(), colors)
+                .id(id)
+                .track_focus(&self.refresh_focus)
+                .focus_visible(|style| style.border_color(colors.ring))
+                .flex_shrink_0()
+                .size(px(24.))
+                .rounded(radius::FULL)
+                .border_1()
+                .border_color(colors.border)
+                .flex()
+                .items_center()
+                .justify_center()
+        };
         let segment = |id: &'static str| {
             div()
                 .id(id)
+                .tab_index(0)
+                .focus_visible(|style| {
+                    style.shadow(vec![
+                        gpui::BoxShadow::new(px(0.), px(0.), colors.ring)
+                            .spread_radius(px(1.))
+                            .inset(),
+                    ])
+                })
                 .h_full()
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover(move |style| style.bg(colors.accent))
+                .hover(move |style| style.bg(raised_fill(colors, true)))
+                .active(|style| style.pt(px(2.)))
         };
-        let divider = || div().w(px(1.)).h_full().bg(colors.accent);
+        let divider = || div().w(px(1.)).h_full().bg(colors.border);
         div()
             .min_h(px(HEADER_HEIGHT))
             .flex_shrink_0()
@@ -2916,14 +2983,8 @@ impl CalendarView {
                     )
                     .child(
                         if self.showing_refresh || self.sync.read(cx).status() != SyncStatus::Idle {
-                            div()
-                                .id("calendar-syncing")
+                            refresh_surface("calendar-syncing")
                                 .a11y_status("Syncing calendars", false)
-                                .flex_shrink_0()
-                                .size(px(24.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
                                 .child(crate::meeting::widgets::spinner(
                                     "calendar-syncing",
                                     12.,
@@ -2932,18 +2993,12 @@ impl CalendarView {
                                 .into_any_element()
                         } else {
                             let refresh = crate::i18n::t_resolved("Refresh calendars", cx);
-                            div()
-                                .id("calendar-refresh")
+                            refresh_surface("calendar-refresh")
                                 .a11y_button(refresh.text)
                                 .a11y_language(refresh.locale)
-                                .flex_shrink_0()
-                                .size(px(24.))
-                                .rounded(radius::FULL)
-                                .flex()
-                                .items_center()
-                                .justify_center()
                                 .cursor_pointer()
-                                .hover(move |style| style.bg(colors.accent))
+                                .hover(move |style| style.bg(raised_fill(colors, true)))
+                                .active(|style| style.pt(px(2.)))
                                 .child(icon("workspace/RefreshIcon.svg", 14., colors.foreground))
                                 .on_click(cx.listener(|this, _, _, cx| this.manual_refresh(cx)))
                                 .into_any_element()
@@ -2955,7 +3010,7 @@ impl CalendarView {
                     ),
             )
             .child(
-                div()
+                raised(div(), colors)
                     .h(px(28.))
                     .flex_shrink_0()
                     .flex()
@@ -2964,7 +3019,6 @@ impl CalendarView {
                     .overflow_hidden()
                     .border_1()
                     .border_color(colors.border)
-                    .bg(colors.card)
                     .child(
                         segment("calendar-previous")
                             .a11y_button("Previous")
@@ -3088,7 +3142,7 @@ impl CalendarView {
             .child(WEEKDAYS[weekday_index])
     }
 
-    fn month_view(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
+    fn month_view(&self, colors: Theme, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let days = month_days(self.month, self.week_start);
         let rows = days.len() / 7;
         let row_height = self.body_height.map(|height| height / rows.max(1) as f32);
@@ -3128,14 +3182,19 @@ impl CalendarView {
                             .flex()
                             .children(week.iter().map(|day| {
                                 let in_month = day.month() == self.month.month();
-                                self.day_cell(*day, in_month, row_height, colors, cx)
+                                self.day_cell(*day, in_month, row_height, colors, window, cx)
                             }))
                     }))
                     .child(self.measure_body(cx)),
             )
     }
 
-    fn compact_view(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn compact_view(
+        &self,
+        colors: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let cell_height = self.body_height.map(|height| height - WEEKDAY_HEIGHT);
         let days = compact_days(self.compact_start);
         div()
@@ -3169,7 +3228,7 @@ impl CalendarView {
                                 .border_b_1()
                                 .border_color(colors.border),
                             )
-                            .child(self.day_cell(day, true, cell_height, colors, cx))
+                            .child(self.day_cell(day, true, cell_height, colors, window, cx))
                     })),
             )
             .child(self.measure_body(cx))
@@ -3236,9 +3295,9 @@ impl Render for CalendarView {
             .child(self.header(title, colors, cx))
             .map(|view| {
                 if self.columns == 7 {
-                    view.child(self.month_view(colors, cx))
+                    view.child(self.month_view(colors, window, cx))
                 } else {
-                    view.child(self.compact_view(colors, cx))
+                    view.child(self.compact_view(colors, window, cx))
                 }
             })
             .when_some(self.menu.clone(), |view, (position, menu)| {
@@ -3397,6 +3456,77 @@ pub(in crate::workspace) mod tests {
     }
 
     #[gpui::test]
+    fn the_keyboard_reaches_and_presses_the_header_buttons(cx: &mut gpui::TestAppContext) {
+        use crate::{
+            test_support::wait_until,
+            workspace::{navigation::Route, shell::tests::shortcut_workspace},
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        workspace.update(window, |workspace, cx| {
+            workspace.open_route(Route::Calendar, false, cx)
+        });
+        window.simulate_resize(gpui::size(px(1200.), px(800.)));
+        let calendar = workspace.read_with(window, |workspace, _| workspace.calendar.clone());
+        wait_until(window.executor(), "the month", || {
+            calendar.read_with(window, |calendar, _| {
+                calendar.columns == 7 && calendar.page.is_some()
+            })
+        });
+        let press = |key: &'static str, cx: &mut gpui::VisualTestContext| {
+            let keystroke = gpui::Keystroke::parse(key).unwrap();
+            cx.simulate_event(KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        };
+        let month =
+            |cx: &mut gpui::VisualTestContext| calendar.read_with(cx, |calendar, _| calendar.month);
+        let today = month(window);
+
+        press("tab", window);
+        press("enter", window);
+        assert!(calendar.read_with(window, |calendar, _| calendar.showing_refresh));
+        for (step, key, shown) in [
+            ("tab", "space", today - Months::new(1)),
+            ("tab", "enter", today),
+            ("tab", "space", today + Months::new(1)),
+            ("shift-tab", "enter", today),
+        ] {
+            press(step, window);
+            press(key, window);
+            assert_eq!(month(window), shown, "{step} {key}");
+        }
+
+        let page = calendar.update_in(window, |calendar, window, cx| {
+            calendar.toggle_popover(Popover::More(today), window, cx);
+            calendar.focus.clone()
+        });
+        press("tab", window);
+        assert!(window.update(|window, _| page.is_focused(window)));
+
+        calendar.update(window, |calendar, cx| calendar.dismiss_popover(cx));
+        press("tab", window);
+        press("tab", window);
+        workspace.update_in(window, |workspace, window, cx| {
+            workspace.chat.update(cx, |chat, cx| {
+                chat.event(crate::chat::state::ChatEvent::Open, window, cx)
+            })
+        });
+        for key in ["enter", "tab", "enter"] {
+            press(key, window);
+            assert_eq!(month(window), today, "the chat covers the header");
+            assert!(!calendar.update_in(window, |calendar, window, cx| {
+                calendar.header_focused(window, cx)
+            }));
+        }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn an_unreadable_title_does_not_empty_or_freeze_the_calendar(cx: &mut gpui::TestAppContext) {
         use crate::{
             test_support::wait_until,
@@ -3515,6 +3645,70 @@ pub(in crate::workspace) mod tests {
                 );
             }
         }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_last_event_of_a_busy_day_opens_in_a_short_window(cx: &mut gpui::TestAppContext) {
+        use crate::test_support::wait_until;
+
+        let (_directory, runtime) = library(cx);
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (view, window) = cx.add_window_view(|_, cx| {
+            let sync = cx.new(|_| CalendarSync::new());
+            let mut view = CalendarView::new(runtime.clone(), sync, cx);
+            view.set_clock(
+                Clock {
+                    use_24_hour_time: false,
+                    timezone: Some(chrono_tz::UTC),
+                },
+                cx,
+            );
+            view
+        });
+        let day = view.read_with(window, |view, _| view.compact_start);
+        futures::executor::block_on(
+            runtime
+                .read_rows(
+                    format!(
+                        "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM n WHERE i<15)
+                         INSERT INTO events(id,title,started_at,ended_at)
+                         SELECT printf('busy-%02d',i),printf('Busy %02d',i),
+                             printf('{day}T%02d:00:00Z',i),printf('{day}T%02d:30:00Z',i) FROM n"
+                    ),
+                    vec![],
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        view.update(window, |view, cx| view.load(cx));
+        let viewport = gpui::size(px(427.), px(266.));
+        window.simulate_resize(viewport);
+        wait_until(window.executor(), "the busy day", || {
+            view.read_with(window, |view, _| {
+                view.columns == 4 && view.days.get(&day).is_some_and(|items| items.len() == 16)
+            })
+        });
+        view.update_in(window, |view, window, cx| {
+            view.toggle_popover(Popover::More(day), window, cx)
+        });
+        window.run_until_parked();
+        let list = window.debug_bounds("calendar-more-list").unwrap();
+        window.simulate_event(ScrollEvent {
+            position: list.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-1000.))),
+            ..Default::default()
+        });
+        assert!(list.bottom() <= viewport.height, "{list:?}");
+        window.simulate_click(
+            point(list.center().x, list.bottom() - px(8. + CHIP_HEIGHT / 2.)),
+            gpui::Modifiers::none(),
+        );
+        assert_eq!(
+            view.read_with(window, |view, _| view.popover.clone()),
+            Some(Popover::Item(day, "busy-15".into()))
+        );
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

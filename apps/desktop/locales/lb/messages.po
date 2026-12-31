@@ -5019,6 +5019,17 @@ msgstr "Automatescht Derbäisetze stoppen"
 msgid "Stop listening"
 msgstr "Net méi nolauschteren"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Opnam stoppen"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Weider ophuelen"
+
 #: src/chat/components/input/index.tsx
 msgid "Stop response"
 msgstr "Äntwert stoppen"
@@ -6015,8 +6026,8 @@ msgstr "Verklengeren"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Eng Notiz, déi Dir verlooss hutt, gouf net gespäichert; maacht se nach eng Kéier op, fir et nei ze probéieren."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "E Participant huet d'Opnam refuséiert. Anarlog lauschtert net méi no."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "E Participant huet d'Opnam refuséiert. Anarlog huet d'Opnam gestoppt."
 
 msgid "Account refresh: {error}"
 msgstr "Aktualiséierung vum Kont: {error}"
@@ -9665,7 +9676,7 @@ msgstr "{0} Minutte virum Start"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog stoppt d'Opnam an {seconds} s."
 
 #: src/workspace/automations/view.rs

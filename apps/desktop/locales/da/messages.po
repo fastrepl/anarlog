@@ -5242,6 +5242,17 @@ msgstr "Stop automatisk tilføjelse"
 msgid "Stop listening"
 msgstr "Stop med at lytte"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Stop optagelsen"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Fortsæt optagelsen"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Stop optagelsen, når mødet slutter"
@@ -7475,8 +7486,8 @@ msgstr "En note i denne delte mappe ligger for dybt til at blive importeret"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "En note, du forlod, blev ikke gemt. Åbn den igen for at prøve på ny."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "En deltager afviste optagelse. Anarlog holdt op med at lytte."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "En deltager afviste optagelse. Anarlog stoppede optagelsen."
 
 #: src/product/cloud/auth.rs
 #: src/product/cloud/device_approval_view.rs
@@ -8686,8 +8697,8 @@ msgstr "Er dit møde slut?"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Om {seconds} sek. holder Anarlog op med at lytte."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Om {seconds} sek. stopper Anarlog optagelsen."
 
 #: src/product/providers.rs
 msgid "Disconnected {name} in Anarlog, but {name} didn't confirm the sign-out. You can remove Anarlog in {name} Settings."

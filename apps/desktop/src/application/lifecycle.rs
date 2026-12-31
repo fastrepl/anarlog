@@ -5375,7 +5375,14 @@ mod tests {
         });
         wait_until(cx, |cx| {
             fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
-            cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx))
+            cx.read(|cx| {
+                crate::application::toasts::is_showing("capture-setup", cx)
+                    && crate::meeting::live::LiveState::global(cx)
+                        .unwrap()
+                        .read(cx)
+                        .session(&session)
+                        .is_some()
+            })
         });
         cx.read(|cx| {
             let live = crate::meeting::live::LiveState::global(cx).unwrap();

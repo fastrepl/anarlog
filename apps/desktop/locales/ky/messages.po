@@ -5338,6 +5338,17 @@ msgstr "Автоматтык кошууну токтотуу"
 msgid "Stop listening"
 msgstr "Жаздырууну токтотуу"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Жаздырууну токтотуу"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Жаздырууну улантуу"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Жолугушуу бүткөндө жаздырууну токтотуу"
@@ -9389,7 +9400,7 @@ msgstr "Башталышына {0} мүн"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog {seconds} секунддан кийин жаздырууну токтотот."
 
 #: src/workspace/automations/view.rs
@@ -9691,7 +9702,7 @@ msgstr "Жылдызча коюу"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Сиз таштап кеткен жазма сакталган жок; кайталоо үчүн аны кайра ачыңыз."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Бир катышуучу жаздырууга макул болгон жок. Anarlog жаздырууну токтотту."
 
 msgid "Account refresh: {error}"

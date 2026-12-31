@@ -5344,6 +5344,12 @@ msgstr "자동 추가 중지"
 msgid "Stop listening"
 msgstr "듣기 중지"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "녹음 중지"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "회의가 끝나면 녹음 중지"
@@ -6443,8 +6449,8 @@ msgid "A note you left was not saved; reopen it to retry."
 msgstr "이전에 보던 노트가 저장되지 않았어요. 노트를 다시 열어 저장을 재시도하세요."
 
 #: src/meeting/schedule/capture.rs
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "참석자가 녹음을 거부해서 Anarlog가 듣기를 중지했어요."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "참석자가 녹음을 거부해서 Anarlog가 녹음을 중지했어요."
 
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
@@ -6608,8 +6614,8 @@ msgid "Anarlog transcription needs you to sign in. Sign in, or choose another pr
 msgstr "Anarlog 전사를 사용하려면 로그인해야 해요. 로그인하거나 설정에서 다른 제공업체를 선택하세요."
 
 #: src/meeting/schedule/auto_stop.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "{seconds}초 후 Anarlog가 듣기를 중지해요."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "{seconds}초 후 Anarlog가 녹음을 중지해요."
 
 #: src/workspace/open_note/header.rs
 msgid "and {count} more"
@@ -9916,8 +9922,8 @@ msgstr "결과가 16 MiB를 초과해요"
 
 #: src/editor/transcript.rs
 #: src/workspace/open_note.rs
-msgid "Resume listening"
-msgstr "듣기 재개"
+msgid "Resume recording"
+msgstr "녹음 재개"
 
 #: src/chat/tools_view.rs
 msgid "Reverted"
