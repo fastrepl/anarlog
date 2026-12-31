@@ -6940,6 +6940,39 @@ fn slash_commands_never_touch_text_the_caret_moved_past() {
 }
 
 #[test]
+fn slash_commands_close_when_assistive_technology_replaces_the_note() {
+    let app = Harness::start();
+    open_lines(&app, 0);
+    for text in ["Note /code", "Note /"] {
+        app.keys(&["secondary-a", "backspace"]);
+        app.keys(&["N", "o", "t", "e", "space", "/"]);
+        app.tree().find(Role::ListBox, "Commands");
+        let note = app.tree().root().items(Role::MultilineTextInput)[0].id;
+        app.set_value(note, text);
+        assert!(app.tree().try_find(Role::ListBox, "Commands").is_none());
+        app.keys(&["enter"]);
+        assert_eq!(note_text(&app), format!("{text}\n"));
+    }
+}
+
+#[test]
+fn slash_commands_stay_open_when_a_composition_refuses_a_replaced_note() {
+    let app = Harness::start();
+    open_lines(&app, 0);
+    app.keys(&["N", "o", "t", "e", "space", "/"]);
+    app.compose(Some("co"));
+    let note = app.tree().root().items(Role::MultilineTextInput)[0].id;
+    app.set_value(note, "Other text");
+    assert_eq!(visible_slash_command(&app).0, "Code Block");
+    app.compose(Some("h2"));
+    app.compose(None);
+    assert_eq!(note_text(&app), "Note /h2");
+    app.keys(&["enter"]);
+    assert_eq!(note_text(&app), "Note ");
+    assert_eq!(app.tree().root().items(Role::Heading).len(), 1);
+}
+
+#[test]
 fn slash_commands_sit_by_the_line_and_keep_the_pointer_to_themselves() {
     let app = Harness::start();
     open_lines(&app, 30);

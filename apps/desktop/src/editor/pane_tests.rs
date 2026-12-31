@@ -7781,8 +7781,7 @@ fn selecting_part_of_a_composed_query_keeps_its_matches(cx: &mut TestAppContext)
     assert_eq!(body(&editor, cx)["content"][0]["type"], "heading");
 }
 
-#[gpui::test]
-fn enter_runs_no_command_after_its_menu_scrolled_away(cx: &mut TestAppContext) {
+fn slash_menu_scrolled_away(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
     let mut content = vec![paragraph("/head")];
     content.extend((0..60).map(|_| paragraph("After")));
     let (fixture, cx) = fixture(cx, content);
@@ -7803,8 +7802,22 @@ fn enter_runs_no_command_after_its_menu_scrolled_away(cx: &mut TestAppContext) {
             cx.notify();
         });
     });
+    (fixture, cx)
+}
+
+#[gpui::test]
+fn enter_runs_no_command_after_its_menu_scrolled_away(cx: &mut TestAppContext) {
+    let (fixture, cx) = slash_menu_scrolled_away(cx);
     cx.simulate_keystrokes("enter");
-    assert_eq!(texts(&editor, cx)[..2], ["/head", ""]);
+    assert_eq!(texts(&fixture.editor, cx)[..2], ["/head", ""]);
+}
+
+#[gpui::test]
+fn down_moves_the_caret_after_the_slash_menu_scrolled_away(cx: &mut TestAppContext) {
+    let (fixture, cx) = slash_menu_scrolled_away(cx);
+    cx.simulate_keystrokes("down");
+    cx.simulate_input("x");
+    assert_eq!(texts(&fixture.editor, cx)[..2], ["/head", "Afterx"]);
 }
 
 #[gpui::test]

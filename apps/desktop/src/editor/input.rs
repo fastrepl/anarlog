@@ -194,6 +194,7 @@ impl EditorPane {
         }
         if !self.model.as_ref().is_some_and(EditorModel::composing)
             && let Some(menu) = &mut self.slash
+            && menu.drawn()
             && !menu.items(i18n::current_locale(cx)).is_empty()
         {
             match raw_key {
@@ -210,7 +211,7 @@ impl EditorPane {
                     cx.stop_propagation();
                     return;
                 }
-                "enter" if menu.drawn() => {
+                "enter" => {
                     self.slash_commit(cx);
                     cx.stop_propagation();
                     return;
