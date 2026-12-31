@@ -49,15 +49,13 @@ pub fn carry_manual_names(
         .filter(|words| words.iter().any(|word| !word.text.is_empty()))
         .count()
         == 1;
-    let mut placed = false;
     for (at, (source, previous)) in sources.iter().zip(read).enumerate() {
         let (assignments, unreadable) = read_assignments(&source.speaker_hints, &previous);
         if unreadable {
             lose(&mut unmatched, "");
         }
         let mut owners = manual_owners(&assignments, &previous);
-        let doubtful = lone || (at > 0 && !placed);
-        let unclear = doubtful
+        let unclear = (lone || at > 0)
             && (fits_later(&previous, &next, &heard, true)
                 || rests_on_one_word(&previous, &next, &heard));
         let anywhere = same_audio(previous.iter(), &next, &heard, |_, _| true);
@@ -70,7 +68,6 @@ pub fn carry_manual_names(
         let after_the_others = spoken().all(|word| word.start >= placed_until);
         if aligned.contains(&true) {
             placed_until = spoken().fold(placed_until, |until, word| until.max(word.end));
-            placed |= after_the_others && !unclear;
         }
         let named = owners.clone();
         for (word, owner) in previous.iter().zip(&mut owners) {
@@ -2691,6 +2688,35 @@ mod tests {
             let (shown, unmatched, _) = carry(&[first, second], &transcript("n", &next));
             assert_eq!((shown.as_str(), unmatched.len()), ("ana ana ana -", 0));
         }
+    }
+
+    #[test]
+    fn a_later_part_is_looked_for_later_after_a_part_that_was_found() {
+        let said = |text, start, speaker| (text, start, start + 400, REMOTE, Some(speaker));
+        let welcome = said("welcome", 0, 0);
+        let first = named(
+            transcript("o", &[welcome]),
+            &[voice("ben", REMOTE, Some(0))],
+        );
+        let next = [
+            welcome,
+            said("hello", 2_000, 0),
+            said("there", 2_500, 0),
+            said("thanks", 3_000, 0),
+        ];
+        let again = [&next[..], &[said("hello", 62_000, 1)]].concat();
+        for name in [voice("ana", REMOTE, Some(1)), turn("ana", &["p0"])] {
+            let second = transcript("p", &[said("hello", 2_000, 1)]);
+            let sources = [first.clone(), named(second, &[name])];
+            let (shown, unmatched, _) = carry(&sources, &transcript("n", &again));
+            assert_eq!(shown, "ben - - - -");
+            assert_eq!(unmatched, ["ana"]);
+        }
+
+        let second = transcript("p", &[said("hello", 2_000, 1), said("there", 2_500, 1)]);
+        let second = named(second, &[voice("ana", REMOTE, Some(1))]);
+        let (shown, unmatched, _) = carry(&[first, second], &transcript("n", &again));
+        assert_eq!((shown.as_str(), unmatched.len()), ("ben ana ana - -", 0));
     }
 
     #[test]
