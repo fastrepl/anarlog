@@ -1410,6 +1410,9 @@ impl LibraryView {
     }
 
     fn shows_scroll_top(&self) -> bool {
+        if let Some(Row::Upcoming) = self.timeline.rows.get(1) {
+            return self.scroll.item_is_above_viewport(1) == Some(true);
+        }
         let screen = self.viewport().size.height;
         screen > px(0.) && -self.scroll.scroll_px_offset_for_scrollbar().y > screen
     }
@@ -1448,46 +1451,59 @@ impl LibraryView {
     fn title_band(&self, colors: Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let height = self.header_height();
         let scroll_top = self.shows_scroll_top();
-        let (id, variant, text, icon, focus, hidden) = if scroll_top {
-            (
-                "timeline-scroll-top",
-                ButtonVariant::Outline,
-                "Scroll to top",
-                "workspace/ArrowUp02Icon.svg",
-                &self.top_focus,
-                &self.calendar_focus,
-            )
+        let top = (
+            "timeline-scroll-top",
+            crate::i18n::t_resolved("Scroll to top", cx),
+            "workspace/ArrowUp02Icon.svg",
+            &self.top_focus,
+        );
+        let calendar = (
+            "open-calendar",
+            crate::i18n::t_resolved("Open calendar", cx),
+            "workspace/Calendar03Icon.svg",
+            &self.calendar_focus,
+        );
+        let ((id, label, icon, focus), (_, other, other_icon, hidden)) = if scroll_top {
+            (top, calendar)
         } else {
-            (
-                "open-calendar",
-                ButtonVariant::Raised,
-                "Open calendar",
-                "workspace/Calendar03Icon.svg",
-                &self.calendar_focus,
-                &self.top_focus,
-            )
+            (calendar, top)
         };
         if hidden.is_focused(window) {
             self.focus.focus(window, cx);
         }
-        let label = crate::i18n::t_resolved(text, cx);
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
-        let button = Button::new(id, variant, &colors)
+        let content = |text: &'static str, icon: &'static str| {
+            div()
+                .max_w_full()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(div().min_w_0().truncate().child(text))
+                .child(
+                    svg()
+                        .path(icon)
+                        .size(px(14.))
+                        .text_color(colors.muted_foreground),
+                )
+        };
+        let button = Button::new(id, ButtonVariant::Raised, &colors)
             .still()
             .debug_selector(|| id.into())
             .max_w_full()
             .a11y_button(label.text)
-            .child(div().min_w_0().truncate().child(label.text))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(content(label.text, icon))
+                    .child(content(other.text, other_icon).h_0().invisible()),
+            )
             .a11y_language(label.locale)
             .track_focus(focus)
             .when(ring, |button| button.border_color(colors.ring))
             .block_mouse_except_scroll()
-            .child(
-                svg()
-                    .path(icon)
-                    .size(px(14.))
-                    .text_color(colors.muted_foreground),
-            )
             .on_click(cx.listener(move |this, _, window, cx| {
                 if scroll_top {
                     this.scroll_to_top(window, cx);
@@ -1632,6 +1648,8 @@ impl Render for LibraryView {
         let colors = theme(window);
         let remaining = self.remaining_scroll();
         let scroll = self.scroll.clone();
+        let library = cx.entity();
+        let scroll_top = self.shows_scroll_top();
         let title_row = self.title_band(colors, window, cx);
         let banner = self.banner.take();
         let timeline = div()
@@ -1728,6 +1746,10 @@ impl Render for LibraryView {
             .child(
                 canvas(
                     move |bounds, window, cx| {
+                        if library.read(cx).shows_scroll_top() != scroll_top {
+                            let library = library.entity_id();
+                            cx.defer(move |cx| cx.notify(library));
+                        }
                         let scrolled = -scroll.scroll_px_offset_for_scrollbar().y;
                         (scrolled > px(0.)).then(|| {
                             let mut fade = fade(colors.card, true)
@@ -2035,6 +2057,74 @@ mod tests {
         });
         show(3, cx);
         assert!(!faded(cx), "opening a note in a list that fits");
+    }
+
+    #[gpui::test]
+    fn the_header_button_swaps_in_place_as_upcoming_leaves_and_returns(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let now = Utc::now();
+        let notes: Vec<_> = (0..30)
+            .map(|day| {
+                note(
+                    &format!("note-{day}"),
+                    now - chrono::Duration::days(day + 1),
+                )
+            })
+            .collect();
+        cx.update(|cx| {
+            crate::ui::theme::UiFonts::init(cx);
+            cx.set_global(crate::i18n::LocaleState::default());
+        });
+        let (library, cx) = cx.add_window_view(|_, cx| LibraryView::new(cx));
+        cx.simulate_resize(gpui::size(px(500.), px(400.)));
+        library.update(cx, |library, cx| {
+            library.set_events(
+                EventWindow {
+                    connected: true,
+                    ..EventWindow::default()
+                },
+                cx,
+            );
+            library.set_page(
+                Arc::new(LibraryPage {
+                    items: notes.into(),
+                    offset: 0,
+                    has_more: false,
+                }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let wheel = |y: Pixels, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: gpui::point(px(140.), px(200.)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), y)),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        };
+        for locale in ["en", "de", "ko"] {
+            cx.update(|_, cx| cx.set_global(crate::i18n::LocaleState::new(locale)));
+            cx.run_until_parked();
+            let calendar = cx.debug_bounds("open-calendar").unwrap();
+            let card = library.read_with(cx, |library, _| {
+                library.scroll.bounds_for_item(1).unwrap().size.height
+            });
+            wheel(px(1.) - card, cx);
+            assert!(cx.debug_bounds("open-calendar").is_some(), "{locale}");
+            wheel(px(-1.), cx);
+            assert!(cx.debug_bounds("open-calendar").is_none(), "{locale}");
+            assert_eq!(cx.debug_bounds("timeline-scroll-top"), Some(calendar));
+            wheel(px(1.), cx);
+            assert_eq!(cx.debug_bounds("open-calendar"), Some(calendar));
+            wheel(px(5000.), cx);
+        }
+        wheel(px(-200.), cx);
+        assert!(cx.debug_bounds("timeline-scroll-top").is_some());
+        cx.simulate_resize(gpui::size(px(500.), px(6000.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("open-calendar").is_some());
     }
 
     #[gpui::test]
