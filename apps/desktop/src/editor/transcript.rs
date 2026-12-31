@@ -2078,6 +2078,8 @@ fn merge_target<'a>(
         .then_some((first, target))
 }
 
+const DOUBLE_CLICK_DISTANCE: Pixels = px(5.);
+
 fn forget_row_press_outside(
     view: Entity<TranscriptView>,
     press: fn(&mut TranscriptView) -> &mut Option<Point<Pixels>>,
@@ -2085,11 +2087,12 @@ fn forget_row_press_outside(
     gpui::canvas(
         |_, _, _| {},
         move |button, (), window, cx| {
+            let guarded = button.dilate(DOUBLE_CLICK_DISTANCE / crate::zoom::factor(cx));
             view.update(cx, |view, _| {
-                press(view).take_if(|press| !button.contains(press));
+                press(view).take_if(|press| !guarded.contains(press));
             });
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                if phase == gpui::DispatchPhase::Capture && !button.contains(&event.position) {
+                if phase == gpui::DispatchPhase::Capture && !guarded.contains(&event.position) {
                     view.update(cx, |view, _| *press(view) = None);
                 }
             });
@@ -4754,6 +4757,16 @@ mod tests {
         }
         view.read_with(cx, |view, _| assert_eq!(view.selected, HashSet::from([id])));
 
+        for [first, moved, second] in [[-2., 2., -2.], [2., 2., -2.]] {
+            let at = |x| gpui::point(delete.right() + px(x), blank.y);
+            cx.simulate_keystrokes("escape");
+            click(at(first), 1, cx);
+            cx.simulate_mouse_move(at(moved), None, gpui::Modifiers::none());
+            cx.simulate_mouse_move(at(second), None, gpui::Modifiers::none());
+            click(at(second), 2, cx);
+            assert!(stored_words(&runtime).contains("Hello"));
+        }
+
         let outside = delete.origin - gpui::point(px(8.), px(8.));
         cx.simulate_mouse_move(outside, None, gpui::Modifiers::none());
         cx.simulate_mouse_move(blank, None, gpui::Modifiers::none());
@@ -4816,6 +4829,16 @@ mod tests {
         for _ in 0..3 {
             click(blank, shift, cx);
             view.read_with(cx, |view, _| assert_eq!(view.selected.len(), 2));
+        }
+        let merge = cx.debug_bounds("transcript-selection-merge").unwrap();
+        for [pressed, moved, second] in [[-2., 2., -2.], [2., 2., -2.]] {
+            let at = |x| gpui::point(merge.right() + px(x), blank.y);
+            cx.simulate_keystrokes("escape");
+            click(first, none, cx);
+            click(first, none, cx);
+            click(at(pressed), shift, cx);
+            cx.simulate_mouse_move(at(moved), None, shift);
+            click(at(second), shift, cx);
         }
         futures::executor::block_on(runtime.submit(|_| async { Ok(()) }).unwrap().receive())
             .unwrap();
