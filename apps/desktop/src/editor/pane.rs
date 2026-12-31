@@ -5668,7 +5668,9 @@ impl EditorPane {
                                     this.slash_dismissed =
                                         this.find_slash().map(|menu| menu.start);
                                 }
-                                this.update_mention(cx);
+                                if this.mention.is_some() {
+                                    this.update_mention(cx);
+                                }
                                 this.adopt_document_snapshot(remote);
                                 this.pending_composition_publish = false;
                                 this.enter(SyncState::Dirty { external: None });

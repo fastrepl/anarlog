@@ -6474,6 +6474,24 @@ fn a_dismissed_slash_menu_stays_closed_after_a_merge() {
 }
 
 #[test]
+fn a_dismissed_mention_menu_stays_closed_after_a_merge() {
+    let app = merged_below_a_paragraph_added_elsewhere(&[
+        "M", "i", "n", "e", "space", "@", "a", "l", "escape",
+    ]);
+    app.keys(&["enter"]);
+    app.until("the mention text on its own line", |_| {
+        (folder_rows(
+            &app,
+            "SELECT id FROM session_documents WHERE id = 'hiring-summary'
+               AND body LIKE '%\"Mine @al\"%'",
+        )
+        .len()
+            == 1)
+            .then_some(())
+    });
+}
+
+#[test]
 fn a_failed_participant_removal_keeps_the_person_and_shows_the_error_in_meeting_info() {
     let app = Harness::start();
     let sql = |statement: &'static str| {
