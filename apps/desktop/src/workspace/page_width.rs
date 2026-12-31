@@ -2,11 +2,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, Context, Pixels, Size, Task, Window, px, size};
 
-use super::{
-    layout::{navigation_column_width, sidebar_column_width},
-    navigation::Route,
-    shell::WorkspaceView,
-};
+use super::{layout::sidebar_column_width, navigation::Route, shell::WorkspaceView};
 use crate::platform::windows::{
     FloatingFrame, FloatingPlacement, MAIN_MIN_WIDTH, floating_placement,
     keep_wider_window_on_screen, set_floating_frame,
@@ -269,8 +265,9 @@ impl WorkspaceView {
         }
         let column = match beside {
             Beside::Home | Beside::OtherPage => 0.,
-            Beside::PageList => sidebar_column_width(cx),
-            Beside::HomeSidebar | Beside::SettingsNavigation => navigation_column_width(cx),
+            Beside::HomeSidebar | Beside::PageList | Beside::SettingsNavigation => {
+                sidebar_column_width(cx)
+            }
         };
         let minimum = crate::zoom::set_min_width(window, px(MAIN_MIN_WIDTH + column), cx);
         let minimum = f32::from(minimum) * factor;
