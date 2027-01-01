@@ -8292,6 +8292,65 @@ mod tests {
         }
     }
 
+    #[gpui::test]
+    fn clicks_on_empty_space_do_not_rename_a_note_whose_summary_lost_its_text(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::{EntityInputHandler, MouseButton};
+
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let (other, mut side) = second_window(&fixture, cx);
+        let side = &mut side;
+        settle_on_lines(&note, "first", &["Body"], cx);
+        settle_on_lines(&other, "first", &["Body"], side);
+        let page = cx.debug_bounds("summary-editor").unwrap();
+        cx.simulate_click(page.center(), gpui::Modifiers::none());
+        let remove_text = |cx: &mut gpui::VisualTestContext, side: &mut _| {
+            let editor = summary_editor(&other, "first", side);
+            edit_summary(&editor, summary_lines(&[]), side);
+            settle_on_lines(&other, "first", &[], side);
+            settle_on_lines(&note, "first", &[], cx);
+        };
+        let stored = || {
+            execute(
+                &fixture.runtime,
+                "SELECT body, updated_at FROM session_documents WHERE id = 'first'",
+                vec![],
+            )
+        };
+        remove_text(cx, side);
+        let saved = stored();
+        for button in [MouseButton::Left, MouseButton::Right] {
+            cx.simulate_mouse_down(page.center(), button, gpui::Modifiers::none());
+            cx.simulate_mouse_up(page.center(), button, gpui::Modifiers::none());
+            cx.simulate_input("Q");
+            cx.simulate_keystrokes("ctrl-z");
+            assert!(!note.read_with(cx, |note, cx| note.has_unsaved_summary(cx)));
+            settle_on_lines(&note, "first", &[], cx);
+        }
+        assert_eq!(stored(), saved);
+
+        cx.simulate_keystrokes("end enter");
+        cx.simulate_input("Q");
+        settle_on_lines(&note, "first", &["Q"], cx);
+        settle_on_lines(&other, "first", &["Q"], side);
+
+        remove_text(cx, side);
+        let editor = note.read_with(cx, |note, _| note.summary_editor_for("first").unwrap());
+        let title = editor.update_in(cx, |editor, window, cx| {
+            editor.bounds_for_range(1..1, gpui::Bounds::default(), window, cx)
+        });
+        cx.simulate_click(title.unwrap().center(), gpui::Modifiers::none());
+        cx.simulate_input("Q");
+        settle(cx, |cx| {
+            let body = stored_body(&fixture.runtime, "first");
+            first_line_title(&body).as_deref() == Some("QStandup")
+                && !note.read_with(cx, |note, cx| note.has_unsaved_summary(cx))
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
     struct WithToasts(Entity<NoteView>, Entity<crate::application::toasts::Toasts>);
 
     impl Render for WithToasts {

@@ -1186,6 +1186,23 @@ impl EditorPane {
         })
     }
 
+    fn keeps_place_lost(
+        &self,
+        click: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let is_blank = !self
+            .layouts
+            .values()
+            .any(|layout| layout.layout.bounds().contains(&click));
+        let is_kept = is_blank && self.is_only_title_left();
+        if is_kept && !self.read_only {
+            crate::application::toasts::repeat_hint(ONLY_TITLE_LEFT_MESSAGE, window, cx);
+        }
+        is_kept
+    }
+
     pub(super) fn is_place_lost(&self) -> bool {
         self.model.as_ref().is_some_and(|model| model.lost)
     }
@@ -1394,6 +1411,10 @@ impl EditorPane {
             return false;
         }
         self.close_link_editor(window, cx);
+        if self.keeps_place_lost(click, window, cx) {
+            self.focus.focus(window, cx);
+            return true;
+        }
         let misspelling = self
             .layouts
             .values()
@@ -7838,6 +7859,9 @@ impl Render for EditorPane {
                         if let Some(position) = this.glyph_hit(event.position) {
                             this.activate_at(position, cx);
                         }
+                        return;
+                    }
+                    if this.keeps_place_lost(event.position, window, cx) {
                         return;
                     }
                     if let Some((position, wrap_end)) = this.hit_with_affinity(event.position)

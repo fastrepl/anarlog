@@ -391,12 +391,20 @@ struct Hints(RefCell<HashMap<WindowId, Toast>>);
 
 impl Global for Hints {}
 
-pub fn hint(message: &'static str, cx: &App) -> impl IntoElement {
+fn hint_toast(message: &'static str, cx: &App) -> Toast {
     let text = crate::i18n::t_resolved(message, cx);
-    let toast = Toast::warning(text.text)
+    Toast::warning(text.text)
         .locale(text.locale)
         .id(text.text)
-        .sticky();
+        .sticky()
+}
+
+pub fn repeat_hint(message: &'static str, window: &Window, cx: &mut App) {
+    show_for(window.window_handle(), hint_toast(message, cx), cx);
+}
+
+pub fn hint(message: &'static str, cx: &App) -> impl IntoElement {
+    let toast = hint_toast(message, cx);
     canvas(
         move |_, window, cx| {
             if let Some(hints) = cx.try_global::<Hints>() {
