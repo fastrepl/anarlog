@@ -334,7 +334,8 @@ function DownloadButton() {
   const [open, setOpen] = useState(false);
   const [iphoneOpen, setIphoneOpen] = useState(false);
   const iphoneReturnFocusRef = useRef<HTMLElement | null>(null);
-  const preferredPlatform: DownloadPlatform = useHydrated()
+  const hydrated = useHydrated();
+  const preferredPlatform: DownloadPlatform = hydrated
     ? detectDownloadPlatform(navigator.userAgent, navigator.maxTouchPoints)
     : "macos";
   const containerRef = useRef<HTMLDivElement>(null);
@@ -390,7 +391,22 @@ function DownloadButton() {
     <div className="flex flex-col items-start gap-3">
       <div ref={containerRef} className="relative inline-flex">
         <div className="inline-flex items-center">
+          {!hydrated && (
+            <a
+              key="ios"
+              href="/download/"
+              className={buttonVariants({
+                size: "hero",
+                className:
+                  "hidden rounded-r-none pr-1.5 pl-3 focus-visible:z-10 supports-[-webkit-touch-callout:none]:inline-flex sm:pr-3 sm:pl-6",
+              })}
+            >
+              {getPlatformIcon("ios", 16)}
+              <span>View all downloads</span>
+            </a>
+          )}
           <a
+            key={preferredPlatform === "ios" ? "ios" : "desktop"}
             href={preferredDownload.url}
             onClick={
               preferredPlatform === "ios"
@@ -408,8 +424,10 @@ function DownloadButton() {
             }
             className={buttonVariants({
               size: "hero",
-              className:
+              className: cn([
                 "rounded-r-none pr-1.5 pl-3 focus-visible:z-10 sm:pr-3 sm:pl-6",
+                !hydrated && "supports-[-webkit-touch-callout:none]:hidden",
+              ]),
             })}
           >
             {getPlatformIcon(primaryPlatform, 16)}
