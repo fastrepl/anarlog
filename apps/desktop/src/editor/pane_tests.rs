@@ -1673,6 +1673,87 @@ fn drop_on_image_boundary_preserves_selection_and_block_drop_agrees_with_model(
 }
 
 #[gpui::test]
+fn a_click_before_replaced_text_is_painted_does_not_leave_typing_at_the_old_place(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Title"), paragraph("Body")]);
+    let editor = &fixture.editor;
+    let row = |index: usize, cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| {
+            let mut rows: Vec<_> = editor.layouts.values().collect();
+            rows.sort_by_key(|layout| layout.block_start);
+            rows[index].layout.bounds().center()
+        })
+    };
+    let (title, body) = (row(0, cx), row(1, cx));
+    for button in [MouseButton::Left, MouseButton::Right] {
+        cx.simulate_click(title, Modifiers::none());
+        cx.update(|window, cx| {
+            editor.update(cx, |editor, cx| {
+                editor.replaced = editor.model.as_ref().map(|model| model.place());
+                editor.reset_list(cx);
+            });
+            window.dispatch_event(
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    button,
+                    position: body,
+                    ..Default::default()
+                }),
+                cx,
+            );
+        });
+        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| editor.focus_handle(cx).focus(window, cx));
+        cx.simulate_input("lost");
+        assert_eq!(texts(editor, cx), ["Title", "Body"]);
+    }
+    cx.simulate_click(body, Modifiers::none());
+    cx.simulate_keystrokes("end");
+    cx.simulate_input("X");
+    assert_eq!(texts(editor, cx), ["Title", "BodyX"]);
+}
+
+#[gpui::test]
+fn a_note_link_dropped_before_replaced_text_is_painted_stays_out_of_the_old_place(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Title"), paragraph("Body")]);
+    let editor = &fixture.editor;
+    let (title, target) = editor.read_with(cx, |editor, _| {
+        let mut rows: Vec<_> = editor.layouts.values().collect();
+        rows.sort_by_key(|layout| layout.block_start);
+        let center = |index: usize| rows[index].layout.bounds().center();
+        (center(0), center(1))
+    });
+    cx.simulate_click(title, Modifiers::none());
+    let before = body(editor, cx);
+    let link = point(px(50.), px(20.));
+    cx.simulate_mouse_down(link, MouseButton::Left, Modifiers::none());
+    for position in [link + point(px(10.), px(0.)), target] {
+        frame(cx);
+        cx.simulate_mouse_move(position, MouseButton::Left, Modifiers::none());
+    }
+    frame(cx);
+    cx.update(|window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.replaced = editor.model.as_ref().map(|model| model.place());
+            editor.drop_cursor = None;
+            editor.reset_list(cx);
+        });
+        window.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: MouseButton::Left,
+                position: target,
+                ..Default::default()
+            }),
+            cx,
+        );
+    });
+    cx.simulate_input("lost");
+    assert_eq!(body(editor, cx), before);
+}
+
+#[gpui::test]
 fn title_enter_preserves_suffix_while_loading_and_splits_atom_only_notes(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let directory = tempfile::tempdir().unwrap();

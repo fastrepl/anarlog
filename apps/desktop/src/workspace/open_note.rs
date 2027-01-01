@@ -8355,6 +8355,59 @@ mod tests {
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 
+    #[gpui::test]
+    fn input_missed_while_a_summary_reloads_does_not_leave_typing_at_the_old_place(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for is_second in [false, true] {
+            let mut cx = cx.clone();
+            let (fixture, first) = summary_fixture(&mut cx, "Standup", &["first", "second"]);
+            let (other, mut second) = second_window(&fixture, first);
+            let (note, cx) = if is_second {
+                (other, &mut second)
+            } else {
+                (fixture.note.clone(), first)
+            };
+            settle_on_lines(&note, "first", &["Body"], cx);
+            let text = cx.debug_bounds("summary-editor").unwrap().center();
+            let reload = |cx: &mut gpui::VisualTestContext| {
+                note.update_in(cx, |note, window, cx| {
+                    let shown = note.summary_editor_for("first").unwrap();
+                    let document = shown.read(cx).init.document.clone();
+                    let session = document.session_id.clone();
+                    let editor =
+                        note.open_summary_editor(&session, document, "Standup".into(), window, cx);
+                    assert!(!editor.read(cx).is_loaded());
+                    cx.notify();
+                });
+            };
+            for gesture in ["click", "move", "letter"] {
+                cx.simulate_keystrokes("secondary-a left");
+                reload(cx);
+                match gesture {
+                    "click" => cx.simulate_click(text, gpui::Modifiers::none()),
+                    "move" => cx.simulate_keystrokes("end"),
+                    _ => cx.simulate_input("q"),
+                }
+                settle_on_lines(&note, "first", &["Body"], cx);
+                cx.simulate_input("lost");
+                assert!(!note.read_with(cx, |note, cx| note.has_unsaved_summary(cx)));
+                settle_on_lines(&note, "first", &["Body"], cx);
+            }
+            cx.simulate_click(text, gpui::Modifiers::none());
+            reload(cx);
+            cx.simulate_keystrokes("escape");
+            settle_on_lines(&note, "first", &["Body"], cx);
+            note.update_in(cx, |note, window, cx| {
+                let editor = note.summary_editor_for("first").unwrap();
+                editor.focus_handle(cx).focus(window, cx);
+            });
+            cx.simulate_input(" one");
+            settle_on_lines(&note, "first", &["Body one"], cx);
+            futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+        }
+    }
+
     struct WithNoteLink(Entity<NoteView>);
 
     impl Render for WithNoteLink {

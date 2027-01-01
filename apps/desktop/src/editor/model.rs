@@ -316,11 +316,13 @@ impl EditorModel {
         };
         match followed {
             Some(selection) => self.select(selection),
-            None => {
-                self.move_document_boundary(true, false);
-                self.lost = true;
-            }
+            None => self.lose_place(),
         }
+    }
+
+    pub fn lose_place(&mut self) {
+        self.move_document_boundary(true, false);
+        self.lost = true;
     }
 
     pub fn edit_at(

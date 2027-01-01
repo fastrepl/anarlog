@@ -1,7 +1,8 @@
 use std::ops::Range;
 
 use gpui::{
-    Bounds, Context, EntityInputHandler, KeyDownEvent, Pixels, Point, UTF16Selection, Window, px,
+    App, Bounds, Context, EntityInputHandler, KeyDownEvent, Modifiers, Pixels, Point,
+    UTF16Selection, Window, px,
 };
 
 use super::{
@@ -10,6 +11,16 @@ use super::{
     model::{EditorModel, Selection},
 };
 use crate::{contracts::EditorEvent, i18n, ui::caret::Caret, workspace::resource_list::step_menu};
+
+fn places_or_edits(key: &str, modifiers: Modifiers, cx: &App) -> bool {
+    match key {
+        "left" | "right" | "up" | "down" | "home" | "end" | "pageup" | "pagedown" | "enter"
+        | "backspace" | "delete" | "tab" => true,
+        "a" | "v" | "x" | "y" | "z" if modifiers.secondary(cx) => true,
+        "a" | "d" | "e" | "h" => cfg!(target_os = "macos") && modifiers.control,
+        _ => false,
+    }
+}
 
 impl EditorPane {
     pub(super) fn key(
@@ -156,6 +167,10 @@ impl EditorPane {
                 }
                 _ => {}
             }
+        }
+
+        if self.model.is_none() && places_or_edits(raw_key, modifiers, cx) {
+            self.miss_gesture();
         }
 
         if raw_key != "escape"
@@ -763,6 +778,7 @@ impl EditorPane {
         self.wrap_end = false;
         self.preferred_x = None;
         let Some(model) = &mut self.model else {
+            self.miss_gesture();
             return false;
         };
         let before = model.revision;
@@ -884,6 +900,7 @@ impl EntityInputHandler for EditorPane {
         self.wrap_end = false;
         self.preferred_x = None;
         let Some(model) = &mut self.model else {
+            self.miss_gesture();
             return;
         };
         let before = model.revision;

@@ -274,7 +274,7 @@ pub struct EditorPane {
     pub(super) pending_composition_publish: bool,
     pub(super) model: Option<EditorModel>,
     pub(super) brief_preview_base_model: Option<EditorModel>,
-    replaced: Option<super::model::Place>,
+    pub(super) replaced: Option<super::model::Place>,
     pub(super) focus: FocusHandle,
     pub(super) caret: Entity<Caret>,
     pub(super) journal: Option<SaveJournal>,
@@ -945,7 +945,7 @@ impl EditorPane {
                         };
                         this.list_count = document.root.children.render_blocks();
                         let mut model = EditorModel::new(document);
-                        let replaced = this.replaced.take();
+                        let replaced = this.replaced.clone();
                         let is_replacing = replaced.is_some();
                         if let Some(place) = replaced {
                             model.continue_from(place);
@@ -1183,6 +1183,15 @@ impl EditorPane {
         };
     }
 
+    pub(super) fn miss_gesture(&mut self) {
+        if let Some(place) = &mut self.replaced {
+            *place = super::model::Place::Lost;
+            if let Some(model) = &mut self.model {
+                model.lose_place();
+            }
+        }
+    }
+
     fn is_only_title_left(&self) -> bool {
         self.model.as_ref().is_some_and(|model| {
             model.lost && surface::block_index(&model.document, model.selection.head) == Some(0)
@@ -1414,6 +1423,7 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.miss_gesture();
         if self.model.as_ref().is_none_or(EditorModel::composing) {
             return false;
         }
@@ -1747,6 +1757,11 @@ impl EditorPane {
         cx: &mut Context<Self>,
     ) {
         if self.read_only {
+            return;
+        }
+        if self.replaced.is_some() {
+            self.miss_gesture();
+            self.focus.focus(window, cx);
             return;
         }
         if self.keeps_place_lost(window.mouse_position(), window, cx) {
@@ -7363,6 +7378,9 @@ impl Render for EditorPane {
         let menu_position =
             popup_position(mention_start.and_then(anchor_at).or(caret), 280., 256., 4.);
         self.prune_projection();
+        if self.model.is_some() {
+            self.replaced = None;
+        }
         self.layouts.clear();
         self.a11y_layouts.borrow_mut().clear();
         self.image_bounds.clear();
@@ -7874,6 +7892,7 @@ impl Render for EditorPane {
                         }
                         return;
                     }
+                    this.miss_gesture();
                     if this.keeps_place_lost(event.position, window, cx) {
                         return;
                     }
