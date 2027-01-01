@@ -3108,7 +3108,7 @@ impl CalendarView {
         self.menu = None;
         cx.emit(match menu {
             ChipMenu::Note(id) if index == 0 => OpenNote::Reveal(id),
-            ChipMenu::Note(id) => OpenNote::Delete(vec![id].into()),
+            ChipMenu::Note(id) => OpenNote::RequestDelete(vec![id].into()),
             ChipMenu::Event(tracking, _) if index == 0 => {
                 OpenNote::Ignore(IgnoredCalendarItemKind::Events, tracking)
             }

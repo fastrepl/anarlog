@@ -5648,6 +5648,10 @@ msgstr "Thinking..."
 msgid "This adds a copy you can edit without changing the shared item."
 msgstr "This adds a copy you can edit without changing the shared item."
 
+#: src/workspace/layout.rs
+msgid "This also deletes any recordings and transcripts. You can undo this action for a short time."
+msgstr "This also deletes any recordings and transcripts. You can undo this action for a short time."
+
 #: src/session/components/version-history-dialog.tsx
 #: src/settings/sync/index.tsx
 msgid "This device"

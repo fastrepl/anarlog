@@ -280,7 +280,14 @@ impl WorkspaceView {
                 cx,
             )
         };
-        let description = crate::i18n::t_resolved("You can undo this action for a short time.", cx);
+        let description = crate::i18n::t_resolved(
+            if self.confirm_delete_recording {
+                "This also deletes any recordings and transcripts. You can undo this action for a short time."
+            } else {
+                "You can undo this action for a short time."
+            },
+            cx,
+        );
         let cancel = crate::i18n::t_resolved("Cancel", cx);
         let delete = crate::i18n::t_resolved("Delete", cx);
         crate::i18n::locale_scope(

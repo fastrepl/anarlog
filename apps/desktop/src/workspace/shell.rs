@@ -178,6 +178,7 @@ pub struct WorkspaceView {
     pub(super) deletions: Vec<super::undo_delete::Pending>,
     pub(super) abandoned: HashMap<SessionId, super::undo_delete::Abandoned>,
     pub(super) confirm_delete: Option<Arc<[SessionId]>>,
+    pub(super) confirm_delete_recording: bool,
     automation_client: Option<super::automation_runner::AutomationClient>,
     pub(super) edit_review: Option<Entity<super::edit_review::EditReview>>,
     pub(super) star_prompt: super::star_prompt::StarPrompt,
@@ -683,6 +684,7 @@ impl WorkspaceView {
             deletions: Vec::new(),
             abandoned: HashMap::new(),
             confirm_delete: None,
+            confirm_delete_recording: false,
             edit_review: None,
             star_prompt: super::star_prompt::StarPrompt::new(cx),
             automation_client: None,
@@ -813,7 +815,7 @@ impl WorkspaceView {
                 })
                 .detach();
             }
-            OpenNote::Delete(ids) => {
+            OpenNote::Delete(ids) | OpenNote::RequestDelete(ids) => {
                 if self.any_session_versions_busy(ids, cx) {
                     self.set_status(
                         crate::i18n::t_resolved(
@@ -824,7 +826,11 @@ impl WorkspaceView {
                     );
                     return;
                 }
-                self.delete_notes(ids, false, cx);
+                if matches!(event, OpenNote::RequestDelete(_)) {
+                    self.request_delete(ids.clone(), cx);
+                } else {
+                    self.delete_notes(ids, false, cx);
+                }
             }
             OpenNote::DeleteSelected(ids) => {
                 if self.any_session_versions_busy(ids, cx) {
