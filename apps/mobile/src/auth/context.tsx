@@ -439,8 +439,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             signInMethod,
             env.appScheme,
             state,
-            iosCompanion ? "ios" : undefined,
             codeChallenge,
+            iosCompanion ? "ios" : undefined,
           ),
           `${env.appScheme}://auth/callback`,
         );

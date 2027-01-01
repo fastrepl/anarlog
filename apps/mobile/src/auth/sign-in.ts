@@ -43,16 +43,16 @@ export function parseAuthCallbackSignInMethod(
 export function buildSignInUrl(
   appUrl: string,
   method: SignInMethod,
-  scheme = "anarlog",
-  desktopState?: string,
+  scheme: string,
+  desktopState: string,
+  codeChallenge: string,
   client?: "ios",
-  codeChallenge?: string,
 ): string {
   const url = new URL(`${appUrl.replace(/\/+$/, "")}/auth`);
   url.searchParams.set("flow", "desktop");
   url.searchParams.set("scheme", scheme);
-  if (desktopState) url.searchParams.set("desktop_state", desktopState);
-  if (codeChallenge) url.searchParams.set("code_challenge", codeChallenge);
+  url.searchParams.set("desktop_state", desktopState);
+  url.searchParams.set("code_challenge", codeChallenge);
   if (client) url.searchParams.set("client", client);
 
   if (method === "email" || method === "sso") {
