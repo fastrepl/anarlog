@@ -372,7 +372,7 @@ impl LiveState {
     }
 
     fn fold(&mut self, update: CaptureUpdate, saving: Vec<SessionId>) -> bool {
-        let next = self.apply(update);
+        let next = self.apply(update, online);
         if next == self.current && saving == self.saving {
             return false;
         }
@@ -381,7 +381,11 @@ impl LiveState {
         true
     }
 
-    fn apply(&mut self, update: CaptureUpdate) -> Option<LiveMeeting> {
+    fn apply(
+        &mut self,
+        update: CaptureUpdate,
+        online: impl FnOnce() -> bool,
+    ) -> Option<LiveMeeting> {
         let changed = !update.changes.is_empty();
         for (id, segment) in update.changes {
             match segment {
@@ -581,7 +585,7 @@ mod tests {
     #[test]
     fn capture_updates_follow_shipping_session_modes_and_warnings() {
         let mut state = LiveState::default();
-        assert_eq!(state.apply(update(Phase::Loading)), None);
+        assert_eq!(state.apply(update(Phase::Loading), || true), None);
 
         let mut listening = update(Phase::Listening);
         listening.amplitude = (600, 800);
@@ -595,7 +599,7 @@ mod tests {
             speaker: Some(true),
             unavailable: false,
         };
-        let live = state.apply(listening).unwrap();
+        let live = state.apply(listening, || true).unwrap();
         assert_eq!(live.mode, SessionMode::Active);
         assert!((live.amplitude - 1.).abs() < 1e-6);
         let order: Vec<_> = live
@@ -620,7 +624,7 @@ mod tests {
             degraded: None,
         };
         stalled.changes = [("a".into(), None)].into();
-        let live = state.apply(stalled).unwrap();
+        let live = state.apply(stalled, || true).unwrap();
         assert_eq!(live.capture, CaptureMode::FallbackRecordOnly);
         assert_eq!(live.segments.len(), 1);
         assert!(
@@ -631,11 +635,24 @@ mod tests {
         );
         state.current = Some(live.clone());
 
-        let finalizing = state.apply(update(Phase::Finalizing)).unwrap();
+        let finalizing = state.apply(update(Phase::Finalizing), || true).unwrap();
         assert_eq!(finalizing.mode, SessionMode::Finalizing);
         assert_eq!(finalizing.segments, live.segments);
-        assert_eq!(state.apply(update(Phase::Idle)), None);
+        assert_eq!(state.apply(update(Phase::Idle), || true), None);
         assert!(state.segments.is_empty());
+
+        let mut offline = update(Phase::Listening);
+        offline.transcription = Transcription::Batch {
+            by_choice: false,
+            degraded: None,
+        };
+        let live = LiveState::default().apply(offline, || false).unwrap();
+        assert!(
+            live.paused
+                .as_deref()
+                .unwrap_or_default()
+                .starts_with("Live transcript paused because you're offline.")
+        );
     }
 
     #[derive(Default)]
