@@ -2013,6 +2013,7 @@ impl EditorPane {
 
     pub fn replace_found(&mut self, replacement: &str, all: bool, cx: &mut Context<Self>) {
         self.refresh_find();
+        self.doubt_comments_from_another_document();
         let (Some(find), Some(model)) = (&self.find, &mut self.model) else {
             return;
         };
@@ -3022,6 +3023,25 @@ impl EditorPane {
         &self.comment_anchors
     }
 
+    pub fn tracked_comment_anchors(&self) -> &[ResolvedCommentAnchor] {
+        let tracked = self
+            .comment_root
+            .as_ref()
+            .zip(self.model.as_ref())
+            .is_some_and(|(root, model)| Arc::ptr_eq(root, &model.document.root));
+        if tracked { &self.comment_anchors } else { &[] }
+    }
+
+    fn doubt_comments_from_another_document(&mut self) {
+        if let (Some(root), Some(model)) = (&self.comment_root, &self.model)
+            && root.id != model.document.root.id
+        {
+            for anchor in &mut self.comment_anchors {
+                anchor.added = None;
+            }
+        }
+    }
+
     pub fn set_active_comment_id(&mut self, id: Option<Arc<str>>, cx: &mut Context<Self>) {
         if self.active_comment_id != id {
             self.active_comment_id = id;
@@ -3365,6 +3385,7 @@ impl EditorPane {
         } else if !self.is_remotely_deleted() {
             self.restore_message();
         }
+        self.doubt_comments_from_another_document();
         let Some(model) = &mut self.model else {
             return;
         };
@@ -3383,7 +3404,7 @@ impl EditorPane {
                 };
                 let recalled = self.comment_history.recall(new, &self.comment_anchors);
                 self.comment_anchors = if let Some(mapping) = mapping.filter(complete) {
-                    remap_anchors_through_mapping(&self.comment_anchors, &mapping)
+                    remap_anchors_through_mapping(&self.comment_anchors, new, &mapping)
                 } else if let Some(mut recalled) = recalled {
                     let mut inserted = 0..0;
                     if recalled.has_new_comments || !recalled.moving.is_empty() {
