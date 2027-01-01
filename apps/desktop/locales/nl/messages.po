@@ -12659,3 +12659,15 @@ msgstr "Link"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Minder weergeven"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "De samenvatting is gewijzigd. Klik of gebruik de pijltoetsen om de cursor te plaatsen."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "De samenvatting is gewijzigd. Druk op End en daarna op Enter om onder de titel te schrijven."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "De samenvatting is gewijzigd. Druk op Command+Pijl omlaag en daarna op Return om onder de titel te schrijven."

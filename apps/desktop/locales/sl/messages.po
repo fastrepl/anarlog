@@ -11498,3 +11498,15 @@ msgstr "Povezava"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Pokaži manj"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Povzetek se je spremenil. Kliknite ali uporabite puščične tipke, da postavite kurzor."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Povzetek se je spremenil. Pritisnite End, nato Enter, da pišete pod naslovom."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Povzetek se je spremenil. Pritisnite Command+puščica dol, nato Return, da pišete pod naslovom."

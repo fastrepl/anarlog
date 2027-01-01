@@ -11496,3 +11496,15 @@ msgstr "Saite"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Rādīt mazāk"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Kopsavilkums ir mainīts. Noklikšķiniet vai izmantojiet bultiņu taustiņus, lai novietotu kursoru."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Kopsavilkums ir mainīts. Nospiediet End un pēc tam Enter, lai rakstītu zem nosaukuma."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Kopsavilkums ir mainīts. Nospiediet Command+lejupvērsto bultiņu un pēc tam Return, lai rakstītu zem nosaukuma."

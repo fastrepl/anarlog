@@ -11721,3 +11721,15 @@ msgstr "ბმული"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "ნაკლების ჩვენება"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "შეჯამება შეიცვალა. კურსორის დასაყენებლად დააწკაპუნეთ ან გამოიყენეთ ისრიანი კლავიშები."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "შეჯამება შეიცვალა. სათაურის ქვემოთ დასაწერად დააჭირეთ End-ს, შემდეგ კი Enter-ს."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "შეჯამება შეიცვალა. სათაურის ქვემოთ დასაწერად დააჭირეთ Command+ქვედა ისარს, შემდეგ კი Return-ს."

@@ -11189,3 +11189,15 @@ msgstr "Länk"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Visa färre"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Sammanfattningen har ändrats. Klicka eller använd piltangenterna för att placera markören."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Sammanfattningen har ändrats. Tryck på End och sedan på Enter för att skriva under titeln."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Sammanfattningen har ändrats. Tryck på Command+nedåtpil och sedan på Retur för att skriva under titeln."

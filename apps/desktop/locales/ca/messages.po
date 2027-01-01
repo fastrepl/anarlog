@@ -11973,3 +11973,15 @@ msgstr "Enllaç"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Mostra'n menys"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "El resum ha canviat. Fes clic o utilitza les tecles de fletxa per col·locar el cursor."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "El resum ha canviat. Prem Fi i després Retorn per escriure sota el títol."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "El resum ha canviat. Prem Ordre+Fletxa avall i després Retorn per escriure sota el títol."

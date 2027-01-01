@@ -11498,3 +11498,15 @@ msgstr "Havola"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Kamroq ko'rsatish"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Xulosa o'zgardi. Kursorni qo'yish uchun bosing yoki strelka tugmalaridan foydalaning."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Xulosa o'zgardi. Sarlavha ostiga yozish uchun avval End, keyin Enter tugmasini bosing."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Xulosa o'zgardi. Sarlavha ostiga yozish uchun avval Command+pastga strelka, keyin Return tugmasini bosing."

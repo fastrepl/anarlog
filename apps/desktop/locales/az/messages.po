@@ -11490,3 +11490,15 @@ msgstr "Keçid"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Daha az göstərin"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Xülasə dəyişib. Kursoru yerləşdirmək üçün klikləyin və ya ox düymələrindən istifadə edin."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Xülasə dəyişib. Başlığın altında yazmaq üçün əvvəl End, sonra Enter düyməsini basın."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Xülasə dəyişib. Başlığın altında yazmaq üçün əvvəl Command+Aşağı ox, sonra Return düyməsini basın."

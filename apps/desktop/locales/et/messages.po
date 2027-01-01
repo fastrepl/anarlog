@@ -11607,3 +11607,15 @@ msgstr "Link"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Kuva vähem"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Kokkuvõte muutus. Kursori paigutamiseks klõpsake või kasutage nooleklahve."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Kokkuvõte muutus. Pealkirja alla kirjutamiseks vajutage End ja seejärel Enter."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Kokkuvõte muutus. Pealkirja alla kirjutamiseks vajutage Command+allanool ja seejärel Return."

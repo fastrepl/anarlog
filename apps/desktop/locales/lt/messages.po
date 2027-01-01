@@ -11496,3 +11496,15 @@ msgstr "Nuoroda"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Rodyti mažiau"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Santrauka pasikeitė. Spustelėkite arba naudokite rodyklių klavišus, kad padėtumėte žymeklį."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Santrauka pasikeitė. Paspauskite „End“, tada „Enter“, kad rašytumėte po pavadinimu."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Santrauka pasikeitė. Paspauskite „Command“ + rodyklę žemyn, tada „Return“, kad rašytumėte po pavadinimu."

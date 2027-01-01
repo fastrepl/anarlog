@@ -11729,3 +11729,15 @@ msgstr "Sýna minna"
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Tengill"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Samantektin breyttist. Smelltu eða notaðu örvalyklana til að staðsetja bendilinn."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Samantektin breyttist. Ýttu á End og síðan á Enter til að skrifa fyrir neðan titilinn."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Samantektin breyttist. Ýttu á Command+ör niður og síðan á Return til að skrifa fyrir neðan titilinn."

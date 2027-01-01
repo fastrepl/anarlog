@@ -11721,3 +11721,15 @@ msgstr "Leinkja"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Vís minni"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Samandrátturin er broyttur. Trýst ella brúka pílaknøttarnar fyri at velja, hvar tú skrivar."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Samandrátturin er broyttur. Trýst á End og síðan á Enter fyri at skriva undir heitinum."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Samandrátturin er broyttur. Trýst á Command+Píl niður og síðan á Return fyri at skriva undir heitinum."

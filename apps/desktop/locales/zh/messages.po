@@ -12581,3 +12581,15 @@ msgstr "你的 IT 管理员已停用 Google Antigravity。"
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "链接"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "摘要已更改。点击或使用方向键来放置光标。"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "摘要已更改。先按 End 键，再按 Enter 键，即可在标题下方输入。"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "摘要已更改。先按 Command+下箭头键，再按 Return 键，即可在标题下方输入。"

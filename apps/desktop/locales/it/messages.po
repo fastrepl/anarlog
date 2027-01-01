@@ -13338,3 +13338,15 @@ msgstr "Nota eliminata, ma non è stato possibile rimuovere il suo link condivis
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Mostra meno"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Il riepilogo è cambiato. Fai clic o usa i tasti freccia per posizionare il cursore."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Il riepilogo è cambiato. Premi Fine, poi Invio per scrivere sotto il titolo."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Il riepilogo è cambiato. Premi Comando+Freccia giù, poi Invio per scrivere sotto il titolo."

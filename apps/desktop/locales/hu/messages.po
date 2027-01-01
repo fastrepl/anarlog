@@ -11496,3 +11496,15 @@ msgstr "Hivatkozás"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Kevesebb megjelenítése"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Az összefoglaló megváltozott. Kattintson, vagy használja a nyílbillentyűket a kurzor elhelyezéséhez."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Az összefoglaló megváltozott. Nyomja le az End, majd az Enter billentyűt, ha a cím alá szeretne írni."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Az összefoglaló megváltozott. Nyomja le a Command+Le nyíl billentyűkombinációt, majd a Return billentyűt, ha a cím alá szeretne írni."

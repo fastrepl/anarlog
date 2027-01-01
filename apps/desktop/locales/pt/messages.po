@@ -13338,3 +13338,15 @@ msgstr "A nota foi excluída, mas não foi possível remover o link compartilhad
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Mostrar menos"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "O resumo mudou. Clique ou use as teclas de seta para posicionar o cursor."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "O resumo mudou. Pressione End e depois Enter para escrever abaixo do título."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "O resumo mudou. Pressione Command+Seta para baixo e depois Return para escrever abaixo do título."

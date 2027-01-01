@@ -11703,3 +11703,15 @@ msgstr "Baglanyşyk"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Azrak görkeziň"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Gysgaça mazmun üýtgedi. Kursory ýerleşdirmek üçin basyň ýa-da ok klawişlerini ulanyň."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Gysgaça mazmun üýtgedi. Başlygyň aşagynda ýazmak üçin ilki End, soň Enter klawişine basyň."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Gysgaça mazmun üýtgedi. Başlygyň aşagynda ýazmak üçin ilki Command+aşak ok, soň Return klawişine basyň."

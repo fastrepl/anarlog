@@ -11323,3 +11323,15 @@ msgstr "Nexus"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Pauciora ostendere"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Summarium mutatum est. Preme locum aut utere clavibus sagittarum ut cursorem ponas."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Summarium mutatum est. Preme End, deinde Enter, ut sub titulo scribas."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Summarium mutatum est. Preme Command+Sagitta deorsum, deinde Return, ut sub titulo scribas."

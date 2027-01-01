@@ -11323,3 +11323,15 @@ msgstr "Esteka"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Erakutsi gutxiago"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Laburpena aldatu da. Egin klik edo erabili gezi-teklak kurtsorea kokatzeko."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Laburpena aldatu da. Sakatu Fin eta gero Intro izenburuaren azpian idazteko."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Laburpena aldatu da. Sakatu Komandoa+Behera gezia eta gero Return izenburuaren azpian idazteko."
