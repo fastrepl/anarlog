@@ -62,7 +62,7 @@ impl Lines {
             let found = (part == 1)
                 .then(|| copies_of(text, &now[first..=last]))
                 .flatten();
-            if found.is_some_and(|(_, [one, other])| one != other) {
+            if found.is_some_and(|(_, _, is_repeated)| is_repeated) {
                 return None;
             }
             match (start, end) {
@@ -81,7 +81,7 @@ impl Lines {
                             tail.split_word_bounds(),
                             after.split_word_bounds(),
                         ));
-                    let kept = found.and_then(|(skipped, [(line, at), _])| {
+                    let kept = found.and_then(|((line, at), skipped, _)| {
                         let (index, at) = (first + line, at.checked_sub(skipped)?);
                         let is_whole = now[index].get(at..)?.starts_with(text);
                         is_whole.then_some((index, at + head.len()))
@@ -124,7 +124,7 @@ fn shares_a_word<'a>(
         })
 }
 
-fn copies_of(text: &str, lines: &[String]) -> Option<(usize, [(usize, usize); 2])> {
+fn copies_of(text: &str, lines: &[String]) -> Option<((usize, usize), usize, bool)> {
     let is_word = |part: &str| {
         part.contains(|letter: char| {
             letter.is_alphanumeric() || ('\u{1f000}'..='\u{1faff}').contains(&letter)
@@ -138,31 +138,33 @@ fn copies_of(text: &str, lines: &[String]) -> Option<(usize, [(usize, usize); 2]
     let words = &text[from..to + last.len()];
     let takes_particles =
         words.contains(' ') && words.ends_with(|letter| ('가'..='힣').contains(&letter));
-    let is_copy = |line: &str, at: usize| {
-        is_word_edge(line, at) && (takes_particles || is_word_edge(line, at + words.len()))
+    let copy_after = |line: &str, from: usize| {
+        let (mut start, mut checked) = (0, 0);
+        let mut edges = line.split_word_bound_indices().peekable();
+        let mut is_edge = |at: usize| {
+            if let Some(space) = line[checked..at].rfind(' ') {
+                start = checked + space;
+                edges = line[start..].split_word_bound_indices().peekable();
+            }
+            checked = at;
+            while edges.next_if(|(edge, _)| start + edge < at).is_some() {}
+            at == line.len() || edges.peek().is_some_and(|(edge, _)| start + edge == at)
+        };
+        line[from..]
+            .match_indices(words)
+            .map(|(at, _)| from + at)
+            .find(|&at| is_edge(at) && (takes_particles || is_edge(at + words.len())))
     };
-    let lines = lines.iter().enumerate();
-    let one = lines.clone().find_map(|(index, line)| {
-        let mut found = line.match_indices(words).map(|(at, _)| at);
-        Some((index, found.find(|&at| is_copy(line, at))?))
-    })?;
-    let other = lines.rev().find_map(|(index, line)| {
-        let mut found = line.rmatch_indices(words).map(|(at, _)| at);
-        Some((index, found.find(|&at| is_copy(line, at))?))
-    })?;
-    Some((from, [one, other]))
-}
-
-fn is_word_edge(line: &str, at: usize) -> bool {
-    let from = line[..at].char_indices().rev().nth(1);
-    let from = from.map_or(0, |(from, _)| from);
-    let near = line[at..].char_indices().nth(2);
-    let near = &line[from..near.map_or(line.len(), |(to, _)| at + to)];
-    at == 0
-        || at == line.len()
-        || near
-            .split_word_bound_indices()
-            .any(|(edge, _)| from + edge == at)
+    let (index, at) = lines
+        .iter()
+        .enumerate()
+        .find_map(|(index, line)| Some((index, copy_after(line, 0)?)))?;
+    let next = at + words.chars().next()?.len_utf8();
+    let is_repeated = copy_after(&lines[index], next).is_some()
+        || lines[index + 1..]
+            .iter()
+            .any(|line| copy_after(line, 0).is_some());
+    Some(((index, at), from, is_repeated))
 }
 
 fn is_edited(old: &str, new: &str) -> bool {
@@ -284,6 +286,8 @@ mod tests {
             ("T/A、|B", "T/A、|X、B"),
             ("T/今天|开会", "T/今天|明天开会"),
             ("T/-|", "T/-| a - b"),
+            ("T/n|", "T/n| đến"),
+            ("T/n|", "T/n| đe\u{302}\u{301}n"),
         ] {
             let ((before, selection), (after, expected)) = (marked(old), marked(new));
             let selection = selection.unwrap();
@@ -338,6 +342,10 @@ mod tests {
             ("T/né |ok", "T/né ok and né ok too"),
             ("T/회의 |준비", "T/회의 준비와 회의 준비 더"),
             ("T/😀|", "T/😀 and 😀 too"),
+            (
+                "T/đe\u{302}\u{301}n|",
+                "T/đe\u{302}\u{301}n rồi đe\u{302}\u{301}n nữa",
+            ),
         ] {
             let ((before, selection), (after, _)) = (marked(old), marked(new));
             let selection = selection.unwrap();
