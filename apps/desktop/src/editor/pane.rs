@@ -1189,7 +1189,7 @@ impl EditorPane {
             .chain(&link_field)
             .any(|focus| Some(focus) == focused);
         if closes_focused {
-            self.miss_gesture();
+            self.replaced = Some(super::model::Place::Lost);
         }
         closes_focused || focused == Some(&shown.focus)
     }

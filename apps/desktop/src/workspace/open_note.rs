@@ -8409,6 +8409,65 @@ mod tests {
     }
 
     #[gpui::test]
+    fn typing_waits_when_a_reload_closes_a_link_field_opened_before_the_text_loaded(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        settle_on_lines(&note, "first", &["Body"], cx);
+        let stored = || {
+            execute(
+                &fixture.runtime,
+                "SELECT body, updated_at FROM session_documents WHERE id = 'second'",
+                vec![],
+            )
+        };
+        let lines = ["Body", "More"];
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 'second'",
+            vec![json!(summary_lines(&lines))],
+        );
+        let saved = stored();
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx)
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.dispatch_keystroke(
+                gpui::Keystroke {
+                    modifiers: gpui::Modifiers::secondary_key(cx),
+                    key: "k".into(),
+                    ..Default::default()
+                },
+                cx,
+            );
+            let editor = note.read(cx).summary_editor_for("second").unwrap();
+            assert!(!editor.read(cx).is_loaded());
+            assert!(!editor.focus_handle(cx).is_focused(window));
+            note.update(cx, |note, cx| {
+                let summary = &mut note.details.summaries[1];
+                summary.body = summary_lines(&lines).into();
+                summary.updated_at = saved[0]["updated_at"].as_str().unwrap().into();
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+        });
+        settle_on_lines(&note, "second", &lines, cx);
+        cx.simulate_input("Q");
+        cx.simulate_keystrokes("enter backspace");
+        assert!(!note.read_with(cx, |note, cx| note.has_unsaved_summary(cx)));
+        assert_eq!(stored(), saved);
+        cx.simulate_keystrokes("ctrl-end");
+        cx.simulate_input("X");
+        settle_on_lines(&note, "second", &["Body", "MoreX"], cx);
+        note.read_with(cx, |note, cx| {
+            assert_eq!(note.title.read(cx).buffer.text, "Standup")
+        });
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn clicks_on_empty_space_do_not_rename_a_note_whose_summary_lost_its_text(
         cx: &mut gpui::TestAppContext,
     ) {
