@@ -13338,3 +13338,15 @@ msgstr "A nota foi excluída, mas não foi possível remover o link compartilhad
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Mostrar menos"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Importar do Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Importado do Google Contacts. Edite esses dados lá e sincronize novamente."

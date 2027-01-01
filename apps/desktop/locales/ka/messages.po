@@ -11721,3 +11721,15 @@ msgstr "ბმული"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "ნაკლების ჩვენება"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "იმპორტი Google Contacts-იდან"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "იმპორტირებულია Google Contacts-იდან. შეცვალეთ ეს მონაცემები იქ და შემდეგ ხელახლა დაასინქრონეთ."

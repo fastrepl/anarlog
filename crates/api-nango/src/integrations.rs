@@ -8,6 +8,8 @@ pub trait NangoIntegrationId: Send + Sync + 'static {
 
 pub const GOOGLE_CALENDAR_OAUTH_SCOPES: &str = "https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/calendar.events.readonly";
 
+pub const GOOGLE_CONTACTS_OAUTH_SCOPES: &str = "https://www.googleapis.com/auth/contacts.readonly";
+
 pub const OUTLOOK_OAUTH_SCOPES: &str = "offline_access User.Read Calendars.Read";
 
 pub const ZOOM_OAUTH_SCOPES: &str =
@@ -27,6 +29,7 @@ pub const MICROSOFT_TEAMS_OAUTH_SCOPES: &str =
 pub fn oauth_scopes_override(integration_id: &str) -> Option<&'static str> {
     match integration_id {
         GoogleCalendar::ID => Some(GOOGLE_CALENDAR_OAUTH_SCOPES),
+        GoogleContacts::ID => Some(GOOGLE_CONTACTS_OAUTH_SCOPES),
         GoogleDrive::ID => Some("https://www.googleapis.com/auth/drive.file"),
         Outlook::ID => Some(OUTLOOK_OAUTH_SCOPES),
         Zoom::ID => Some(ZOOM_OAUTH_SCOPES),
@@ -57,6 +60,12 @@ pub struct GoogleCalendar;
 
 impl NangoIntegrationId for GoogleCalendar {
     const ID: &'static str = "google-calendar";
+}
+
+pub struct GoogleContacts;
+
+impl NangoIntegrationId for GoogleContacts {
+    const ID: &'static str = "google-contacts";
 }
 
 pub struct GoogleDrive;

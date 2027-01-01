@@ -1,5 +1,5 @@
 use std::{
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -9,15 +9,24 @@ use futures::future::BoxFuture;
 use reqwest::{Method, Url};
 use serde_json::json;
 
-use super::{CloudServices, auth::SecureAuthProvider, transport::failure};
+use super::{
+    CloudServices,
+    auth::{AuthLease, SecureAuthProvider},
+    transport::failure,
+};
 use crate::{
     meeting::config::CloudAccess,
-    product::local::calendar::{AccessToken, CalendarAuth},
+    product::{
+        integrations::SignedIn,
+        local::calendar::{AccessToken, CalendarAuth},
+    },
     workspace::automation_runner::AutomationClient,
 };
 
 static PENDING_FLOWS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 const FLOW_MAX_AGE: Duration = Duration::from_secs(15 * 60);
+const MAX_PHOTO_BYTES: usize = 2 * 1024 * 1024;
+const GOOGLE_CONTACTS: &str = "google-contacts";
 
 fn pending_flows() -> MutexGuard<'static, Vec<(String, Instant)>> {
     let mut flows = PENDING_FLOWS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -47,6 +56,52 @@ fn bind_integration_page(url: &mut Url, account: &str) {
     url.query_pairs_mut()
         .append_pair("account_id", account)
         .append_pair("state", &begin_integration_flow());
+}
+
+fn google_photo_url(url: &str) -> Option<Url> {
+    Url::parse(url).ok().filter(|url| {
+        url.scheme() == "https"
+            && url
+                .host_str()
+                .is_some_and(|host| host.ends_with(".googleusercontent.com"))
+    })
+}
+
+async fn fetch_google_photo(url: &str) -> Option<Vec<u8>> {
+    static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(15))
+            .build()
+            .ok()
+    });
+    let mut response = CLIENT
+        .as_ref()?
+        .get(google_photo_url(url)?)
+        .send()
+        .await
+        .ok()
+        .filter(|response| response.status().is_success())?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > MAX_PHOTO_BYTES {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Some(bytes)
+}
+
+fn report_open_failure(stage: &'static str, error: &ServiceError) {
+    if !matches!(error, ServiceError::Cancelled | ServiceError::Conflict) {
+        crate::telemetry::capture_operational_error(
+            "integration_open",
+            Some(stage),
+            &error.to_string(),
+            None,
+            None,
+        );
+    }
 }
 
 impl CloudServices {
@@ -360,6 +415,69 @@ impl CloudServices {
             this.core.host.open_url(url).await
         })
     }
+
+    async fn contacts_lease(&self, signed_in: &SignedIn, renew: bool) -> Result<AuthLease> {
+        let account = signed_in.1.as_deref().ok_or(ServiceError::Cancelled)?;
+        let lease = self.core.auth.lease(account, renew).await?;
+        if lease.identity.generation == signed_in.0 {
+            Ok(lease)
+        } else {
+            Err(ServiceError::Conflict)
+        }
+    }
+
+    async fn contacts_page(
+        &self,
+        signed_in: &SignedIn,
+        action: &'static str,
+        connection: Option<String>,
+    ) -> Result<Url> {
+        let session = json!({
+            "integration_id": GOOGLE_CONTACTS,
+            "mode": action,
+            "connection_id": connection,
+        });
+        let mut lease = self.contacts_lease(signed_in, false).await?;
+        let mut response = self
+            .core
+            .api_response(&lease, Method::POST, "/nango/session", Some(&session))
+            .await?;
+        if (response.status == reqwest::StatusCode::UNAUTHORIZED
+            || super::transport::is_subscription_required(&response.body))
+            && let Ok(renewed) = self.contacts_lease(signed_in, true).await
+        {
+            lease = renewed;
+            response = self
+                .core
+                .api_response(&lease, Method::POST, "/nango/session", Some(&session))
+                .await?;
+        }
+        let session = super::transport::Transport::checked_reason(response)?;
+        let action = match session["mode"].as_str() {
+            Some("connect") => "connect",
+            Some("reconnect") => "reconnect",
+            _ => action,
+        };
+        let mut url = self
+            .core
+            .auth
+            .transport
+            .config
+            .web_flow("/app/integration")?;
+        url.query_pairs_mut()
+            .append_pair("action", action)
+            .append_pair("integration_id", GOOGLE_CONTACTS)
+            .append_pair("return_to", "contacts");
+        if action == "reconnect"
+            && let Some(connection) = &connection
+        {
+            url.query_pairs_mut()
+                .append_pair("connection_id", connection);
+        }
+        lease.check()?;
+        bind_integration_page(&mut url, signed_in.1.as_deref().unwrap_or_default());
+        Ok(url)
+    }
 }
 
 impl CalendarAuth for CloudServices {
@@ -441,6 +559,77 @@ impl crate::product::integrations::Integrations for CloudServices {
                     this.core
                         .api(&lease, Method::POST, &path, Some(&body))
                         .await
+                })?
+                .receive()
+                .await
+        })
+    }
+
+    fn signed_in(&self) -> SignedIn {
+        let identity = self.identity();
+        (identity.generation, identity.account_id)
+    }
+
+    fn contacts_request(
+        &self,
+        signed_in: SignedIn,
+        method: Method,
+        path: &'static str,
+        body: Option<serde_json::Value>,
+    ) -> BoxFuture<'static, Result<serde_json::Value>> {
+        let this = self.clone();
+        Box::pin(async move {
+            this.runtime
+                .clone()
+                .service(move |_| async move {
+                    let lease = this.contacts_lease(&signed_in, false).await?;
+                    this.core.api(&lease, method, path, body.as_ref()).await
+                })?
+                .receive()
+                .await
+        })
+    }
+
+    fn open_contacts(
+        &self,
+        signed_in: SignedIn,
+        action: &'static str,
+        connection: Option<String>,
+    ) -> BoxFuture<'static, Result<()>> {
+        let this = self.clone();
+        Box::pin(async move {
+            let cloud = this.clone();
+            let bound = signed_in.clone();
+            let url = this
+                .runtime
+                .service(
+                    move |_| async move { cloud.contacts_page(&bound, action, connection).await },
+                )?
+                .receive()
+                .await
+                .inspect_err(|error| report_open_failure("session", error))?;
+            if this.signed_in() != signed_in {
+                return Err(ServiceError::Conflict);
+            }
+            this.core
+                .host
+                .hand_off(
+                    url,
+                    super::host::Handoff::Integration(GOOGLE_CONTACTS.into()),
+                )
+                .await
+                .inspect_err(|error| report_open_failure("handoff", error))
+        })
+    }
+
+    fn photo(&self, url: String) -> BoxFuture<'static, Result<Vec<u8>>> {
+        let runtime = self.runtime.clone();
+        Box::pin(async move {
+            runtime
+                .abandonable_service(move |_| async move {
+                    fetch_google_photo(&url)
+                        .await
+                        .ok_or_else(|| failure("Photo is unavailable"))
                 })?
                 .receive()
                 .await

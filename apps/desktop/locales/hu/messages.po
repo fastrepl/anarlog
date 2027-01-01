@@ -11496,3 +11496,15 @@ msgstr "Hivatkozás"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Kevesebb megjelenítése"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Importálás a Google Contactsból"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "A Google Contactsból importálva. Ezeket az adatokat ott szerkessze, majd szinkronizáljon újra."

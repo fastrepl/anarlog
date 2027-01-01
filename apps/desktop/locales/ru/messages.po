@@ -10774,3 +10774,15 @@ msgstr "Системный администратор отключил Google An
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Ссылка"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Импортировать из Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Импортировано из Google Contacts. Измените эти данные там и синхронизируйте снова."

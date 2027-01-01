@@ -11490,3 +11490,15 @@ msgstr "Пайванд"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Камтар нишон додан"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Воридот аз Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Аз Google Contacts ворид шудааст. Ин маълумотро дар он ҷо таҳрир кунед ва баъд аз нав ҳамоҳанг кунед."

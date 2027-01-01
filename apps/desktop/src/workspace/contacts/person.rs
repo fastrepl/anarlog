@@ -33,7 +33,7 @@ const FIELDS: [(Field, &str, &str); 6] = [
     (Field::Memo, "Notes", "Add notes about this contact..."),
 ];
 
-const FIELD_MIN_WIDTH: Pixels = px(140.);
+pub(super) const FIELD_MIN_WIDTH: Pixels = px(140.);
 const PICKER_PADDING: Pixels = px(12.);
 const SUMMARY_PLACEHOLDER: &str = "AI-generated summary of all interactions and notes with this contact will appear here. This will synthesize key discussion points, action items, and relationship context across all meetings and notes.";
 
@@ -519,9 +519,17 @@ impl Contacts {
         let human = self.data.human(&page.id).cloned().unwrap_or_default();
         let owner = self.owner();
         let own_card = human.id == owner;
+        let notes = page.notes.clone().unwrap_or_default();
         let name = human.avatar_name();
-        let compact = avatar::person(human.avatar.as_ref(), &name, 24.);
-        let large = avatar::person(human.avatar.as_ref(), &name, 64.);
+        let google_photo = match human.avatar {
+            Some(_) => None,
+            None => self.matched_photo(&human, cx),
+        };
+        let avatar = |size| match google_photo.clone() {
+            Some(image) => avatar::picture(image, size),
+            None => avatar::person(human.avatar.as_ref(), &name, size),
+        };
+        let (compact, large) = (avatar(24.), avatar(64.));
         let duplicates = if own_card {
             Vec::new()
         } else {
@@ -531,7 +539,6 @@ impl Contacts {
                 .cloned()
                 .collect::<Vec<_>>()
         };
-        let notes = page.notes.clone().unwrap_or_default();
         let is_self = !human.id.is_empty() && self.data.is_self(&human.id, &owner);
         let self_badge = is_self.then(|| {
             let you = crate::i18n::t_resolved("You", cx);
@@ -607,6 +614,7 @@ impl Contacts {
                         view.child(self.duplicates(&duplicates, colors, cx))
                     })
                     .child(self.fields(colors, cx))
+                    .children(self.google_details(&human, colors, cx))
                     .when(!notes.is_empty(), |view| {
                         view.child(summary(&human.summary, colors, cx))
                     })
@@ -1695,7 +1703,7 @@ text_sm(div())
     }
 }
 
-fn field_row(label: Option<&'static str>, colors: Theme) -> gpui::Div {
+pub(super) fn field_row(label: Option<&'static str>, colors: Theme) -> gpui::Div {
     div()
         .flex()
         .flex_wrap()

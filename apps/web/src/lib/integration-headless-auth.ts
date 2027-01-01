@@ -1,5 +1,6 @@
 const HEADLESS_OAUTH_INTEGRATION_IDS = new Set([
   "google-calendar",
+  "google-contacts",
   "outlook",
   "linear",
   "github",

@@ -29,6 +29,7 @@ import { integrationIcon } from "./-integration-ui";
 
 const INTEGRATION_NAMES: Record<string, string> = {
   "google-calendar": "Google Calendar",
+  "google-contacts": "Google Contacts",
   outlook: "Outlook Calendar",
   linear: "Linear",
   github: "GitHub",

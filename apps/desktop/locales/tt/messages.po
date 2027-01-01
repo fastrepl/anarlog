@@ -11695,3 +11695,15 @@ msgstr "Сылтама"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Азрак күрсәтү"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Google Contacts'тан импортлау"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Google Contacts'тан импортланган. Бу мәгълүматны шунда үзгәртегез, аннары яңадан синхронлаштырыгыз."

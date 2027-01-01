@@ -11495,3 +11495,15 @@ msgstr "Liamm"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Diskouez nebeutoc'h"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Enporzhiañ eus Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Enporzhiet eus Google Contacts. Kemmit ar munudoù-mañ eno, ha goubredit en-dro goude."

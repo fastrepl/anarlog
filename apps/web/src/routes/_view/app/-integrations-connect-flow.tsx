@@ -44,6 +44,8 @@ export function ConnectFlow({
   const isGoogleCalendar = search.integration_id === "google-calendar";
   const isOutlookCalendar = search.integration_id === "outlook";
   const isConnectedCalendar = isGoogleCalendar || isOutlookCalendar;
+  const isGoogleContacts = search.integration_id === "google-contacts";
+  const showsDataDisclosure = isConnectedCalendar || isGoogleContacts;
   const skipConnectUI = usesHeadlessOAuth(search.integration_id);
   const [flow, send] = useConnectFlow();
 
@@ -241,7 +243,7 @@ export function ConnectFlow({
   };
 
   const isConnecting = flow.status === "connecting";
-  const consentProvider = isGoogleCalendar ? "Google" : "Microsoft";
+  const consentProvider = isOutlookCalendar ? "Microsoft" : "Google";
 
   return (
     <IntegrationPageLayout>
@@ -269,7 +271,9 @@ export function ConnectFlow({
       {!isConnecting && flow.status !== "success" && (
         <div className="flex flex-col items-center gap-1">
           <p className="text-sm text-neutral-600">
-            Connect {display.name} to the Anarlog account{" "}
+            {isGoogleContacts
+              ? "Anarlog account"
+              : `Connect ${display.name} to the Anarlog account`}{" "}
             <span className="font-medium text-stone-700">{account.email}</span>
           </p>
           <button
@@ -315,13 +319,13 @@ export function ConnectFlow({
               aria-hidden="true"
             />
           )}
-          {isConnectedCalendar
+          {showsDataDisclosure
             ? `Continue to ${consentProvider}`
             : `Connect ${display.name}`}
         </IntegrationButton>
       )}
 
-      {isConnectedCalendar && !isConnecting && flow.status !== "success" && (
+      {showsDataDisclosure && !isConnecting && flow.status !== "success" && (
         <p className="text-xs text-neutral-500">
           Read our{" "}
           <a className="underline" href="/privacy">
@@ -330,9 +334,13 @@ export function ConnectFlow({
           and{" "}
           <a
             className="underline"
-            href="https://docs.anarlog.so/calendar#manage-or-delete-connected-calendar-data"
+            href={
+              isGoogleContacts
+                ? "https://docs.anarlog.so/contacts#import-google-contacts"
+                : "https://docs.anarlog.so/calendar#manage-or-delete-connected-calendar-data"
+            }
           >
-            calendar data instructions
+            {isGoogleContacts ? "import details" : "calendar data instructions"}
           </a>
           .
         </p>

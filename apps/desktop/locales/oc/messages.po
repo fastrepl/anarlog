@@ -11721,3 +11721,15 @@ msgstr "Ligam"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Afichar mens"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Importar de Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Importat de Google Contacts. Modificatz aquelas donadas ailà, puèi sincronizatz tornarmai."

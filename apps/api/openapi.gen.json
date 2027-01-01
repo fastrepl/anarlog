@@ -1051,6 +1051,56 @@
         ]
       }
     },
+    "/nango/google-contacts/list": {
+      "post": {
+        "tags": [
+          "nango"
+        ],
+        "operationId": "google_contacts_list",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleContactsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "One page of the user's Google contacts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleContactsPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Google Contacts is not connected"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "424": {
+            "description": "Google Contacts requires reconnect"
+          },
+          "429": {
+            "description": "Google is rate limiting requests"
+          },
+          "502": {
+            "description": "Google Contacts is unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/nango/google-drive/export": {
       "post": {
         "tags": [
@@ -9361,6 +9411,86 @@
             ]
           }
         }
+      },
+      "GoogleContact": {
+        "type": "object",
+        "required": [
+          "resource_name",
+          "emails"
+        ],
+        "properties": {
+          "emails": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "job_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "organization": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "photo_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resource_name": {
+            "type": "string"
+          }
+        }
+      },
+      "GoogleContactsPage": {
+        "type": "object",
+        "required": [
+          "contacts"
+        ],
+        "properties": {
+          "contacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GoogleContact"
+            }
+          },
+          "next_page_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "GoogleContactsRequest": {
+        "type": "object",
+        "required": [
+          "connection_id"
+        ],
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "page_token": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "GoogleGetAttachmentRequest": {
         "type": "object",

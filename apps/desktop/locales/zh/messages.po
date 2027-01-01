@@ -12581,3 +12581,15 @@ msgstr "你的 IT 管理员已停用 Google Antigravity。"
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "链接"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "从 Google Contacts 导入"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "从 Google Contacts 导入。请在 Google Contacts 中修改这些信息，然后重新同步。"

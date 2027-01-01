@@ -814,6 +814,25 @@ export type GitHubListTicketsRequest = {
     state?: string | null;
 };
 
+export type GoogleContact = {
+    emails: Array<string>;
+    job_title?: string | null;
+    name?: string | null;
+    organization?: string | null;
+    photo_url?: string | null;
+    resource_name: string;
+};
+
+export type GoogleContactsPage = {
+    contacts: Array<GoogleContact>;
+    next_page_token?: string | null;
+};
+
+export type GoogleContactsRequest = {
+    connection_id: string;
+    page_token?: string | null;
+};
+
 export type GoogleGetAttachmentRequest = {
     attachment_id: string;
     connection_id: string;
@@ -3228,6 +3247,45 @@ export type ListConnectionsResponses = {
 };
 
 export type ListConnectionsResponse2 = ListConnectionsResponses[keyof ListConnectionsResponses];
+
+export type GoogleContactsListData = {
+    body: GoogleContactsRequest;
+    path?: never;
+    query?: never;
+    url: '/nango/google-contacts/list';
+};
+
+export type GoogleContactsListErrors = {
+    /**
+     * Google Contacts is not connected
+     */
+    400: unknown;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Google Contacts requires reconnect
+     */
+    424: unknown;
+    /**
+     * Google is rate limiting requests
+     */
+    429: unknown;
+    /**
+     * Google Contacts is unavailable
+     */
+    502: unknown;
+};
+
+export type GoogleContactsListResponses = {
+    /**
+     * One page of the user's Google contacts
+     */
+    200: GoogleContactsPage;
+};
+
+export type GoogleContactsListResponse = GoogleContactsListResponses[keyof GoogleContactsListResponses];
 
 export type GoogleDriveExportMarkdownData = {
     body: DriveExportRequest;

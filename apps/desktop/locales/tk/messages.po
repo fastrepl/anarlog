@@ -11703,3 +11703,15 @@ msgstr "Baglanyşyk"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Azrak görkeziň"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Google Contacts-dan import ediň"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Google Contacts-dan import edildi. Bu maglumatlary şol ýerde üýtgediň, soň täzeden sinhronlaşdyryň."

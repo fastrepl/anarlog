@@ -215,6 +215,10 @@ fn main() {
         star_prompt(&mut cx, window, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("google-contacts") {
+        google_contacts(&mut cx, window, &out);
+        return;
+    }
 
     capture(&mut cx, window, &out, "main");
     type_text(&mut cx, window, &["secondary-k"]);
@@ -3629,6 +3633,111 @@ fn contacts(
         })],
     );
     capture(cx, window, out, "contacts-scrolled");
+}
+
+fn google_contacts(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    use desktop_gpui::product::integrations::{self, fake::FakeIntegrations};
+    let photo = "https://lh3.googleusercontent.com/maya";
+    let fake = Arc::new(FakeIntegrations::default());
+    fake.sign_in(Some("00000000-0000-0000-0000-000000000000".into()));
+    let mut png = Vec::new();
+    image::RgbaImage::from_fn(96, 96, |x, y| {
+        image::Rgba([90 + x as u8, 120, 200 - y as u8, 255])
+    })
+    .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+    .unwrap();
+    fake.photos.lock().unwrap().push((photo.into(), png));
+    let person = |id: usize,
+                  name: &str,
+                  emails: &[&str],
+                  company: &str,
+                  title: &str,
+                  photo: Option<&str>| {
+        serde_json::json!({"resource_name": format!("people/{id}"), "name": name,
+            "emails": emails, "organization": company, "job_title": title, "photo_url": photo})
+    };
+    let mut people = vec![
+        person(
+            1,
+            "Maya Chen",
+            &["maya@northwind.example", "maya@home.example"],
+            "Northwind Traders",
+            "Chief Operating Officer",
+            Some(photo),
+        ),
+        person(
+            2,
+            "Amara Example",
+            &["amara@fabrikam.example", "amara@home.example"],
+            "Fabrikam Studio",
+            "Art Director",
+            None,
+        ),
+        person(
+            3,
+            "Ben Example",
+            &["ben@contoso.example"],
+            "Contoso",
+            "Engineer",
+            None,
+        ),
+        person(4, "", &["hello@contoso.example"], "", "", None),
+    ];
+    people.extend((5..400).map(|id| {
+        person(
+            id,
+            &format!("Person {id} Example"),
+            &[&format!("person{id}@mail.example")],
+            "",
+            "",
+            None,
+        )
+    }));
+    cx.update(|cx| cx.set_global(integrations::Installed(fake.clone())));
+    cx.update(|cx| {
+        window
+            .update(cx, |root, _, cx| {
+                root.workspace().update(cx, |workspace, cx| {
+                    workspace.set_viewer(Some("00000000-0000-0000-0000-000000000000".into()), cx)
+                })
+            })
+            .unwrap()
+    });
+    open(cx, window, Route::Contacts);
+    capture(cx, window, out, "google-contacts-import");
+    click(cx, window, 100., 578.);
+    capture(cx, window, out, "google-contacts-authorizing");
+    fake.connections
+        .lock()
+        .unwrap()
+        .push(FakeIntegrations::connection("google-contacts", "c1", None));
+    fake.responses.lock().unwrap().push((
+        "/nango/google-contacts/list".into(),
+        Ok(serde_json::json!({"contacts": people, "next_page_token": null})),
+    ));
+    cx.advance_clock(integrations::POLL);
+    settle(cx);
+    capture(cx, window, out, "google-contacts-imported");
+    open(cx, window, Route::Human("h-maya".into()));
+    pointer(cx, window, 600., 400.);
+    scroll(cx, window, -260.);
+    capture(cx, window, out, "google-contacts-matched");
+    scroll_at(cx, window, 100., -330.);
+    capture(cx, window, out, "google-contacts-list");
+    click(cx, window, 100., 300.);
+    capture(cx, window, out, "google-contacts-person");
+    scroll_at(cx, window, 100., -9000.);
+    capture(cx, window, out, "google-contacts-list-scrolled");
+    fake.connections.lock().unwrap()[0].status = Some("reconnect_required".into());
+    open(cx, window, Route::Templates);
+    open(cx, window, Route::Contacts);
+    capture(cx, window, out, "google-contacts-reconnect");
+    click(cx, window, 150., 566.);
+    capture(cx, window, out, "google-contacts-disconnected");
 }
 
 fn chat_composer(

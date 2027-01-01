@@ -12,6 +12,19 @@ export const integrationStateSchema = z
   .regex(/^[\w-]{22,128}$/)
   .optional();
 
+export function mustStartInDesktop(search: {
+  integration_id: string;
+  action: string;
+  flow: string;
+  state?: string;
+}) {
+  return (
+    search.integration_id === "google-contacts" &&
+    search.action === "connect" &&
+    (search.flow !== "desktop" || !search.state)
+  );
+}
+
 export function integrationReturnUrl(deeplink: string, port?: number) {
   const url = new URL(deeplink);
   if (port === undefined || url.protocol !== "anarlog-dev:") return deeplink;

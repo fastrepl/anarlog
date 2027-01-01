@@ -1,5 +1,6 @@
 pub(crate) mod connect;
 pub(crate) mod disconnect;
+pub(crate) mod google_contacts;
 pub(crate) mod google_drive;
 pub(crate) mod google_drive_oauth;
 pub(crate) mod identity;
@@ -30,6 +31,7 @@ pub fn session_router(config: NangoConfig) -> Router {
 
     Router::new()
         .route("/session", post(connect::create_session))
+        .route("/google-contacts/list", post(google_contacts::list))
         .route(
             "/google-drive/picker-start",
             post(google_drive_oauth::start),

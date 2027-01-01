@@ -11490,3 +11490,15 @@ msgstr "Poveznica"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Prikaži manje"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Uvezi iz Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Uvezeno iz Google Contacts. Uredite ove podatke ondje, a zatim ponovno sinkronizirajte."

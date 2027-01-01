@@ -11,6 +11,7 @@ import {
   logosGithubIcon,
   logosGoogleCalendar,
   logosGoogleDrive,
+  logosGoogleIcon,
   logosGoogleMeet,
   logosHubspot,
   logosLinearIcon,
@@ -72,6 +73,8 @@ export function integrationIcon(integrationId: string, size = 20): ReactNode {
       return <Icon icon={logosGoogleDrive} width={size} height={size} />;
     case "google-calendar":
       return <Icon icon={logosGoogleCalendar} width={size} height={size} />;
+    case "google-contacts":
+      return <Icon icon={logosGoogleIcon} width={size} height={size} />;
     case "outlook":
       return <OutlookIcon size={size} />;
     case "linear":

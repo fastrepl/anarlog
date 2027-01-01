@@ -11507,3 +11507,15 @@ msgstr "Bağlantı"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Daha az göster"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Google Contacts'tan içe aktar"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Google Contacts'tan içe aktarıldı. Bu bilgileri orada düzenleyin, ardından yeniden eşitleyin."

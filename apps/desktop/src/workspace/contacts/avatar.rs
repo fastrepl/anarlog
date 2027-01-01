@@ -264,9 +264,13 @@ pub fn facehash(name: &str, size: f32) -> gpui::Div {
 }
 
 pub fn contact_image(data_url: &str, fallback: &str, size: f32) -> gpui::Div {
-    let Some(image) = photo(data_url) else {
-        return facehash(fallback, size);
-    };
+    match photo(data_url) {
+        Some(image) => picture(image, size),
+        None => facehash(fallback, size),
+    }
+}
+
+pub fn picture(image: impl Into<gpui::ImageSource>, size: f32) -> gpui::Div {
     div()
         .size(px(size))
         .rounded(radius::FULL)

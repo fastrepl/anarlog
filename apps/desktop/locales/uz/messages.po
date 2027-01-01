@@ -11498,3 +11498,15 @@ msgstr "Havola"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Kamroq ko'rsatish"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Google Contacts'dan import qilish"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Google Contacts'dan import qilingan. Bu ma'lumotlarni o'sha yerda tahrirlang, keyin qayta sinxronlang."

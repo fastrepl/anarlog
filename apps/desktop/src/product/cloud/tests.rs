@@ -102,6 +102,92 @@ async fn shared_note_links_refresh_the_cache_or_claim_an_anonymous_preview() {
 }
 
 #[tokio::test]
+async fn only_a_real_sign_out_ends_the_identity_and_only_a_complete_list_confirms_connections() {
+    use crate::product::integrations::{Connection, Integrations};
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("signed-in.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let restored = cloud.signed_in();
+    assert_eq!(restored.1.as_deref(), Some(ACCOUNT));
+
+    let contacts = json!({"integration_id": "google-contacts", "connection_id": "contacts-1"});
+    for (body, usable, complete) in [
+        (json!({"connections": []}), 0, true),
+        (json!({"connections": [contacts]}), 1, true),
+        (Value::Null, 0, false),
+        (json!({}), 0, false),
+        (json!({"connections": null}), 0, false),
+        (json!({"connections": {"0": contacts}}), 0, false),
+        (json!({"connections": [contacts, null]}), 1, false),
+        (
+            json!({"connections": [contacts, {"integration_id": "google-contacts"}]}),
+            1,
+            false,
+        ),
+        (
+            json!({"connections": [contacts, {"connection_id": "contacts-2"}]}),
+            1,
+            false,
+        ),
+        (
+            json!({"connections": [{"integration_id": "google-contacts", "connection_id": " "}]}),
+            1,
+            false,
+        ),
+        (
+            json!({"connections": [{"integration_id": "", "connection_id": "contacts-1"}]}),
+            1,
+            false,
+        ),
+    ] {
+        let _list = Mock::given(method("GET"))
+            .and(path("/nango/connections"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+            .expect(2)
+            .mount_as_scoped(&server)
+            .await;
+        let connections = Integrations::connections(&cloud).await.unwrap();
+        assert_eq!(connections.len(), usable, "{body}");
+        let list = cloud
+            .contacts_request(
+                restored.clone(),
+                reqwest::Method::GET,
+                "/nango/connections",
+                None,
+            )
+            .await
+            .unwrap();
+        let list = Connection::complete_list(&list);
+        assert_eq!(list.is_ok(), complete, "{body}");
+    }
+    for status in [503, 401] {
+        let _refresh = Mock::given(method("POST"))
+            .and(path("/auth/v1/token"))
+            .respond_with(ResponseTemplate::new(status))
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        assert!(cloud.core.auth.lease(ACCOUNT, true).await.is_err());
+        assert_eq!(cloud.signed_in(), restored, "{status}");
+    }
+
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/logout"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    cloud.core.auth.sign_out().await.unwrap();
+    assert_eq!(cloud.signed_in(), (restored.0 + 1, None));
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn calendar_disconnect_requires_confirmed_authenticated_api_response() {
     let server = MockServer::start().await;
     let directory = tempfile::tempdir().unwrap();
@@ -149,6 +235,112 @@ impl CloudHost for FixtureHost {
     }
     fn flush_editor(&self, _: SessionId) -> BoxFuture<'static, desktop_runtime::Result<()>> {
         Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn queued_contacts_requests_are_never_sent_with_a_later_sign_in() {
+    use crate::product::integrations::Integrations;
+    use reqwest::Method;
+
+    const CONNECTIONS: &str = "/nango/connections";
+    const LIST: &str = "/nango/google-contacts/list";
+
+    for account in [ACCOUNT, SHARE] {
+        let server = MockServer::start().await;
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("queued.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+        for (verb, route, body) in [
+            ("POST", "/auth/v1/logout", json!({})),
+            (
+                "POST",
+                "/api/desktop-auth/token",
+                json!({"access_token": "handed-off", "refresh_token": "later"}),
+            ),
+            (
+                "POST",
+                "/auth/v1/token",
+                session_for_account(account, now() + 3600, "later-token"),
+            ),
+            ("GET", CONNECTIONS, json!({"connections": []})),
+            ("DELETE", CONNECTIONS, json!({"status": "ok"})),
+            ("POST", LIST, json!({"contacts": []})),
+            ("POST", "/nango/session", json!({"mode": "connect"})),
+        ] {
+            Mock::given(method(verb))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server)
+                .await;
+        }
+        let requests = |signed_in: crate::product::integrations::SignedIn| {
+            let send = |method, path, body| {
+                let response = cloud.contacts_request(signed_in.clone(), method, path, body);
+                let sent: BoxFuture<'static, desktop_runtime::Result<()>> =
+                    Box::pin(async move { response.await.map(drop) });
+                sent
+            };
+            let connection =
+                json!({"integration_id": "google-contacts", "connection_id": "contacts-1"});
+            futures::future::join_all([
+                send(Method::GET, CONNECTIONS, None),
+                send(Method::POST, LIST, Some(connection.clone())),
+                send(Method::DELETE, CONNECTIONS, Some(connection)),
+                cloud.open_contacts(signed_in.clone(), "connect", None),
+            ])
+        };
+        let sent = async || {
+            let requests = server.received_requests().await.unwrap();
+            requests
+                .iter()
+                .filter(|request| request.url.path().starts_with("/nango/"))
+                .count()
+        };
+
+        let release = desktop_runtime::CancellationToken::new();
+        for _ in 0..4 {
+            let release = release.clone();
+            drop(
+                runtime
+                    .service(move |_| async move {
+                        release.cancelled().await;
+                        Ok(())
+                    })
+                    .unwrap(),
+            );
+        }
+        let mut queued = requests(cloud.signed_in());
+        assert!(futures::poll!(&mut queued).is_pending());
+        cloud.core.auth.sign_out().await.unwrap();
+        let login = cloud.core.auth.begin_sign_in().await.unwrap();
+        let state = login
+            .query_pairs()
+            .find(|(key, _)| key == "desktop_state")
+            .unwrap()
+            .1
+            .to_string();
+        let callback = format!("anarlog-dev://auth/callback?code=code&state={state}");
+        let auth = &cloud.core.auth;
+        auth.deep_link(callback.parse().unwrap()).await.unwrap();
+        release.cancel();
+        for result in queued.await {
+            assert!(
+                matches!(result, Err(ServiceError::Conflict)),
+                "{account}: {result:?}"
+            );
+        }
+        assert_eq!(sent().await, 0, "{account}");
+
+        for result in requests(cloud.signed_in()).await {
+            result.unwrap();
+        }
+        assert_eq!(sent().await, 4, "{account}");
+        runtime.shutdown().await.unwrap();
     }
 }
 

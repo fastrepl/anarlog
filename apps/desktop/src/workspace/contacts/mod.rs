@@ -1,6 +1,7 @@
 pub mod assets;
 pub(crate) mod avatar;
 mod data;
+pub(crate) mod google;
 pub(crate) mod identity;
 mod list;
 pub(crate) mod ops;
@@ -39,6 +40,7 @@ use crate::{
 
 pub enum ContactsEvent {
     Back,
+    GoogleImported,
     OpenNote(SessionId),
     OpenSettings(&'static str),
 }
@@ -47,6 +49,7 @@ enum Page {
     Empty,
     Person(Box<PersonPage>),
     Organization(OrganizationPage),
+    Google(SharedString),
 }
 
 impl Page {
@@ -55,6 +58,7 @@ impl Page {
             Self::Empty => None,
             Self::Person(page) => Some(Selection::Person(page.id.clone())),
             Self::Organization(page) => Some(Selection::Organization(page.id.clone())),
+            Self::Google(id) => Some(Selection::Google(id.clone())),
         }
     }
 }
@@ -71,6 +75,7 @@ pub struct Contacts {
     menu_focus: MenuFocus,
     prompt: bool,
     crm: crate::product::crm::Enrichment,
+    google: google::Google,
     scroll: ScrollHandle,
     focus: FocusHandle,
     contacts_failed: bool,
@@ -234,6 +239,7 @@ impl Contacts {
             menu_focus: MenuFocus::new(cx),
             prompt: false,
             crm: Default::default(),
+            google: Default::default(),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             contacts_failed: false,
@@ -252,6 +258,10 @@ impl Contacts {
     pub fn set_viewer(&mut self, viewer: Option<Arc<str>>, cx: &mut Context<Self>) {
         if self.viewer != viewer {
             self.viewer = viewer;
+            self.reset_google(cx);
+            if self.watching {
+                self.watch_google(cx);
+            }
             self.list.update(cx, |_, cx| cx.notify());
             cx.notify();
         }
@@ -277,11 +287,13 @@ impl Contacts {
                 let data = Arc::new(data::decode(&rows));
                 if data != this.data {
                     this.data = data;
+                    this.relink_google();
                     this.list.update(cx, |_, cx| cx.notify());
                     cx.notify();
                 }
             },
         );
+        self.watch_google(cx);
         if let Page::Person(page) = &self.page {
             let id = page.id.clone();
             self.watch_notes(id, cx);
@@ -568,6 +580,7 @@ impl Contacts {
         let exists = match &selection {
             Some(Selection::Person(id)) => self.data.human(id).is_some(),
             Some(Selection::Organization(id)) => self.data.organization(id).is_some(),
+            Some(Selection::Google(id)) => self.google.contact(id).is_some(),
             None => false,
         };
         let target = selection.filter(|_| exists);
@@ -597,6 +610,7 @@ impl Contacts {
                 let organization = self.data.organization(&id).cloned().unwrap_or_default();
                 Page::Organization(OrganizationPage::new(&organization, cx))
             }
+            Some(Selection::Google(id)) => Page::Google(id),
             None => Page::Empty,
         };
     }
@@ -721,7 +735,7 @@ impl Contacts {
         let (kind, id) = match selection {
             Some(Selection::Person(id)) => (Kind::Human, id),
             Some(Selection::Organization(id)) => (Kind::Organization, id),
-            None => (Kind::Human, SharedString::default()),
+            Some(Selection::Google(_)) | None => (Kind::Human, SharedString::default()),
         };
         let item = |id: &'static str, icon: &'static str, label: &'static str, danger: bool| {
             let resolved = crate::i18n::t_resolved(label, cx);
@@ -916,6 +930,7 @@ impl Drop for Contacts {
     fn drop(&mut self) {
         self.watch_cancel.cancel();
         self.notes_cancel.cancel();
+        self.google.suspend();
     }
 }
 
@@ -926,6 +941,10 @@ impl Render for Contacts {
         let content = match &self.page {
             Page::Person(_) => self.person(window, cx).into_any_element(),
             Page::Organization(_) => self.organization(window, cx).into_any_element(),
+            Page::Google(id) => {
+                let id = id.clone();
+                self.google_page(&id, colors, cx)
+            }
             Page::Empty => div()
                 .flex_1()
                 .flex()
@@ -960,6 +979,14 @@ impl Render for Contacts {
             .child(content)
             .when(self.contacts_failed, |view| {
                 view.child(load_error("contacts-load-error", "Contacts", colors, cx))
+            })
+            .when(self.google.failed, |view| {
+                view.child(load_error(
+                    "google-contacts-load-error",
+                    "Google Contacts",
+                    colors,
+                    cx,
+                ))
             })
             .when(self.notes_failed, |view| {
                 view.child(load_error("notes-load-error", "Related Notes", colors, cx))
@@ -1016,17 +1043,22 @@ pub(super) fn focus_input(
 mod tests {
     use super::*;
 
-    #[gpui::test]
-    fn contacts_load_and_follow_changes_past_a_watchs_row_limit(cx: &mut gpui::TestAppContext) {
-        use futures::executor::block_on;
-
+    pub(super) fn start_library(cx: &gpui::TestAppContext) -> (tempfile::TempDir, RuntimeHandle) {
         cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
             database: directory.path().join("library.sqlite"),
         })
         .unwrap();
-        block_on(ready.receive()).unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        (directory, runtime)
+    }
+
+    #[gpui::test]
+    fn contacts_load_and_follow_changes_past_a_watchs_row_limit(cx: &mut gpui::TestAppContext) {
+        use futures::executor::block_on;
+
+        let (_directory, runtime) = start_library(cx);
         let insert = |sql: &'static str| {
             let reply = runtime
                 .submit(move |services| async move {
@@ -1130,13 +1162,7 @@ mod tests {
     fn contacts_watch_retries_failed_read_and_clears_error(cx: &mut gpui::TestAppContext) {
         use futures::executor::block_on;
 
-        cx.executor().allow_parking();
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        block_on(ready.receive()).unwrap();
+        let (_directory, runtime) = start_library(cx);
 
         let view = cx.new(|cx| Contacts::new(runtime.clone(), cx));
         let cancel = CancellationToken::new();
@@ -1296,14 +1322,8 @@ mod tests {
     fn switching_contacts_clears_a_failed_notes_watch_error(cx: &mut gpui::TestAppContext) {
         use futures::executor::block_on;
 
-        cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        block_on(ready.receive()).unwrap();
+        let (_directory, runtime) = start_library(cx);
 
         let (view, cx) = cx.add_window_view(|_, cx| Contacts::new(runtime.clone(), cx));
         let run_sql = |sql: &str| {
@@ -1446,14 +1466,8 @@ mod tests {
     ) {
         use futures::executor::block_on;
 
-        cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        block_on(ready.receive()).unwrap();
+        let (_directory, runtime) = start_library(cx);
         block_on(
             runtime
                 .submit(|services| async move {

@@ -173,6 +173,7 @@ mod capture_lifecycle;
 mod consent;
 mod encrypted_replica;
 mod entities;
+mod google_contacts;
 mod meeting_notice;
 mod migrations;
 mod search_index;

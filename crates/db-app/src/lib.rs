@@ -11,6 +11,7 @@ mod contact_ops;
 mod e2ee;
 mod event_ops;
 mod event_types;
+mod google_contact_ops;
 mod legacy_import;
 mod managed_settings;
 mod meeting_notice_ops;
@@ -48,6 +49,7 @@ pub use contact_ops::*;
 pub use e2ee::*;
 pub use event_ops::*;
 pub use event_types::*;
+pub use google_contact_ops::*;
 pub use legacy_import::*;
 pub use managed_settings::*;
 pub use meeting_notice_ops::*;
@@ -647,6 +649,11 @@ pub const APP_MIGRATION_STEPS: &[anlg_db_migrate::MigrationStep] = &[
         id: "20261224000000_session_meeting_kinds",
         scope: anlg_db_migrate::MigrationScope::Plain,
         sql: include_str!("../migrations/20261224000000_session_meeting_kinds.sql"),
+    },
+    anlg_db_migrate::MigrationStep {
+        id: "20261230090000_local_google_contacts",
+        scope: anlg_db_migrate::MigrationScope::Plain,
+        sql: include_str!("../migrations/20261230090000_local_google_contacts.sql"),
     },
 ];
 

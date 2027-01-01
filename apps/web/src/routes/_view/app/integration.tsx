@@ -13,6 +13,7 @@ import { getIntegrationBillingGate } from "@/lib/integration-billing-gate";
 import {
   callbackPortSchema,
   integrationStateSchema,
+  mustStartInDesktop,
 } from "@/lib/integration-desktop-return";
 import { resetPrivateRouteAnalyticsIdentity } from "@/lib/private-route-analytics";
 
@@ -46,6 +47,12 @@ const INTEGRATION_DISPLAY: Record<
   "google-calendar": {
     name: "Google Calendar",
     description: "See upcoming events and link them to private notes",
+    connectingHint: "Finish authorization with Google, then return to Anarlog",
+  },
+  "google-contacts": {
+    name: "Google Contacts",
+    description:
+      "Anarlog will read your Google contacts to show them in your contact list. It can’t change them, and we never use them to train AI.",
     connectingHint: "Finish authorization with Google, then return to Anarlog",
   },
   outlook: {
@@ -177,7 +184,25 @@ function Component() {
     return <DesktopAccountMismatch email={user.email} />;
   }
 
+  if (mustStartInDesktop(search)) {
+    return <StartInDesktop />;
+  }
+
   return <BrowserAuthorizedIntegration account={user} />;
+}
+
+function StartInDesktop() {
+  return (
+    <IntegrationPageLayout>
+      <h1 className="font-sans text-3xl tracking-tight text-stone-700">
+        Start in Anarlog
+      </h1>
+      <p className="text-neutral-600">
+        In the desktop app, open Contacts and choose Import from Google
+        Contacts.
+      </p>
+    </IntegrationPageLayout>
+  );
 }
 
 function DesktopAccountMismatch({ email }: { email: string }) {

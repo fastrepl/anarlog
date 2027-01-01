@@ -11729,3 +11729,15 @@ msgstr "Sýna minna"
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Tengill"
+
+#: src/workspace/contacts/google.rs
+msgid "Google Contacts"
+msgstr "Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Import from Google Contacts"
+msgstr "Flytja inn úr Google Contacts"
+
+#: src/workspace/contacts/google.rs
+msgid "Imported from Google Contacts. Edit these details there, then sync again."
+msgstr "Flutt inn úr Google Contacts. Breyttu þessum upplýsingum þar og samstilltu svo aftur."
