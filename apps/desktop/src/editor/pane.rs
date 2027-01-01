@@ -1189,17 +1189,21 @@ impl EditorPane {
         })
     }
 
+    fn is_beside_title_left_alone(&self, position: Point<Pixels>) -> bool {
+        self.is_only_title_left()
+            && !self
+                .layouts
+                .values()
+                .any(|layout| layout.layout.bounds().contains(&position))
+    }
+
     fn keeps_place_lost(
         &self,
-        click: Point<Pixels>,
+        position: Point<Pixels>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let is_blank = !self
-            .layouts
-            .values()
-            .any(|layout| layout.layout.bounds().contains(&click));
-        let is_kept = is_blank && self.is_only_title_left();
+        let is_kept = self.is_beside_title_left_alone(position);
         if is_kept && !self.read_only {
             crate::application::toasts::repeat_hint(ONLY_TITLE_LEFT_MESSAGE, window, cx);
         }
@@ -1692,7 +1696,8 @@ impl EditorPane {
         block_mode: bool,
         cx: &mut Context<Self>,
     ) {
-        let cursor = (bounds.contains(&position) && !declined && !self.read_only)
+        let is_refused = !block_mode && self.is_beside_title_left_alone(position);
+        let cursor = (bounds.contains(&position) && !declined && !self.read_only && !is_refused)
             .then(|| self.drop_hit(position, block_mode))
             .flatten();
         if self.drop_cursor != cursor
@@ -1742,6 +1747,11 @@ impl EditorPane {
         cx: &mut Context<Self>,
     ) {
         if self.read_only {
+            return;
+        }
+        if self.keeps_place_lost(window.mouse_position(), window, cx) {
+            self.drop_cursor = None;
+            self.focus.focus(window, cx);
             return;
         }
         let position = self

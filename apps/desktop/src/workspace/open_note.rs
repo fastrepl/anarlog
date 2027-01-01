@@ -8355,6 +8355,97 @@ mod tests {
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 
+    struct WithNoteLink(Entity<NoteView>);
+
+    impl Render for WithNoteLink {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .flex()
+                .child(div().id("note-link").w(px(100.)).h(px(40.)).on_drag(
+                    crate::editor::drop::SessionDrag::new(SessionId("weekly".into()), "Weekly"),
+                    |drag, _, _, cx| cx.new(|_| drag.clone()),
+                ))
+                .child(div().flex_1().h_full().child(self.0.clone()))
+        }
+    }
+
+    #[gpui::test]
+    fn a_note_link_dropped_on_empty_space_stays_out_of_a_title_left_alone(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::{EntityInputHandler, Modifiers, MouseButton};
+
+        let (fixture, side) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let other = fixture.note.clone();
+        let runtime = fixture.runtime.clone();
+        let window = side
+            .add_window(|window, cx| WithNoteLink(cx.new(|cx| NoteView::new(runtime, window, cx))));
+        let root = window.root(side).unwrap();
+        let note = root.read_with(side, |root, _| root.0.clone());
+        let mut main = gpui::VisualTestContext::from_window(window.into(), side);
+        let cx = &mut main;
+        note.update(cx, |note, cx| {
+            note.open(fixture.open.summary.id.clone(), cx)
+        });
+        settle_on_lines(&note, "first", &["Body"], cx);
+        settle_on_lines(&other, "first", &["Body"], side);
+        let drop_at = |target: gpui::Point<gpui::Pixels>, cx: &mut gpui::VisualTestContext| {
+            let link = gpui::point(px(50.), px(20.));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.simulate_mouse_down(link, MouseButton::Left, Modifiers::none());
+            for position in [link + gpui::point(px(10.), px(0.)), target] {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.simulate_mouse_move(position, MouseButton::Left, Modifiers::none());
+            }
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.simulate_mouse_up(target, MouseButton::Left, Modifiers::none());
+        };
+        let stored = || {
+            execute(
+                &fixture.runtime,
+                "SELECT body, updated_at FROM session_documents WHERE id = 'first'",
+                vec![],
+            )
+        };
+        let settle_on_link_in = |block: usize, note: &Entity<NoteView>, cx: &mut _| {
+            settle(cx, |cx| {
+                note.read_with(cx, |note, cx| {
+                    let editor = note.summary_editor_for("first").unwrap();
+                    let body = editor.read(cx).document_value();
+                    body.is_some_and(|body| {
+                        body["content"][block].to_string().contains("mention-@")
+                    }) && !note.has_unsaved_summary(cx)
+                })
+            });
+        };
+        let blank = cx.debug_bounds("summary-editor").unwrap().center();
+        cx.simulate_click(blank, Modifiers::none());
+        drop_at(blank, cx);
+        settle_on_link_in(1, &note, cx);
+        settle_on_link_in(1, &other, side);
+
+        let editor = summary_editor(&other, "first", side);
+        edit_summary(&editor, summary_lines(&[]), side);
+        settle_on_lines(&other, "first", &[], side);
+        settle_on_lines(&note, "first", &[], cx);
+        let saved = stored();
+        drop_at(blank, cx);
+        settle(cx, |cx| {
+            !note.read_with(cx, |note, cx| note.has_unsaved_summary(cx))
+        });
+        assert_eq!(stored(), saved);
+
+        let editor = note.read_with(cx, |note, _| note.summary_editor_for("first").unwrap());
+        let title = editor.update_in(cx, |editor, window, cx| {
+            editor.bounds_for_range(1..1, gpui::Bounds::default(), window, cx)
+        });
+        drop_at(title.unwrap().center(), cx);
+        settle_on_link_in(0, &note, cx);
+        settle_on_link_in(0, &other, side);
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
     struct WithToasts(Entity<NoteView>, Entity<crate::application::toasts::Toasts>);
 
     impl Render for WithToasts {
