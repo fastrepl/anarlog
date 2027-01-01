@@ -245,14 +245,38 @@ fn convert_cell_content(node: &serde_json::Value) -> Vec<mdast::Node> {
             Some(mdast::Node::Break(_)) => vec![convert_cell_break()],
             Some(inline) => vec![inline],
             None => {
-                let block = convert_cell_content(child);
-                if !result.is_empty() && !block.is_empty() {
+                let block = if child.get("type").and_then(|t| t.as_str()) == Some("codeBlock") {
+                    convert_cell_code(child)
+                } else {
+                    convert_cell_content(child)
+                };
+                if !matches!(result.last(), None | Some(mdast::Node::Image(_))) && !block.is_empty()
+                {
                     result.push(convert_cell_break());
                 }
                 block
             }
         };
         result.extend(inline);
+    }
+    result
+}
+
+fn convert_cell_code(node: &serde_json::Value) -> Vec<mdast::Node> {
+    let mdast::Node::Code(code) = convert_code_block(node) else {
+        return vec![];
+    };
+    let mut result = Vec::new();
+    for (i, line) in code.value.split('\n').enumerate() {
+        if i > 0 {
+            result.push(convert_cell_break());
+        }
+        if !line.is_empty() {
+            result.push(mdast::Node::Text(mdast::Text {
+                value: line.to_string(),
+                position: None,
+            }));
+        }
     }
     result
 }

@@ -53,7 +53,7 @@ fn convert_table(t: &mdast::Table) -> Value {
         .enumerate()
         .map(|(i, row)| {
             let cell_type = if i == 0 { "tableHeader" } else { "tableCell" };
-            let cells: Vec<Value> = row
+            let mut cells: Vec<Value> = row
                 .children
                 .iter()
                 .filter_map(|child| match child {
@@ -61,6 +61,10 @@ fn convert_table(t: &mdast::Table) -> Value {
                     _ => None,
                 })
                 .collect();
+            cells.resize_with(
+                t.align.len(),
+                || json!({ "type": cell_type, "content": [{ "type": "paragraph" }] }),
+            );
             json!({ "type": "tableRow", "content": cells })
         })
         .collect();
@@ -68,21 +72,59 @@ fn convert_table(t: &mdast::Table) -> Value {
 }
 
 fn convert_table_cell(cell: &mdast::TableCell, cell_type: &str) -> Value {
-    let content: Vec<Value> = cell
-        .children
-        .iter()
-        .filter_map(|child| match child {
-            mdast::Node::Html(h) if matches!(h.value.as_str(), "<br>" | "<br/>" | "<br />") => {
-                Some(json!({ "type": "hardBreak" }))
+    let mut content = Vec::new();
+    let mut inline = Vec::new();
+    for node in cell.children.iter().flat_map(split_cell_breaks) {
+        match convert_inline_node(&node) {
+            Some(image) if image["type"] == "image" => {
+                if !inline.is_empty() {
+                    let inline = std::mem::take(&mut inline);
+                    content.push(json!({ "type": "paragraph", "content": inline }));
+                }
+                content.push(image);
             }
-            _ => convert_inline_node(child),
+            converted => inline.extend(converted),
+        }
+    }
+    if !inline.is_empty() {
+        content.push(json!({ "type": "paragraph", "content": inline }));
+    } else if content.is_empty() {
+        content.push(json!({ "type": "paragraph" }));
+    }
+    json!({ "type": cell_type, "content": content })
+}
+
+fn split_cell_breaks(node: &mdast::Node) -> Vec<mdast::Node> {
+    let line_break = mdast::Node::Break(mdast::Break { position: None });
+    if let mdast::Node::Html(h) = node
+        && matches!(h.value.as_str(), "<br>" | "<br/>" | "<br />")
+    {
+        return vec![line_break];
+    }
+    let Some(children) = node.children() else {
+        return vec![node.clone()];
+    };
+    let children: Vec<mdast::Node> = children.iter().flat_map(split_cell_breaks).collect();
+    let parts: Vec<mdast::Node> = children
+        .split(|child| matches!(child, mdast::Node::Break(_)))
+        .map(|part| {
+            let mut node = node.clone();
+            if let Some(children) = node.children_mut() {
+                *children = part.to_vec();
+            }
+            node
         })
         .collect();
-    let mut paragraph = json!({ "type": "paragraph" });
-    if !content.is_empty() {
-        paragraph["content"] = json!(content);
+    let mut result = Vec::new();
+    for (i, part) in parts.into_iter().enumerate() {
+        if i > 0 {
+            result.push(line_break.clone());
+        }
+        if part.children().is_some_and(|c| !c.is_empty()) {
+            result.push(part);
+        }
     }
-    json!({ "type": cell_type, "content": [paragraph] })
+    result
 }
 
 fn convert_paragraph(p: &mdast::Paragraph) -> Value {

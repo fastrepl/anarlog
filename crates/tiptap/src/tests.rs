@@ -1331,3 +1331,48 @@ fn tables_survive_markdown_import_and_export() {
     assert_eq!(json["content"][0]["type"], "table");
     assert_eq!(tiptap_json_to_md(&json).unwrap(), input);
 }
+
+fn table_row(json: &serde_json::Value, row: usize) -> &serde_json::Value {
+    &json["content"][0]["content"][row]["content"]
+}
+
+#[test]
+fn images_in_table_cells_are_block_nodes() {
+    let input = "| Shot |\n| - |\n| a ![x](https://example.com/i.png) b |\n";
+    let json = md_to_tiptap_json(input).unwrap();
+    let blocks = &table_row(&json, 1)[0]["content"];
+
+    assert_eq!(blocks[0]["type"], "paragraph");
+    assert_eq!(blocks[1]["type"], "image");
+    assert_eq!(blocks[2]["type"], "paragraph");
+    assert_eq!(tiptap_json_to_md(&json).unwrap(), input);
+}
+
+#[test]
+fn line_breaks_inside_formatted_table_text_are_kept() {
+    let json = md_to_tiptap_json("| h |\n| - |\n| **a<br>b** |\n").unwrap();
+
+    assert_eq!(
+        tiptap_json_to_md(&json).unwrap(),
+        "| h |\n| - |\n| **a**<br>**b** |\n"
+    );
+}
+
+#[test]
+fn table_rows_are_sized_to_the_header() {
+    let json = md_to_tiptap_json("| a | b |\n| - | - |\n| 1 |\n| 1 | 2 | 3 |\n").unwrap();
+
+    assert_eq!(table_row(&json, 1).as_array().unwrap().len(), 2);
+    assert_eq!(table_row(&json, 2).as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn code_blocks_in_table_cells_keep_line_breaks() {
+    let json = serde_json::json!({"type": "doc", "content": [{"type": "table", "content": [
+        {"type": "tableRow", "content": [{"type": "tableHeader", "content": [
+            {"type": "codeBlock", "content": [{"type": "text", "text": "one\ntwo"}]}
+        ]}]}
+    ]}]});
+
+    assert_eq!(tiptap_json_to_md(&json).unwrap(), "| one<br>two |\n| - |\n");
+}
