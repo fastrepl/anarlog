@@ -11551,3 +11551,7 @@ msgstr "링크"
 #: src/editor/pane.rs
 msgid "Summary changed. Click or use the arrow keys to place the cursor."
 msgstr "요약이 바뀌었어요. 클릭하거나 방향키로 입력 위치를 정해 주세요."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "요약이 바뀌었어요. End 키를 누른 다음 Enter 키를 누르면 제목 아래에 쓸 수 있어요."

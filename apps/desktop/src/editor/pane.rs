@@ -64,6 +64,8 @@ const NOT_LOADED_TITLE: &str = "This text couldn't be opened.";
 const NOT_LOADED_DETAIL: &str = "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file.";
 const REMOTELY_DELETED_MESSAGE: &str =
     "This document was removed remotely; local content retained.";
+const ONLY_TITLE_LEFT_MESSAGE: &str =
+    "Summary changed. Press End, then Enter to write below the title.";
 const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your draft and composition are retained; resolve before saving.";
 const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
 const WATCH_STOPPED_MESSAGE: &str =
@@ -1176,6 +1178,12 @@ impl EditorPane {
             Some(model) => Some(model.place()),
             None => shown.replaced.clone(),
         };
+    }
+
+    fn is_only_title_left(&self) -> bool {
+        self.model.as_ref().is_some_and(|model| {
+            model.lost && surface::block_index(&model.document, model.selection.head) == Some(0)
+        })
     }
 
     pub(super) fn is_place_lost(&self) -> bool {
@@ -8102,10 +8110,12 @@ impl Render for EditorPane {
                     && self.focus.is_focused(window)
                     && window.is_window_active(),
                 |view| {
-                    view.child(crate::application::toasts::hint(
-                        "Summary changed. Click or use the arrow keys to place the cursor.",
-                        cx,
-                    ))
+                    let message = if self.is_only_title_left() {
+                        ONLY_TITLE_LEFT_MESSAGE
+                    } else {
+                        "Summary changed. Click or use the arrow keys to place the cursor."
+                    };
+                    view.child(crate::application::toasts::hint(message, cx))
                 },
             )
             .child(

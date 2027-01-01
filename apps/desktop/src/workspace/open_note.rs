@@ -8309,6 +8309,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         const HINT: &str = "Summary changed. Click or use the arrow keys to place the cursor.";
+        const TITLE_HINT: &str = "Summary changed. Press End, then Enter to write below the title.";
         let (fixture, side) = summary_fixture(cx, "Standup", &["first", "second"]);
         let other = fixture.note.clone();
         let runtime = fixture.runtime.clone();
@@ -8327,12 +8328,12 @@ mod tests {
         settle_on_lines(&other, "first", &["Body"], side);
         settle_on_lines(&note, "first", &["Body"], cx);
         cx.update(|window, _| window.activate_window());
-        let shows = |cx: &mut gpui::VisualTestContext| {
+        let shows = |hint: &str, cx: &mut gpui::VisualTestContext| {
             for _ in 0..3 {
                 cx.update(|window, cx| window.draw(cx).clear(cx));
                 cx.run_until_parked();
             }
-            toasts.read_with(cx, |toasts, _| toasts.showing(HINT))
+            toasts.read_with(cx, |toasts, _| toasts.showing(hint))
         };
         let text = cx.debug_bounds("summary-editor").unwrap().center();
         cx.simulate_click(text, gpui::Modifiers::none());
@@ -8343,11 +8344,14 @@ mod tests {
             settle_on_lines(&note, "first", lines, cx);
         };
         change(&["Above", "Body"], cx, side);
-        assert!(!shows(cx));
+        assert!(!shows(HINT, cx));
+        change(&["New", "Words"], cx, side);
+        assert!(shows(HINT, cx));
 
         for key in ["right", "ctrl-end"] {
             change(&[], cx, side);
-            assert!(shows(cx));
+            assert!(shows(TITLE_HINT, cx));
+            assert!(!shows(HINT, cx));
             let focused = cx.update(|window, cx| window.focused(cx));
             let editor = note.read_with(cx, |note, _| note.summary_editor_for("first").unwrap());
             assert_eq!(
@@ -8355,17 +8359,17 @@ mod tests {
                 Some(editor.read_with(cx, |editor, cx| editor.focus_handle(cx)))
             );
             cx.simulate_input("lost");
-            assert!(shows(cx));
+            assert!(shows(TITLE_HINT, cx));
             cx.simulate_keystrokes(key);
-            assert!(!shows(cx));
+            assert!(!shows(TITLE_HINT, cx));
             change(&["Body"], cx, side);
             cx.simulate_keystrokes("ctrl-end");
         }
 
         change(&[], cx, side);
-        assert!(shows(cx));
+        assert!(shows(TITLE_HINT, cx));
         note.update_in(cx, |note, window, cx| note.open_picker(window, cx));
-        assert!(!shows(cx));
+        assert!(!shows(TITLE_HINT, cx));
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 
