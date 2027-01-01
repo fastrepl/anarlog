@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
@@ -38,7 +38,10 @@ impl Lines {
         let copies = |lines: &[String]| lines.iter().filter(|line| *line == text).count();
         let (index, byte) = if copies(old) == copies(now) {
             let index = match copies(now) {
-                1 => now.iter().position(|line| line == text),
+                1 => now
+                    .iter()
+                    .position(|line| line == text)
+                    .filter(|&index| !gains_a_copy(text, (old, line), (now, index))),
                 _ => above.into_iter().chain(below).find(|&i| now[i] == *text),
             };
             (index?, head.len())
@@ -167,6 +170,29 @@ fn copies_of(text: &str, lines: &[String]) -> Option<((usize, usize), usize, boo
     Some(((index, at), from, is_repeated))
 }
 
+fn gains_a_copy(
+    text: &str,
+    (old, line): (&[String], usize),
+    (now, index): (&[String], usize),
+) -> bool {
+    let is_copied = |lines: &[String]| copies_of(text, lines).is_some();
+    let (is_above, is_below) = (is_copied(&now[..index]), is_copied(&now[index + 1..]));
+    if !(is_above || is_below) || is_copied(&old[..line]) || is_copied(&old[line + 1..]) {
+        return false;
+    }
+    let mut counts = HashMap::new();
+    for line in now {
+        *counts.entry(line).or_insert(0) += 1;
+    }
+    let is_apart = |lines: &mut dyn Iterator<Item = (&String, &String)>| {
+        lines
+            .take_while(|(old, now)| old == now)
+            .any(|(_, line)| line.contains(char::is_alphanumeric) && counts[line] == 1)
+    };
+    is_above && !is_apart(&mut old[..line].iter().rev().zip(now[..index].iter().rev()))
+        || is_below && !is_apart(&mut old[line + 1..].iter().zip(&now[index + 1..]))
+}
+
 fn is_edited(old: &str, new: &str) -> bool {
     let shared = |pairs: &mut dyn Iterator<Item = (char, char)>| {
         pairs
@@ -288,6 +314,14 @@ mod tests {
             ("T/-|", "T/-| a - b"),
             ("T/n|", "T/n| đến"),
             ("T/n|", "T/n| đe\u{302}\u{301}n"),
+            ("T/A/Alpha |beta/C", "T/A/Alpha |beta/C/Alpha beta more"),
+            ("T/A/Alpha |beta/C", "T/Alpha beta more/A/Alpha |beta/C"),
+            (
+                "T/Alpha |beta/Alpha beta more",
+                "T/Alpha |beta/Alpha beta more/New",
+            ),
+            ("T/Alpha |beta", "T/Alpha |beta/We like beta and Alpha"),
+            ("Al|pha/Body", "Al|pha/Alpha more/Body"),
         ] {
             let ((before, selection), (after, expected)) = (marked(old), marked(new));
             let selection = selection.unwrap();
@@ -342,6 +376,10 @@ mod tests {
             ("T/né |ok", "T/né ok and né ok too"),
             ("T/회의 |준비", "T/회의 준비와 회의 준비 더"),
             ("T/😀|", "T/😀 and 😀 too"),
+            ("T/Alpha |beta", "T/Alpha beta/Alpha beta more"),
+            ("T/A/Alpha <beta>/C", "T/A/Alpha beta more/Alpha beta/C"),
+            ("T/Alpha |beta/", "T/Alpha beta//Alpha beta more/"),
+            ("T/Alpha beta|/C", "T/Alpha beta/C/Alpha beta more/C"),
             (
                 "T/đe\u{302}\u{301}n|",
                 "T/đe\u{302}\u{301}n rồi đe\u{302}\u{301}n nữa",
