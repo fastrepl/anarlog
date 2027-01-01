@@ -1176,11 +1176,22 @@ impl EditorPane {
         cx.notify();
     }
 
-    pub fn continue_from(&mut self, shown: &Self) {
+    pub fn continue_from(&mut self, shown: &Self, focused: Option<&FocusHandle>, cx: &App) -> bool {
         self.replaced = match &shown.model {
             Some(model) => Some(model.place()),
             None => shown.replaced.clone(),
         };
+        let link_field = shown.link_input.as_ref();
+        let link_field = link_field.map(|link| link.input.focus_handle(cx));
+        let closes_focused = shown
+            .attachment_backup_focuses
+            .values()
+            .chain(&link_field)
+            .any(|focus| Some(focus) == focused);
+        if closes_focused {
+            self.miss_gesture();
+        }
+        closes_focused || focused == Some(&shown.focus)
     }
 
     pub(super) fn miss_gesture(&mut self) {

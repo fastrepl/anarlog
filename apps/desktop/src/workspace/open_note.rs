@@ -3759,8 +3759,10 @@ impl NoteView {
             },
         );
         if let Some(SummaryEditor { editor: shown, .. }) = replaced {
-            editor.update(cx, |editor, cx| editor.continue_from(shown.read(cx)));
-            if focused != Some(shown.focus_handle(cx)) {
+            let keeps_focus = editor.update(cx, |editor, cx| {
+                editor.continue_from(shown.read(cx), focused.as_ref(), cx)
+            });
+            if !keeps_focus {
                 match focused {
                     Some(focus) => focus.focus(window, cx),
                     None => window.blur(cx),
@@ -8363,6 +8365,35 @@ mod tests {
         cx.simulate_keystrokes("ctrl-end");
         cx.simulate_input("X");
         settle_on_lines(&note, "first", &["Body one and Body one moreX"], cx);
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn typing_waits_for_a_new_place_when_a_reload_closes_the_link_field(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let (other, mut side) = second_window(&fixture, cx);
+        let side = &mut side;
+        settle_on_lines(&note, "first", &["Body"], cx);
+        settle_on_lines(&other, "first", &["Body"], side);
+        let text = cx.debug_bounds("summary-editor").unwrap().center();
+        cx.simulate_click(text, gpui::Modifiers::none());
+        cx.simulate_keystrokes("shift-left shift-left secondary-k");
+        cx.simulate_input("https://ex");
+
+        let lines = ["Body", "More"];
+        let editor = summary_editor(&other, "first", side);
+        edit_summary(&editor, summary_lines(&lines), side);
+        settle_on_lines(&other, "first", &lines, side);
+        settle_on_lines(&note, "first", &lines, cx);
+        cx.simulate_input("ample.com");
+        cx.simulate_keystrokes("enter");
+        assert!(!note.read_with(cx, |note, cx| note.has_unsaved_summary(cx)));
+        cx.simulate_keystrokes("ctrl-end");
+        cx.simulate_input("X");
+        settle_on_lines(&note, "first", &["Body", "MoreX"], cx);
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 
