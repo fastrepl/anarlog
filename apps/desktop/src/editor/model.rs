@@ -47,6 +47,7 @@ impl Selection {
 struct Checkpoint {
     root: NodeRef,
     selection: Selection,
+    lost: bool,
 }
 
 #[derive(Clone)]
@@ -161,12 +162,14 @@ impl EditorModel {
         Checkpoint {
             root: self.document.root.clone(),
             selection: self.selection,
+            lost: self.lost,
         }
     }
 
     fn restore(&mut self, checkpoint: &Checkpoint) {
         self.document.root = checkpoint.root.clone();
         self.selection = checkpoint.selection;
+        self.lost = checkpoint.lost;
         self.stored_marks = None;
         self.last_mapping = None;
         self.last_input_rule = None;

@@ -1754,6 +1754,64 @@ fn a_note_link_dropped_before_replaced_text_is_painted_stays_out_of_the_old_plac
 }
 
 #[gpui::test]
+fn undoing_a_move_made_without_a_cursor_waits_for_a_new_place(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![paragraph("One"), paragraph("Two"), paragraph("Three")],
+    );
+    let editor = &fixture.editor;
+    editor.update_in(cx, |editor, window, cx| {
+        let file = super::AttachmentPreview {
+            id: "agenda".into(),
+            name: "agenda.pdf".into(),
+            mime: "application/pdf".into(),
+            size: 12,
+            path: std::sync::Arc::new(PathBuf::from("/tmp/agenda.pdf")),
+            backup: None,
+        };
+        let after_one = super::pane::DropTarget::BlockBoundary(5);
+        editor.insert_attachments(vec![file], Some(after_one), cx);
+        editor.focus.focus(window, cx);
+        editor.model.as_mut().unwrap().lose_place();
+    });
+    let center_of = |text: &str, cx: &mut VisualTestContext| {
+        frame(cx);
+        editor.read_with(cx, |editor, _| {
+            let mut rows = editor.layouts.values();
+            let row = rows.find(|layout| layout.row.text.as_ref() == text);
+            row.expect("visible row").layout.bounds().center()
+        })
+    };
+    let original = body(editor, cx);
+    let (one, two) = (center_of("One", cx), center_of("Two", cx));
+    let from = point(px(120.), (one.y + two.y) / 2.);
+    let to = center_of("Three", cx);
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    for position in [from + point(px(10.), px(0.)), to] {
+        cx.simulate_mouse_move(position, MouseButton::Left, Modifiers::none());
+        frame(cx);
+    }
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    let moved = body(editor, cx);
+    assert_ne!(moved, original);
+
+    for (keys, expected) in [("secondary-z", original), ("secondary-shift-z", moved)] {
+        let one = center_of("One", cx);
+        cx.simulate_click(one, Modifiers::none());
+        cx.simulate_keystrokes(keys);
+        cx.simulate_input("lost");
+        assert_eq!(body(editor, cx), expected, "{keys}");
+    }
+    let one = center_of("One", cx);
+    cx.simulate_click(one, Modifiers::none());
+    cx.simulate_input("x");
+    assert_eq!(texts(editor, cx)[0], "Onex");
+    cx.simulate_keystrokes("secondary-z");
+    cx.simulate_input("y");
+    assert_eq!(texts(editor, cx)[0], "Oney");
+}
+
+#[gpui::test]
 fn title_enter_preserves_suffix_while_loading_and_splits_atom_only_notes(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let directory = tempfile::tempdir().unwrap();
