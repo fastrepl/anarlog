@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use unicode_segmentation::GraphemeCursor;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use super::{
     clipboard::text_for_range,
@@ -61,10 +61,26 @@ impl Lines {
                 .filter(fits);
             match (start, end) {
                 (Some(start), Some(end)) => {
-                    if is_start {
-                        end
+                    let (before, after) = if first == last && end < start {
+                        let shared = &now[first][end.1..start.1];
+                        (shared, shared)
                     } else {
-                        start
+                        (&now[last][..end.1], &now[first][start.1..])
+                    };
+                    let is_repeated = part == 1
+                        && (shares_a_word(
+                            head.split_word_bounds().rev(),
+                            before.split_word_bounds().rev(),
+                        ) || shares_a_word(
+                            tail.split_word_bounds(),
+                            after.split_word_bounds(),
+                        ));
+                    let kept_whole = (now[first].starts_with(text), now[last].ends_with(text));
+                    match (is_repeated, kept_whole) {
+                        (false, _) if is_start => end,
+                        (false, _) | (true, (true, false)) => start,
+                        (true, (false, true)) => end,
+                        (true, _) => return None,
                     }
                 }
                 (start, end) => start
@@ -79,6 +95,15 @@ impl Lines {
         let (title, body) = self.texts.split_at(self.texts.len().min(1));
         [title, body][part]
     }
+}
+
+fn shares_a_word<'a>(
+    old: impl Iterator<Item = &'a str>,
+    new: impl Iterator<Item = &'a str>,
+) -> bool {
+    old.zip(new)
+        .take_while(|(old, new)| old == new)
+        .any(|(word, _)| word.contains(char::is_alphanumeric))
 }
 
 fn is_edited(old: &str, new: &str) -> bool {
@@ -182,6 +207,17 @@ mod tests {
             ("Ti|tle/Body", "Ti|tle/Title/Body"),
             ("Title/Bo|dy", "Other/Title/Bo|dy"),
             ("Same/Sa|me/End", "Other/Sa|me/End"),
+            ("T/Alpha |beta", "T/Alpha Alpha |beta"),
+            ("T/Alpha |beta", "T/Alpha |beta beta"),
+            ("T/Alpha |beta", "T/Alpha |X beta"),
+            ("T/Alpha |beta", "T/Alpha |a beta"),
+            ("T/Alpha |beta", "T/Alpha | beta"),
+            ("T/Alpha |beta", "T/Alpha/Alpha |beta"),
+            ("T/Hel|lo", "T/Hel|llo"),
+            ("T/Call Ana|", "T/Call Ana| and email Ana"),
+            ("T/<Alpha> beta", "T/Alpha <Alpha> beta"),
+            ("T/회의 |준비 😀", "T/회의 회의 |준비 😀"),
+            ("Al|pha/Body", "Al|pha Alpha/Body"),
         ] {
             let ((before, selection), (after, expected)) = (marked(old), marked(new));
             let selection = selection.unwrap();
@@ -217,6 +253,15 @@ mod tests {
             ("T/One/|", "T/Other/New words"),
             ("T/One/|/Three", "T/One/Three"),
             ("T/On|e", "New title/All new/Text"),
+            ("T/Alpha |beta", "T/Alpha beta Alpha beta"),
+            ("T/Alpha beta|", "T/Alpha beta Alpha beta"),
+            ("T/|Alpha beta", "T/Alpha beta Alpha beta"),
+            ("T/<Alpha> beta", "T/Alpha beta Alpha beta"),
+            ("T/One two |three", "T/One two two three"),
+            ("T/One two |two three", "T/One two three"),
+            ("T/One two |three", "T/One two /two three"),
+            ("T/회의 |준비 😀", "T/회의 준비 😀 회의 준비 😀"),
+            ("T/会議|記録", "T/会議記録会議記録"),
         ] {
             let ((before, selection), (after, _)) = (marked(old), marked(new));
             let selection = selection.unwrap();

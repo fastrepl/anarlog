@@ -8293,6 +8293,49 @@ mod tests {
     }
 
     #[gpui::test]
+    fn typing_waits_for_a_new_place_when_another_window_repeats_the_text_at_the_cursor(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let (other, mut side) = second_window(&fixture, cx);
+        let side = &mut side;
+        let change = |text: &str, cx: &mut gpui::VisualTestContext, side: &mut _| {
+            let editor = summary_editor(&other, "first", side);
+            edit_summary(&editor, summary_lines(&[text]), side);
+            settle_on_lines(&other, "first", &[text], side);
+            settle_on_lines(&note, "first", &[text], cx);
+        };
+        settle_on_lines(&note, "first", &["Body"], cx);
+        settle_on_lines(&other, "first", &["Body"], side);
+        let text = cx.debug_bounds("summary-editor").unwrap().center();
+        cx.simulate_click(text, gpui::Modifiers::none());
+        cx.simulate_input(" one");
+        settle_on_lines(&note, "first", &["Body one"], cx);
+        settle_on_lines(&other, "first", &["Body one"], side);
+        cx.simulate_keystrokes("left left left");
+        change("Body new one", cx, side);
+        cx.simulate_input("a ");
+        settle_on_lines(&note, "first", &["Body a new one"], cx);
+        settle_on_lines(&other, "first", &["Body a new one"], side);
+
+        for text in [
+            "Body a new one Body a new one",
+            "More Body a new one Body a new one",
+        ] {
+            change(text, cx, side);
+            cx.simulate_input("lost");
+            cx.simulate_keystrokes("backspace enter");
+            assert!(!note.read_with(cx, |note, cx| note.has_unsaved_summary(cx)));
+            settle_on_lines(&note, "first", &[text], cx);
+        }
+        cx.simulate_keystrokes("ctrl-end");
+        cx.simulate_input("X");
+        settle_on_lines(&note, "first", &["More Body a new one Body a new oneX"], cx);
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn clicks_on_empty_space_do_not_rename_a_note_whose_summary_lost_its_text(
         cx: &mut gpui::TestAppContext,
     ) {
