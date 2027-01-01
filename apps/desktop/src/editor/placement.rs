@@ -1,4 +1,4 @@
-use std::{collections::HashMap, ops::Range};
+use std::{cell::LazyCell, collections::HashMap, ops::Range};
 
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
@@ -141,22 +141,36 @@ fn copies_of(text: &str, lines: &[String]) -> Option<((usize, usize), usize, boo
     let words = &text[from..to + last.len()];
     let takes_particles =
         words.contains(' ') && words.ends_with(|letter| ('가'..='힣').contains(&letter));
+    let borders = LazyCell::new(|| borders_of(words.as_bytes()));
     let copy_after = |line: &str, from: usize| {
-        let (mut start, mut checked) = (0, 0);
-        let mut edges = line.split_word_bound_indices().peekable();
-        let mut is_edge = |at: usize| {
-            if let Some(space) = line[checked..at].rfind(' ') {
-                start = checked + space;
-                edges = line[start..].split_word_bound_indices().peekable();
+        let edges = || {
+            let (mut start, mut checked) = (0, 0);
+            let mut edges = line.split_word_bound_indices().peekable();
+            move |at: usize| {
+                if let Some(space) = line[checked..at].rfind(' ') {
+                    start = checked + space;
+                    edges = line[start..].split_word_bound_indices().peekable();
+                }
+                checked = at;
+                while edges.next_if(|(edge, _)| start + edge < at).is_some() {}
+                at == line.len() || edges.peek().is_some_and(|(edge, _)| start + edge == at)
             }
-            checked = at;
-            while edges.next_if(|(edge, _)| start + edge < at).is_some() {}
-            at == line.len() || edges.peek().is_some_and(|(edge, _)| start + edge == at)
         };
-        line[from..]
-            .match_indices(words)
-            .map(|(at, _)| from + at)
-            .find(|&at| is_edge(at) && (takes_particles || is_edge(at + words.len())))
+        let (mut is_start, mut is_end) = (edges(), edges());
+        let first = from + line[from..].find(words)?;
+        let mut matched = 0;
+        line.bytes()
+            .enumerate()
+            .skip(first)
+            .find_map(|(index, byte)| {
+                while matched > 0 && words.as_bytes().get(matched) != Some(&byte) {
+                    matched = borders[matched - 1];
+                }
+                matched += usize::from(words.as_bytes()[matched] == byte);
+                let end = index + 1;
+                let at = (matched == words.len()).then(|| end - words.len())?;
+                (is_start(at) && (takes_particles || is_end(end))).then_some(at)
+            })
     };
     let (index, at) = lines
         .iter()
@@ -168,6 +182,18 @@ fn copies_of(text: &str, lines: &[String]) -> Option<((usize, usize), usize, boo
             .iter()
             .any(|line| copy_after(line, 0).is_some());
     Some(((index, at), from, is_repeated))
+}
+
+fn borders_of(words: &[u8]) -> Vec<usize> {
+    let mut borders = vec![0; words.len()];
+    for at in 1..words.len() {
+        let mut kept = borders[at - 1];
+        while kept > 0 && words[kept] != words[at] {
+            kept = borders[kept - 1];
+        }
+        borders[at] = kept + usize::from(words[kept] == words[at]);
+    }
+    borders
 }
 
 fn gains_a_copy(
@@ -322,6 +348,9 @@ mod tests {
             ),
             ("T/Alpha |beta", "T/Alpha |beta/We like beta and Alpha"),
             ("Al|pha/Body", "Al|pha/Alpha more/Body"),
+            ("T/one |one", "T/one |one anyone one"),
+            ("T/one <one>", "T/one <one>/anyone one"),
+            ("T/anyone |a", "T/anyone anyone |a"),
         ] {
             let ((before, selection), (after, expected)) = (marked(old), marked(new));
             let selection = selection.unwrap();
@@ -380,6 +409,15 @@ mod tests {
             ("T/A/Alpha <beta>/C", "T/A/Alpha beta more/Alpha beta/C"),
             ("T/Alpha |beta/", "T/Alpha beta//Alpha beta more/"),
             ("T/Alpha beta|/C", "T/Alpha beta/C/Alpha beta more/C"),
+            ("T/one |one", "T/one one anyone one one"),
+            ("T/one <one>", "T/anyone one one one one"),
+            ("T/one |one", "T/one one/anyone one one"),
+            ("T/one <one>", "T/anyone one one/one one"),
+            ("T/né |né", "T/né né anné né né"),
+            (
+                "T/ne\u{301} |ne\u{301}",
+                "T/ne\u{301} ne\u{301} anne\u{301} ne\u{301} ne\u{301}",
+            ),
             (
                 "T/đe\u{302}\u{301}n|",
                 "T/đe\u{302}\u{301}n rồi đe\u{302}\u{301}n nữa",
