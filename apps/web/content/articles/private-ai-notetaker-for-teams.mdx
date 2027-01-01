@@ -1,0 +1,136 @@
+---
+meta_title: "What Is the Best Private AI Note Taker for Teams in 2027?"
+display_title: "What Is the Best Private AI Note Taker for Teams in 2027?"
+meta_description: "Bot-free capture is only the first privacy check. Compare who can see a team note, where audio and transcripts live, which AI processes them, and how sharing works."
+author:
+  - "John Jeong"
+featured: false
+category: "Comparisons"
+date: "2027-01-01"
+---
+
+**There is no single best private AI note taker for every team. If notes should stay private by default and still be shareable on purpose, start with [Anarlog](/) (formerly Hyprnote) when local storage and a choice of AI path matter more than a hosted workspace. Choose Jamie when European hosting and processing are mandatory. Choose Granola for a bot-free cloud notepad that stays private until you share. Choose Fellow when recording policy and admin controls are the job. Choose Voibe Work when you want the finished transcript kept on the computer after cloud processing.**
+
+Bot-free only answers how audio is collected. A team still has to ask who can open a note, where the files sit, which model sees them, how long they stay, what an admin can do, and whether you can leave.
+
+I work on Anarlog at Fastrepl. Treat the product sections as a builder's reading of our docs, not a lab ranking. Vendor facts come from the public pages linked here, checked on 1 January 2027. This is not legal advice.
+
+See also [bot-free assistants](/blog/bot-free-ai-meeting-assistants/), [security review](/blog/ai-notetaker-security-review/), [data residency](/blog/ai-notetaker-data-residency-requirements/), [CLOUD Act](/blog/us-cloud-act-eu-data-residency-ai-notetakers/), [GDPR](/blog/gdpr-compliant-ai-notetaker/), and [BYOK](/blog/byok-ai-notetaker/).
+
+## What is the best private AI note taker for teams in 2027?
+
+**The best fit is the tool whose default visibility, storage, AI path, and sharing model match the meetings you actually run.** No guest on the call does not mean the audio stayed on the laptop.
+
+| Product | Capture | Default visibility | Working copy | Stronger fit when |
+| --- | --- | --- | --- | --- |
+| [Anarlog](/) | Device audio, no bot | Private until you share | Local SQLite plus local recording files | You want the archive on the laptop |
+| [Fellow](https://fellow.ai/security) | Bot or desktop botless | Calendar attendees on a scheduled note | AWS Canada Central; US hosting by request | You need recording rules and admin retention |
+| [Jamie](https://www.meetjamie.ai/security) | Device audio, no bot | Only you, until you share | Europe for storage and processing | EU hosting and processing are mandatory |
+| [Granola](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs) | Device audio, no bot | Private until you share | US AWS storage, with notes cached on device | You want a polished bot-free cloud notepad |
+| [Voibe Work](https://www.getvoibe.com/help/voibe-work/) | Device audio, no bot | Your copy stays on the computer | Local finished notes after cloud processing | You want a local copy after cloud transcription |
+
+A [December 2026 Show HN](https://news.ycombinator.com/item?id=50721559) described independent switches for storage, transcription, and summaries, each local or cloud. The [author comment](https://news.ycombinator.com/item?id=50721576) makes the same split: capture without a bot is not the same decision as where the words live.
+
+## Does bot-free capture make a meeting notetaker private?
+
+**No. Bot-free only means no extra participant joins the call.** Team privacy is a second set of questions: default access, storage, processors, retention, admin reach, jurisdiction, and exit.
+
+[Jamie](https://www.meetjamie.ai/security), [Granola](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs), [Voibe Work](https://www.getvoibe.com/help/voibe-work/), and [Anarlog](https://github.com/fastrepl/anarlog) document device capture with no bot. Voibe still sends meeting audio to the cloud. Fellow offers both a visible bot and [desktop botless recording](https://help.fellow.ai/en/articles/12015496-desktop-botless-recording).
+
+A [November 2026 Hacker News comment](https://news.ycombinator.com/item?id=50457825) tied consent to the risk that transcripts become public if a transcription service is breached. The commenter liked a default warning to tell everyone on the call. Bot-free capture makes that notice more important, because nobody sees a recorder in the roster.
+
+See the [bot-free assistants guide](/blog/bot-free-ai-meeting-assistants/) for capture methods. This page is about what happens after the audio is collected.
+
+## Who inside the company can see a meeting note by default?
+
+**Default visibility is a product setting, not a slogan.** Ask whether a new note is visible only to the recorder, to everyone on the calendar invite, or to the whole workspace.
+
+Fellow's help article [Who can see my meeting notes?](https://help.fellow.ai/en/articles/4073990-who-can-see-my-meeting-notes) says that, by default, only meeting attendees listed on the calendar invite can see a note. The Private Notes section is visible only to you. Workspace administrators get no extra note visibility. External attendees cannot open Fellow notes by default. An impromptu botless recording creates a note only accessible to you. Fellow's [privacy controls](https://fellow.ai/features/privacy-controls) cover recording rules, disclosure emails, pause and resume, and transcript redaction.
+
+Jamie says meeting data is private unless you share it. Admins can set retention and sharing permissions.
+
+Granola says notes are private by default. Link access is only you, people signed in with your company email, or anyone with the link. Admins cannot see private notes unless you share them.
+
+[Voibe meeting notes](https://www.getvoibe.com/help/meeting-notes/) describes copy and PDF export. The pages checked here do not document a shared team workspace.
+
+Anarlog's [teams docs](https://docs.anarlog.so/teams) say personal notes remain private unless you share them. A confirmed folder default can share new summaries automatically.
+
+GDPR [Article 25](https://eur-lex.europa.eu/eli/reg/2016/679/oj) asks controllers to keep personal data from becoming accessible by default to an indefinite number of people without the individual's intervention. An invite-list default and a recorder-only default are different answers to that duty.
+
+## Where do audio, transcripts, and summaries live, and which AI sees them?
+
+**Storage, transcription, and summarization are three hops.** A tool can delete audio and still keep the transcript. It can keep the transcript on the laptop and still send the text to a hosted model.
+
+Granola stores data on AWS in the United States and caches notes on the device. It does not offer EU residency at this time. Audio is deleted after transcription. Notes and transcripts stay until deleted or until auto-deletion is set. Unless a user opts out, Granola may use anonymized content from Basic and Business accounts to improve its own models. Enterprise workspaces are opted out by default.
+
+Jamie hosts and processes meeting content in Europe only. Audio is streamed and not stored, except short speaker clips when Speaker Clips are on. Jamie says neither it nor its model providers train on meeting data.
+
+Fellow hosts on AWS in Canada Central and will discuss US residency on request. Its security page lists no EU hosting option. Recordings, transcripts, and AI notes stay until you delete them. Residual copies can remain in encrypted backups until those backups expire. Fellow says it does not train on customer data.
+
+Voibe Work sends meeting audio to cloud processors, then keeps the finished transcript and summary on the computer. A short-lived server copy is deleted after that. Voibe says meetings are never used to train AI. Its [security page](https://www.getvoibe.com/security/) says infrastructure is primarily in AWS US regions.
+
+Anarlog writes the live meeting record to SQLite on the machine that captured it. Audio files sit beside that database when you choose to keep them. Markdown is an export. See [data and privacy](https://docs.anarlog.so/data-and-privacy) and [offline use](https://docs.anarlog.so/offline). Live on-device transcription needs a supported Apple Silicon Mac. Anarlog runs on macOS, Windows, and Linux; Windows and Linux are beta. On those platforms, use a local transcription server or a provider you choose. Summaries can use a local model server or a provider under your key. [Models and providers](https://docs.anarlog.so/models-and-providers) keeps transcription and intelligence as separate settings. Fastrepl does not train models on notes, transcripts, or audio. Optional Anarlog Cloud runs in the United States.
+
+A [December 2026 post](https://x.com/stayautomated/status/2137202097292759508) described an agency sending private client calls to someone else's cloud. A [1 January 2027 post](https://x.com/calvinluttrell/status/2138792985206944047) asked teams to write down where recordings are stored, who can reach them, and how fast they can be deleted.
+
+For a provider under your own contract, read the [BYOK guide](/blog/byok-ai-notetaker/). For which country holds the disk, use [data residency](/blog/ai-notetaker-data-residency-requirements/).
+
+## How can a team share notes without making every meeting public?
+
+**Private by default and useful to the team work together only if sharing is a deliberate act with a named audience.** Automatic workspace visibility is convenient. It is also how a one-on-one becomes a company document.
+
+Granola lets you keep a note private, open it to people signed in with your company email, or publish a link. Fellow starts scheduled notes with calendar attendees and offers email or guest sharing for outsiders. Jamie leaves sharing to the recorder. Voibe documents copy and PDF.
+
+Anarlog sharing needs Pro and a network connection. The first share uploads the generated summary, not the private memo. Audio is included only if you turn on Share audio. Access can be invited people, the workspace, or anyone with the link. See [Share meetings](https://docs.anarlog.so/sharing). Slack, Notion, and Linear are the live outbound integrations.
+
+Optional CloudSync encrypts notes before they leave the device and can be turned off. Sharing and the optional Cloud API create hosted copies, as [data and privacy](https://docs.anarlog.so/data-and-privacy) describes. Encrypted sync is not the same thing as a share link.
+
+A [November 2026 Show HN](https://news.ycombinator.com/item?id=50439671) described leaving a hosted notepad because transcript export was inconvenient. The author wanted to share by sending a file.
+
+A [December 2026 Hacker News comment](https://news.ycombinator.com/item?id=50831183) asked where data lives in desktop apps, and how people share it and work together.
+
+## Does EU hosting settle GDPR and the US CLOUD Act?
+
+**No. EU hosting can shrink a transfer file. It does not retire GDPR duties, and it does not by itself decide who can be ordered to produce a hosted copy.** This is not legal advice.
+
+[GDPR](https://eur-lex.europa.eu/eli/reg/2016/679/oj) Articles 5, 25, 28, and 32 cover lawful processing, default access, processor contracts, and security. Article 44 allows a third-country transfer only if Chapter V conditions hold.
+
+[18 U.S.C. 2713](https://www.law.cornell.edu/uscode/text/18/2713) reaches records a covered provider holds, inside the United States or abroad. The statute uses possession, custody, or control as the test, not the country of the disk. See the [CLOUD Act article](/blog/us-cloud-act-eu-data-residency-ai-notetakers/) and the [GDPR notetaker guide](/blog/gdpr-compliant-ai-notetaker/).
+
+Jamie documents European storage and processing. Granola and Voibe document US processing. Fellow documents Canada, with US hosting by request. Anarlog's local path can keep meeting content off Fastrepl servers. Optional hosted features are US-hosted, and Fastrepl has no certified EU cloud edition. See the [EU page](/eu/).
+
+## What should a privacy-focused team check before a pilot?
+
+**Run one practice meeting and do not expand the pilot until each row has a named system.** The [security review](/blog/ai-notetaker-security-review/) is the longer questionnaire.
+
+1. **Notice.** Who tells the other people, including late joiners?
+2. **Default audience.** Who can open the note without a share action?
+3. **Private pane.** Can the recorder keep a memo attendees never see?
+4. **Hops.** Which systems receive audio, transcript, summary, and chat?
+5. **Training.** Can customer content improve a model, and can an admin stop that?
+6. **Retention.** How long do audio, transcripts, backups, and support exports last?
+7. **Admin reach.** Can an admin read private notes, or only set policy?
+8. **Share path.** What copy is created when someone shares, and can it be revoked?
+9. **Exit.** Can you export notes and transcripts in a portable form?
+10. **Jurisdiction.** Which legal entity holds each hosted copy?
+
+Score hosted archives on the same ten rows. Capture method is the first filter, not the whole review.
+
+## FAQ
+
+**Is a bot-free notetaker automatically private for a team?** No. Capture method does not decide who can read the note.
+
+**Can notes stay private by default and still be shared with the team?** Yes, if sharing is explicit. Fellow shares scheduled notes with calendar attendees by default.
+
+**Is end-to-end encrypted sync the same as a private team workspace?** No. Sync encryption is about who can read a replica. A team share is about who you invited.
+
+**Can we export and leave?** Check export before the pilot. Granola documents CSV export. Voibe documents copy and PDF. Anarlog can export Markdown from the local record.
+
+Sources checked 1 January 2027: Fellow, Jamie, Granola, and Voibe Work public pages; GDPR; 18 U.S.C. 2713; Anarlog README and docs.
+
+<CtaCard
+  href="/download/"
+  title="Keep the working copy on the laptop, then share only the notes you choose"
+  description="The community client is MIT-licensed. Sessions, notes, and transcripts sit in local SQLite. Recordings are separate local files. Use a local model server or your own provider when on-device speech is unavailable. Turn CloudSync off if a hosted copy is out of scope."
+  cta="Download Anarlog"
+/>
