@@ -998,6 +998,18 @@ fn test_schema_valid_image() {
 }
 
 #[test]
+fn test_schema_valid_image_between_text() {
+    assert_schema_valid("Before ![alt](https://example.com/img.png) after");
+}
+
+#[test]
+fn test_schema_valid_image_in_list_item() {
+    assert_schema_valid(
+        "- ![alt](https://example.com/img.png)\n- Text ![alt](https://example.com/img.png)",
+    );
+}
+
+#[test]
 fn test_schema_valid_inline_formatting() {
     assert_schema_valid("**bold** and *italic* and `code` and ~~strike~~");
 }
@@ -1320,4 +1332,34 @@ fn inline_math_with_newline_break_syntax_does_not_panic() {
             "failed for inline math input {input:?}"
         );
     }
+}
+
+#[test]
+fn images_are_imported_as_blocks() {
+    let input = "Before\n\n![a](https://example.com/a.png)\n\nSee ![b](https://example.com/b.png) here\n\n- ![c](https://example.com/c.png)\n";
+    let json = md_to_tiptap_json(input).unwrap();
+
+    let types: Vec<&str> = json["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| node["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        types,
+        [
+            "paragraph",
+            "image",
+            "paragraph",
+            "image",
+            "paragraph",
+            "bulletList"
+        ]
+    );
+    assert_eq!(json["content"][2]["content"][0]["text"], "See");
+    assert_eq!(json["content"][4]["content"][0]["text"], "here");
+
+    let item = &json["content"][5]["content"][0]["content"];
+    assert_eq!(item[0], serde_json::json!({ "type": "paragraph" }));
+    assert_eq!(item[1]["type"], "image");
 }
