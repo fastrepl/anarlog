@@ -56,13 +56,18 @@ export function HeroSection({
             Take bot-free, open-source meeting notes while keeping sensitive
             conversations secure and under your control.
           </p>
-          <div className="mt-4 flex flex-wrap items-start gap-4">
+          <div className="mt-4 flex flex-wrap items-start gap-x-1.5 gap-y-4 sm:gap-x-4">
             <DownloadButton />
             <a
               href="https://github.com/fastrepl/anarlog"
               target="_blank"
               rel="noopener noreferrer"
-              className={buttonVariants({ variant: "outline", size: "hero" })}
+              className={buttonVariants({
+                variant: "outline",
+                size: "hero",
+                className:
+                  "px-[calc(--spacing(3)-1px)] sm:px-[calc(--spacing(6)-1px)]",
+              })}
             >
               <Icon
                 icon={simpleIconsGithub}
@@ -404,7 +409,7 @@ function DownloadButton() {
             className={buttonVariants({
               size: "hero",
               className:
-                "rounded-r-none pr-2 pl-4 focus-visible:z-10 sm:pr-3 sm:pl-6",
+                "rounded-r-none pr-1.5 pl-3 focus-visible:z-10 sm:pr-3 sm:pl-6",
             })}
           >
             {getPlatformIcon(primaryPlatform, 16)}
@@ -420,7 +425,7 @@ function DownloadButton() {
             className={buttonVariants({
               size: "hero",
               className:
-                "rounded-l-none border-l border-white/15 pr-3 pl-2 focus-visible:z-10 sm:pr-5 sm:pl-3",
+                "rounded-l-none border-l border-white/15 pr-3 pl-2 focus-visible:z-10 sm:pr-6 sm:pl-3",
             })}
           >
             <CaretDown size={16} aria-hidden="true" />
