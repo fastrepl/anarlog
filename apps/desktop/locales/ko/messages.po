@@ -11547,3 +11547,7 @@ msgstr "IT 관리자가 Google Antigravity를 사용 중지했어요."
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "링크"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "요약이 바뀌었어요. 클릭하거나 방향키로 입력 위치를 정해 주세요."

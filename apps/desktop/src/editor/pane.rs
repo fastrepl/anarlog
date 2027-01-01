@@ -8096,6 +8096,18 @@ impl Render for EditorPane {
             .children(menu.map(gpui::deferred))
             .children(mentions.map(gpui::deferred))
             .children(text_menu)
+            .when(
+                !self.read_only
+                    && self.is_place_lost()
+                    && self.focus.is_focused(window)
+                    && window.is_window_active(),
+                |view| {
+                    view.child(crate::application::toasts::hint(
+                        "Summary changed. Click or use the arrow keys to place the cursor.",
+                        cx,
+                    ))
+                },
+            )
             .child(
                 canvas(
                     move |_, _, _| (),

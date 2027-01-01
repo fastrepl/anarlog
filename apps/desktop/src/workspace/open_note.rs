@@ -8292,6 +8292,83 @@ mod tests {
         }
     }
 
+    struct WithToasts(Entity<NoteView>, Entity<crate::application::toasts::Toasts>);
+
+    impl Render for WithToasts {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .relative()
+                .child(self.0.clone())
+                .child(self.1.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn a_summary_that_lost_the_cursor_says_so_until_the_cursor_is_placed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        const HINT: &str = "Summary changed. Click or use the arrow keys to place the cursor.";
+        let (fixture, side) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let other = fixture.note.clone();
+        let runtime = fixture.runtime.clone();
+        let window = side.add_window(|window, cx| {
+            let toasts = crate::application::toasts::window_stack(window.window_handle(), cx);
+            let note = cx.new(|cx| NoteView::new(runtime, window, cx));
+            WithToasts(note, toasts)
+        });
+        let root = window.root(side).unwrap();
+        let (note, toasts) = root.read_with(side, |root, _| (root.0.clone(), root.1.clone()));
+        let mut main = gpui::VisualTestContext::from_window(window.into(), side);
+        let cx = &mut main;
+        note.update(cx, |note, cx| {
+            note.open(fixture.open.summary.id.clone(), cx)
+        });
+        settle_on_lines(&other, "first", &["Body"], side);
+        settle_on_lines(&note, "first", &["Body"], cx);
+        cx.update(|window, _| window.activate_window());
+        let shows = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..3 {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.run_until_parked();
+            }
+            toasts.read_with(cx, |toasts, _| toasts.showing(HINT))
+        };
+        let text = cx.debug_bounds("summary-editor").unwrap().center();
+        cx.simulate_click(text, gpui::Modifiers::none());
+        let change = |lines: &[&str], cx: &mut gpui::VisualTestContext, side: &mut _| {
+            let editor = summary_editor(&other, "first", side);
+            edit_summary(&editor, summary_lines(lines), side);
+            settle_on_lines(&other, "first", lines, side);
+            settle_on_lines(&note, "first", lines, cx);
+        };
+        change(&["Above", "Body"], cx, side);
+        assert!(!shows(cx));
+
+        for key in ["right", "ctrl-end"] {
+            change(&[], cx, side);
+            assert!(shows(cx));
+            let focused = cx.update(|window, cx| window.focused(cx));
+            let editor = note.read_with(cx, |note, _| note.summary_editor_for("first").unwrap());
+            assert_eq!(
+                focused,
+                Some(editor.read_with(cx, |editor, cx| editor.focus_handle(cx)))
+            );
+            cx.simulate_input("lost");
+            assert!(shows(cx));
+            cx.simulate_keystrokes(key);
+            assert!(!shows(cx));
+            change(&["Body"], cx, side);
+            cx.simulate_keystrokes("ctrl-end");
+        }
+
+        change(&[], cx, side);
+        assert!(shows(cx));
+        note.update_in(cx, |note, window, cx| note.open_picker(window, cx));
+        assert!(!shows(cx));
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
     #[gpui::test]
     fn a_failed_summary_removal_closes_find_before_returning(cx: &mut gpui::TestAppContext) {
         let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);

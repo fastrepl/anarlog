@@ -8236,3 +8236,7 @@ msgstr "Code"
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Link"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Summary changed. Click or use the arrow keys to place the cursor."
