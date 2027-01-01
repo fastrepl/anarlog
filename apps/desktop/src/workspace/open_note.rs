@@ -8331,7 +8331,11 @@ mod tests {
         }
         assert_eq!(stored(), saved);
 
-        cx.simulate_keystrokes("end enter");
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-down enter"
+        } else {
+            "end enter"
+        });
         cx.simulate_input("Q");
         settle_on_lines(&note, "first", &["Q"], cx);
         settle_on_lines(&other, "first", &["Q"], side);
@@ -8368,7 +8372,11 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         const HINT: &str = "Summary changed. Click or use the arrow keys to place the cursor.";
-        const TITLE_HINT: &str = "Summary changed. Press End, then Enter to write below the title.";
+        const TITLE_HINT: &str = if cfg!(target_os = "macos") {
+            "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+        } else {
+            "Summary changed. Press End, then Enter to write below the title."
+        };
         let (fixture, side) = summary_fixture(cx, "Standup", &["first", "second"]);
         let other = fixture.note.clone();
         let runtime = fixture.runtime.clone();

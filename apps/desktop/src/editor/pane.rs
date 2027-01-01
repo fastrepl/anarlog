@@ -64,8 +64,11 @@ const NOT_LOADED_TITLE: &str = "This text couldn't be opened.";
 const NOT_LOADED_DETAIL: &str = "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file.";
 const REMOTELY_DELETED_MESSAGE: &str =
     "This document was removed remotely; local content retained.";
-const ONLY_TITLE_LEFT_MESSAGE: &str =
-    "Summary changed. Press End, then Enter to write below the title.";
+const ONLY_TITLE_LEFT_MESSAGE: &str = if cfg!(target_os = "macos") {
+    "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+} else {
+    "Summary changed. Press End, then Enter to write below the title."
+};
 const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your draft and composition are retained; resolve before saving.";
 const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
 const WATCH_STOPPED_MESSAGE: &str =

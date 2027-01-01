@@ -8244,3 +8244,7 @@ msgstr "Summary changed. Click or use the arrow keys to place the cursor."
 #: src/editor/pane.rs
 msgid "Summary changed. Press End, then Enter to write below the title."
 msgstr "Summary changed. Press End, then Enter to write below the title."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Summary changed. Press Command+Down Arrow, then Return to write below the title."
