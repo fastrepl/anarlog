@@ -775,7 +775,7 @@ impl CommentAnchorHistory {
         held: &[ResolvedCommentAnchor],
         anchors: &mut Vec<ResolvedCommentAnchor>,
         recalled: bool,
-    ) {
+    ) -> bool {
         if recalled && let Some(index) = self.position(&Arc::downgrade(new)) {
             let version = &self.versions[index];
             self.split
@@ -790,12 +790,15 @@ impl CommentAnchorHistory {
         let shown = comment_ids(anchors);
         self.split
             .retain(|quote| !shown.contains(&quote.comment_id));
+        let split = self.split_comments();
         let mut lost = held
             .iter()
-            .filter(|anchor| !shown.contains(&anchor.comment_id))
+            .filter(|anchor| {
+                !shown.contains(&anchor.comment_id) && !split.contains(&anchor.comment_id)
+            })
             .peekable();
-        if self.split.is_empty() && lost.peek().is_none() {
-            return;
+        if split.is_empty() && lost.peek().is_none() {
+            return false;
         }
         let rows = textblocks(&new.children);
         let places = rows.iter().enumerate();
@@ -834,6 +837,7 @@ impl CommentAnchorHistory {
                 (moved && whole(&quote).is_none()).then_some(quote)
             }));
         }
+        self.split_comments() != split
     }
 
     pub fn remember(&mut self, root: &NodeRef, anchors: &[ResolvedCommentAnchor]) {
@@ -1220,7 +1224,8 @@ fn follow_kept_rows(
         };
         let whole = from < to
             && within(&to_new[first..last], new_first..new_last)
-            && within(&to_old[new_first..new_last], first..last);
+            && within(&to_old[new_first..new_last], first..last)
+            && to_new[first..last].iter().flatten().is_sorted();
         Some(whole.then(|| {
             let mut rows = new_rows.iter().enumerate().take(new_last).skip(new_first);
             (from, to, !rows.any(has_new_text))

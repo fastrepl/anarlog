@@ -2035,9 +2035,16 @@ mod tests {
             ("secondary-z", vec![]),
             ("secondary-z", whole.clone()),
             ("secondary-shift-z", vec![]),
+            ("alt-down", whole.clone()),
+            ("alt-up", vec![]),
         ]) {
             cx.simulate_keystrokes(keys);
             assert_eq!(highlighted(cx), expected, "after {keys}");
+            assert_eq!(
+                controller.read_with(cx, |controller, _| controller.resolved_ids.len()),
+                expected.len(),
+                "comment card after {keys}"
+            );
             controller.update(cx, |controller, cx| {
                 controller.update_access(true, true, Some(revision), cx)
             });
@@ -2051,6 +2058,71 @@ mod tests {
             controller.update_access(true, true, Some(20), cx)
         });
         assert_eq!(highlighted(cx), whole, "after another version was loaded");
+
+        drop(controller);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_comment_is_hidden_while_lines_inside_it_are_out_of_order(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("comment_move_order.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let rows = ["one", "two", "three", "four", "end"]
+            .map(|text| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]}));
+        let document =
+            Document::parse(json!({"type": "doc", "content": rows}).to_string().into()).unwrap();
+        let comments = [(COMMENT_1, 1, 22), (COMMENT_2, 6, 9)].map(|(id, from, to)| ShareComment {
+            comment_id: id.into(),
+            is_author: true,
+            snapshot_content_revision: 1,
+            body: "Why two?".into(),
+            anchor: capture_comment_anchor(&document, from, to),
+            created_at: "2026-07-21T10:00:00Z".into(),
+        });
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            let return_focus = cx.focus_handle();
+            EditorPane::external(context, document, false, return_focus, window, cx)
+        });
+        let controller =
+            cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(1), cx));
+        controller.update(cx, |controller, cx| {
+            controller.comments = comments.into();
+            controller.attach_editor(&editor, cx);
+        });
+        editor.update_in(cx, |editor, window, cx| editor.focus_at_start(window, cx));
+        cx.run_until_parked();
+
+        let highlighted = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                let anchors = editor.comment_anchors().iter();
+                anchors
+                    .map(|anchor| (anchor.comment_id.to_string(), anchor.from, anchor.to))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let ordered = vec![(COMMENT_1.to_owned(), 1, 22), (COMMENT_2.to_owned(), 6, 9)];
+        let swapped = vec![(COMMENT_2.to_owned(), 13, 16)];
+        for (revision, (keys, expected)) in (2..).zip([
+            ("down alt-down", &swapped),
+            ("secondary-z", &ordered),
+            ("secondary-shift-z", &swapped),
+            ("alt-up", &ordered),
+        ]) {
+            cx.simulate_keystrokes(keys);
+            assert_eq!(&highlighted(cx), expected, "after {keys}");
+            controller.update(cx, |controller, cx| {
+                controller.update_access(true, true, Some(revision), cx)
+            });
+            assert_eq!(&highlighted(cx), expected, "after saving {keys}");
+        }
 
         drop(controller);
         block_on(runtime.shutdown()).unwrap();

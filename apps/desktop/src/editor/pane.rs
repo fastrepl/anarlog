@@ -3612,13 +3612,16 @@ impl EditorPane {
                     }
                     anchors
                 };
-                self.comment_history.follow_split_comments(
+                let split_changed = self.comment_history.follow_split_comments(
                     root,
                     new,
                     &self.comment_anchors,
                     &mut anchors,
                     returned,
                 );
+                if split_changed && !returned {
+                    cx.emit(EditorCommentEvent::AnchorsRecalled(0..0));
+                }
                 self.comment_history.sort(&mut anchors);
                 self.comment_history.remember(new, &anchors);
                 self.comment_anchors = anchors;
