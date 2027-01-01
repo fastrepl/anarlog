@@ -206,6 +206,7 @@ impl RenameState {
 pub struct NoteView {
     runtime: RuntimeHandle,
     title: Entity<TextInput>,
+    typing_title: bool,
     current: Option<Arc<OpenSession>>,
     content: Option<AnyView>,
     message: String,
@@ -306,6 +307,7 @@ struct LiveHover {
 struct SummaryEditor {
     editor: Entity<EditorPane>,
     heading: Option<String>,
+    retitled: bool,
     applied_save_seq: u64,
     conflict: bool,
     _subscriptions: [Subscription; 3],
@@ -339,6 +341,7 @@ impl EventEmitter<NoteEvent> for NoteView {}
 #[derive(Default)]
 struct Details {
     metadata: meeting_info::Metadata,
+    title: Option<Arc<str>>,
     folder_path: Arc<str>,
     folder_id: Option<Arc<str>>,
     memo: (String, String),
@@ -783,6 +786,8 @@ impl NoteView {
                     if let Some(session_id) = this.current.as_ref().map(|s| s.summary.id.clone()) {
                         EditorRevisions::record_title_edit(&session_id, cx);
                     }
+                    this.typing_title |=
+                        this.has_unsaved_title(cx) || this.title.read(cx).buffer.marked.is_some();
                 }
             }
             cx.notify();
@@ -909,6 +914,7 @@ impl NoteView {
         Self {
             runtime,
             title,
+            typing_title: false,
             current: None,
             content: None,
             message: "Select a note from your local library.".into(),
@@ -1721,7 +1727,11 @@ impl NoteView {
     fn leave_title(&mut self, cx: &mut Context<Self>) {
         if self.summary_locks.is_empty() && !self.versions.is_restoring_title() {
             self.rename(cx);
-            self.reopen_retitled_summaries(cx);
+            self.typing_title = false;
+            if self.newer_session.is_some() && !self.has_unsaved_title(cx) {
+                self.restore_title(cx);
+            }
+            self.reopen_retitled_summaries(false, cx);
         }
     }
 
@@ -1769,19 +1779,51 @@ impl NoteView {
         true
     }
 
-    fn reopen_retitled_summaries(&mut self, cx: &mut Context<Self>) {
+    fn reopen_retitled_summaries(&mut self, renamed_elsewhere: bool, cx: &mut Context<Self>) {
         let title = self.title.read(cx).buffer.text.trim().to_owned();
         self.summary_editors.retain(|_, summary| {
-            summary.heading.as_deref() == Some(title.as_str()) || summary.editor.read(cx).is_dirty()
+            if summary
+                .editor
+                .update(cx, |editor, cx| editor.follow_title(&title, cx))
+            {
+                summary.heading = Some(title.clone());
+            }
+            let keeps_first_line =
+                renamed_elsewhere || summary.editor.read(cx).has_title_below_first_line();
+            if keeps_first_line
+                && summary.heading.as_ref().is_some_and(|first| {
+                    summary
+                        .editor
+                        .update(cx, |editor, _| editor.keep_first_line(first, &title))
+                })
+            {
+                summary.retitled = false;
+                return true;
+            }
+            let editor = summary.editor.read(cx);
+            let dirty = editor.is_dirty();
+            let loading = editor.is_loading();
+            let current = summary.heading.as_deref() == Some(title.as_str())
+                || !dirty
+                    && editor.awaits_attachment()
+                    && (renamed_elsewhere || editor.has_title(&title));
+            if current {
+                summary
+                    .editor
+                    .update(cx, |editor, _| editor.set_title(&title));
+            }
+            summary.retitled = keeps_first_line && loading && !current;
+            current || dirty || summary.retitled
         });
     }
 
     fn show_saved_title(&mut self, cx: &mut Context<Self>) {
+        self.typing_title = false;
         if let Some(session) = &self.current {
             self.title.update(cx, |title, cx| {
                 title.set_text(session.summary.title.to_string(), cx)
             });
-            self.reopen_retitled_summaries(cx);
+            self.reopen_retitled_summaries(true, cx);
         }
     }
 
@@ -2002,6 +2044,7 @@ impl NoteView {
 
     pub fn show(&mut self, session: OpenSession, cx: &mut Context<Self>) {
         self.reset_title_lifecycle(|| Err(desktop_runtime::ServiceError::Cancelled));
+        self.typing_title = false;
         self.cancel_open();
         self.find.update(cx, |find, cx| find.close(cx));
         self.content = None;
@@ -2076,6 +2119,7 @@ impl NoteView {
         let resume = self.details_resume.clone();
         let query = format!(
             "SELECT s.*,
+               (SELECT title FROM sessions WHERE id = s.id) AS title,
                (SELECT f.id FROM folders f WHERE f.path = s.folder_path AND f.deleted_at IS NULL
                  LIMIT 1) AS folder_id,
                EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = s.id AND t.deleted_at IS NULL
@@ -2207,6 +2251,7 @@ impl NoteView {
         self.details_notice &= !following;
         if let Some(row) = row {
             self.apply_details(row, cx);
+            self.follow_stored_title(cx);
             self.attach_share_comments_to_summary(cx);
         }
         cx.notify();
@@ -2271,6 +2316,7 @@ impl NoteView {
             .collect();
         self.details = Details {
             metadata: meeting_info::Metadata::from_row(row),
+            title: row["title"].as_str().map(Into::into),
             folder_id: row["folder_id"].as_str().map(Into::into),
             folder_path,
             memo: (
@@ -2433,11 +2479,22 @@ impl NoteView {
             }
             summary.applied_save_seq = save_seq;
             let heading = first_line_title(&snapshot.body);
+            let current = self.current.as_ref().map(|session| &session.summary.title);
             if summary.heading != heading {
                 summary.heading = heading.clone();
                 if let Some(title) = heading {
+                    summary.editor.update(cx, |editor, _| {
+                        editor.set_title(&title);
+                        if current.is_some_and(|current| current.as_ref() != title) {
+                            editor.forget_replaced_titles();
+                        }
+                    });
                     next_title = Some((title, snapshot.id));
                 }
+            } else if let (Some(first), Some(title)) = (heading, current) {
+                summary
+                    .editor
+                    .update(cx, |editor, _| editor.keep_first_line(&first, title));
             }
         }
         if let Some((title, source)) = next_title
@@ -2449,7 +2506,7 @@ impl NoteView {
         {
             EditorRevisions::record_title_edit(&session_id, cx);
             self.title.update(cx, |input, cx| input.set_text(title, cx));
-            self.reopen_retitled_summaries(cx);
+            self.reopen_retitled_summaries(false, cx);
             self.rename_from(Some(source), cx);
         }
     }
@@ -2631,6 +2688,8 @@ impl NoteView {
                         let updated = Arc::new(session);
                         this.current = Some(updated.clone());
                         this.newer_session = None;
+                        this.typing_title = this.has_unsaved_title(cx)
+                            || this.title.read(cx).buffer.marked.is_some();
                         cx.emit(NoteEvent::TitleUpdated(updated));
                         this.message.clear();
                         this.retry_deferred_share_reconciliation(&session_id, cx);
@@ -2854,10 +2913,26 @@ impl NoteView {
     }
 
     fn settle_named_refresh(&mut self, cx: &mut Context<Self>) {
-        if !self.is_busy()
-            && let Some(named_title) = self.named_refresh.take()
-        {
-            self.refresh_session(Some(named_title), cx);
+        if self.is_busy() {
+            return;
+        }
+        match self.named_refresh.take() {
+            Some(named_title) => self.refresh_session(Some(named_title), cx),
+            None => self.follow_stored_title(cx),
+        }
+    }
+
+    fn follow_stored_title(&mut self, cx: &mut Context<Self>) {
+        let (Some(session), Some(stored)) = (&self.current, &self.details.title) else {
+            return;
+        };
+        if self.is_busy() {
+            return;
+        }
+        if session.summary.title == *stored {
+            self.newer_session = None;
+        } else {
+            self.refresh_session(None, cx);
         }
     }
 
@@ -2865,6 +2940,7 @@ impl NoteView {
         let Some(id) = self.session_id().cloned() else {
             return;
         };
+        let generation = self.rename_generation;
         let reply = self
             .runtime
             .open_session(id.clone(), CancellationToken::new());
@@ -2876,10 +2952,11 @@ impl NoteView {
                 if this.session_id() != Some(&id) {
                     return;
                 }
-                if this.is_busy() {
+                if this.is_busy() || this.rename_generation != generation {
                     if named_title.is_some() {
                         this.named_refresh = named_title;
                     }
+                    this.settle_named_refresh(cx);
                     return;
                 }
                 let generated = named_title.as_deref() == Some(session.summary.title.as_ref());
@@ -2891,20 +2968,24 @@ impl NoteView {
                 let stored = session.summary.title.clone();
                 if previous.as_ref() != Some(&stored) {
                     let input = this.title.read(cx).buffer.text.clone();
-                    let draft = input != *stored && previous.as_deref() != Some(input.as_str());
+                    let draft = input != *stored
+                        && (this.typing_title || previous.as_deref() != Some(input.as_str()));
                     if draft && !generated {
                         this.newer_session =
                             this.current.clone().map(|base| (base, Arc::new(session)));
                         return;
                     }
-                    if input != *stored && !draft {
-                        this.title
-                            .update(cx, |title, cx| title.set_text(stored.to_string(), cx));
+                    if !draft {
+                        if input != *stored {
+                            this.title
+                                .update(cx, |title, cx| title.set_text(stored.to_string(), cx));
+                        }
+                        this.reopen_retitled_summaries(true, cx);
                     }
                     let session = Arc::new(session);
                     this.current = Some(session.clone());
                     cx.emit(NoteEvent::TitleUpdated(session));
-                    if draft && this.rename_state.is_failed() {
+                    if this.rename_state.is_failed() {
                         this.rename(cx);
                     }
                 } else {
@@ -3645,7 +3726,9 @@ impl NoteView {
         let editor = match self.summary_editors.get(&document.id) {
             Some(summary)
                 if summary.editor.read(cx).is_dirty()
-                    || summary.editor.read(cx).init.document.updated_at >= document.updated_at =>
+                    || !summary.retitled
+                        && summary.editor.read(cx).init.document.updated_at
+                            >= document.updated_at =>
             {
                 summary.editor.clone()
             }
@@ -3697,6 +3780,12 @@ impl NoteView {
             document: document.clone(),
             return_focus: self.title.focus_handle(cx),
         };
+        let keeps_first_line = self
+            .summary_editors
+            .get(&document.id)
+            .is_some_and(|summary| {
+                summary.retitled || summary.editor.read(cx).has_title_below_first_line()
+            });
         let runtime = self.runtime.clone();
         let attachments = self
             .memo()
@@ -3704,7 +3793,12 @@ impl NoteView {
         let summary_locks = self.summary_locks;
         let header = self.note_header(true, cx);
         let editor = cx.new(|cx| {
-            let mut editor = EditorPane::titled(
+            let open = if keeps_first_line {
+                EditorPane::titled_below_first_line
+            } else {
+                EditorPane::titled
+            };
+            let mut editor = open(
                 LaneContext { runtime },
                 init,
                 title.clone().into(),
@@ -3733,10 +3827,23 @@ impl NoteView {
             cx.observe(&editor, {
                 let id = id.clone();
                 move |this, editor, cx| {
-                    let conflict = editor.read(cx).save_conflict();
-                    if let Some(summary) = this.summary_editors.get_mut(&id)
-                        && (summary.conflict != conflict || editor.read(cx).load_failed())
+                    let Some(summary) = this.summary_editors.get_mut(&id) else {
+                        return;
+                    };
+                    let editor = editor.read(cx);
+                    let applied = || {
+                        editor
+                            .saved_snapshot()
+                            .is_none_or(|(saved, _)| saved <= summary.applied_save_seq)
+                    };
+                    if let Some(first) = editor
+                        .replaced_title()
+                        .or_else(|| editor.saved_first_line().filter(|_| applied()))
                     {
+                        summary.heading = Some(first);
+                    }
+                    let conflict = editor.save_conflict();
+                    if summary.conflict != conflict || editor.load_failed() {
                         summary.conflict = conflict;
                         cx.notify();
                     }
@@ -3752,6 +3859,7 @@ impl NoteView {
             SummaryEditor {
                 editor: editor.clone(),
                 heading,
+                retitled: false,
                 applied_save_seq: 0,
                 conflict: false,
                 _subscriptions: subscriptions,
@@ -5184,8 +5292,19 @@ impl Render for NoteView {
             .iter()
             .any(|action| action.is_focused(window))
         {
-            self.title
-                .update(cx, |title, cx| title.focus_at_end(window, cx));
+            let summary = self
+                .shown_summary()
+                .filter(|_| !self.title.focus_handle(cx).is_rendered(window))
+                .and_then(|id| self.shown_editor(&NoteTab::Summary(id)));
+            match summary {
+                Some(editor) => {
+                    editor.update(cx, |editor, cx| editor.focus_at_start(window, cx));
+                }
+                None => {
+                    self.title
+                        .update(cx, |title, cx| title.focus_at_end(window, cx));
+                }
+            }
         }
         let summary = self.current.as_ref().map(|session| &session.summary);
         if let Some(gate) = super::note_lock::gate(summary, window, cx) {
@@ -5353,7 +5472,7 @@ impl Render for NoteView {
                 if event.keystroke.key == "escape"
                     && this.title.focus_handle(cx).is_focused(window)
                     && this.title.read(cx).buffer.marked.is_none()
-                    && this.has_unsaved_title(cx)
+                    && (this.has_unsaved_title(cx) || this.newer_session.is_some())
                 {
                     this.restore_title(cx);
                     cx.stop_propagation();
@@ -8961,6 +9080,1241 @@ mod tests {
             first_line_title(&stored_body(&fixture.runtime, "summary")).as_deref(),
             Some("New")
         );
+    }
+
+    fn retitle_elsewhere(runtime: &RuntimeHandle, base: &str, title: &str) {
+        let session = execute(
+            runtime,
+            "SELECT id FROM sessions WHERE title = ?",
+            vec![json!(base)],
+        )[0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let open = futures::executor::block_on(
+            runtime
+                .open_session(SessionId(session.into()), CancellationToken::new())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        futures::executor::block_on(
+            runtime
+                .rename_session(RenameSession {
+                    base: open.summary,
+                    title: title.into(),
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+    }
+
+    #[gpui::test]
+    fn a_title_saved_elsewhere_replaces_the_shown_title_and_summary_heading(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        retitle_elsewhere(&runtime, "Old", "Theirs");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                note.title.read(cx).buffer.text == "Theirs"
+                    && !note.has_unsaved_title(cx)
+                    && note.summary_editors.values().any(|summary| {
+                        summary.heading.as_deref() == Some("Theirs")
+                            && summary.editor.read(cx).is_loaded()
+                    })
+            })
+        });
+        let editor = summary_editor(&note, "summary", cx);
+        let shown = editor
+            .read_with(cx, |editor, _| editor.document_body())
+            .unwrap();
+        edit_summary(&editor, shown.replace("Body", "Body edited"), cx);
+        settle(cx, |cx| {
+            stored_body(&runtime, "summary").contains("edited")
+                && !editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+        let body: Value = serde_json::from_str(&stored_body(&runtime, "summary")).unwrap();
+        assert_eq!(body["content"].as_array().unwrap().len(), 2, "{body}");
+        assert_eq!(
+            first_line_title(&body.to_string()).as_deref(),
+            Some("Theirs")
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_summary_edited_before_a_new_title_arrives_keeps_one_heading(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            summary_editor(&note, "summary", cx)
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap_or_default()
+        };
+        let headings = |body: &str| {
+            serde_json::from_str::<Value>(body).unwrap_or_default()["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|block| block["type"] == "heading")
+                .map(|block| block["content"][0]["text"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let store = |body: &str| {
+            execute(
+                &runtime,
+                "UPDATE session_documents
+                 SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = 'summary'",
+                vec![json!(body)],
+            );
+        };
+        for (old, new, edit, typed_here) in [
+            ("Old", "Newer", " one", false),
+            ("Newer", "Newest", " two", false),
+            ("Newest", "Latest", " three", true),
+        ] {
+            settle(cx, |cx| headings(&shown(cx)) == [old]);
+            let body = stored_body(&runtime, "summary").replace(old, new);
+            store(&body);
+            settle(cx, |cx| headings(&shown(cx)) == [old, new]);
+            let editor = summary_editor(&note, "summary", cx);
+            editor.update(cx, |editor, cx| editor.append_for_test(edit, cx));
+            if typed_here {
+                note.update(cx, |note, cx| note.edit_title_draft(new.into(), cx));
+            }
+            retitle_elsewhere(&runtime, old, new);
+            settle(cx, |cx| {
+                stored_body(&runtime, "summary").contains(edit)
+                    && !editor.read_with(cx, |editor, _| editor.is_dirty())
+            });
+            assert_eq!(headings(&stored_body(&runtime, "summary")), [new]);
+            assert_eq!(headings(&shown(cx)), [new]);
+            assert_eq!(summary_editor(&note, "summary", cx), editor);
+        }
+        assert_eq!(
+            execute(&runtime, "SELECT title FROM sessions", vec![])[0]["title"],
+            "Latest"
+        );
+
+        let editor = summary_editor(&note, "summary", cx);
+        edit_summary(&editor, shown(cx).replace("Latest", "Ours"), cx);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current.as_ref().unwrap().summary.title.as_ref() == "Ours"
+            })
+        });
+        let body = stored_body(&runtime, "summary").replace("Body", "Their body");
+        editor.update_in(cx, |editor, window, cx| {
+            let mut theirs = editor.init.document.clone();
+            theirs.body = body.into();
+            theirs.updated_at = "9999-01-01T00:00:00.000Z".into();
+            theirs.observed_seq = None;
+            window.blur(cx);
+            editor.apply_external_revision(theirs, window, cx);
+        });
+        settle(cx, |cx| shown(cx).contains("Their body"));
+        assert_eq!(headings(&shown(cx)), ["Ours"]);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn unfinished_input_in_an_edited_summary_never_brings_the_old_title_back(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                note.summary_editors
+                    .values()
+                    .any(|summary| summary.editor.read(cx).is_loaded())
+            })
+        });
+        execute(
+            &runtime,
+            "UPDATE session_documents
+             SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = 'summary'",
+            vec![json!(
+                stored_body(&runtime, "summary").replace("Old", "New")
+            )],
+        );
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            summary_editor(&note, "summary", cx)
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap_or_default()
+        };
+        settle(cx, |cx| {
+            shown(cx).contains("Old") && shown(cx).contains("New")
+        });
+        let editor = summary_editor(&note, "summary", cx);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.append_for_test(" edited", cx);
+            gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                editor, None, "日本", None, window, cx,
+            );
+        });
+        retitle_elsewhere(&runtime, "Old", "New");
+        settle(cx, |_| stored_body(&runtime, "summary").contains("edited"));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                !note.is_busy() && note.current.as_ref().unwrap().summary.title.as_ref() == "New"
+            })
+        });
+        let body = stored_body(&runtime, "summary");
+        assert_eq!(first_line_title(&body).as_deref(), Some("New"), "{body}");
+        assert!(!body.contains("日本"));
+        editor.update_in(cx, |editor, window, cx| {
+            gpui::EntityInputHandler::replace_text_in_range(editor, None, "日本語", window, cx);
+        });
+        settle(cx, |_| stored_body(&runtime, "summary").contains("日本語"));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                !note.is_busy() && !note.has_unsaved_title(cx)
+            })
+        });
+        let body = stored_body(&runtime, "summary");
+        assert_eq!(first_line_title(&body).as_deref(), Some("New"), "{body}");
+        assert!(!body.contains("Old"), "{body}");
+        assert_eq!(
+            execute(&runtime, "SELECT title FROM sessions", vec![])[0]["title"],
+            "New"
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_old_title_typed_above_the_new_one_is_never_removed(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            summary_editor(&note, "summary", cx)
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap_or_default()
+        };
+        settle(cx, |cx| shown(cx).contains("Body"));
+        let body = stored_body(&runtime, "summary").replace("Old", "New");
+        execute(
+            &runtime,
+            "UPDATE session_documents
+             SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = 'summary'",
+            vec![json!(body)],
+        );
+        settle(cx, |cx| {
+            shown(cx).contains("Old") && shown(cx).contains("New")
+        });
+        let editor = summary_editor(&note, "summary", cx);
+        let typed = shown(cx).replace("Body", "Body edited");
+        editor.update(cx, |editor, cx| editor.replace_content(&typed, cx));
+        retitle_elsewhere(&runtime, "Old", "New");
+        settle(cx, |cx| {
+            stored_body(&runtime, "summary").contains("edited")
+                && note.read_with(cx, |note, _| {
+                    !note.is_busy()
+                        && note.current.as_ref().unwrap().summary.title.as_ref() == "New"
+                })
+        });
+        let kept = |body: &str| body.contains("Old") && body.contains("New");
+        assert!(kept(&stored_body(&runtime, "summary")));
+        assert!(kept(
+            &editor
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap()
+        ));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_added_title_goes_when_the_title_field_is_left_and_comments_stay_in_place(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::editor::comment_anchors::ResolvedCommentAnchor;
+
+        let (fixture, cx) = summary_fixture(cx, "Old", &["clean", "edited"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let shown = |id: &'static str, cx: &mut gpui::VisualTestContext| {
+            summary_editor(&note, id, cx)
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap_or_default()
+        };
+        for id in ["clean", "edited"] {
+            note.update(cx, |note, cx| {
+                note.select_tab(NoteTab::Summary(id.into()), cx)
+            });
+            settle(cx, |cx| shown(id, cx).contains("Body"));
+            execute(
+                &runtime,
+                "UPDATE session_documents
+                 SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = ?",
+                vec![json!(summary_body("New", "Body")), json!(id)],
+            );
+            settle(cx, |cx| {
+                shown(id, cx).contains("Old") && shown(id, cx).contains("New")
+            });
+        }
+        let clean = summary_editor(&note, "clean", cx);
+        let anchor = |from, to| ResolvedCommentAnchor {
+            comment_id: "comment".into(),
+            from,
+            to,
+        };
+        clean.update(cx, |editor, cx| {
+            editor.set_comment_anchors(vec![anchor(11, 15)], cx)
+        });
+        let edited = summary_editor(&note, "edited", cx);
+        execute(
+            &runtime,
+            "CREATE TRIGGER refuse_save BEFORE UPDATE OF body ON session_documents
+             BEGIN SELECT RAISE(ABORT, 'busy'); END",
+            vec![],
+        );
+        edited.update(cx, |editor, cx| editor.append_for_test(" edited", cx));
+        note.update(cx, |note, cx| note.edit_title_draft("Local".into(), cx));
+        retitle_elsewhere(&runtime, "Old", "New");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.newer_session.is_some())
+        });
+        note.update(cx, |note, cx| note.restore_title(cx));
+        assert!(!shown("edited", cx).contains("Old"));
+        assert!(!shown("clean", cx).contains("Old"));
+        assert_eq!(summary_editor(&note, "clean", cx), clean);
+        clean.read_with(cx, |editor, _| {
+            assert_eq!(editor.comment_anchors(), [anchor(6, 10)])
+        });
+        execute(&runtime, "DROP TRIGGER refuse_save", vec![]);
+        edited.update(cx, |editor, cx| editor.append_for_test("!", cx));
+        settle(cx, |cx| {
+            stored_body(&runtime, "edited").contains("edited!")
+                && !edited.read_with(cx, |editor, _| editor.is_dirty())
+        });
+        assert!(!stored_body(&runtime, "edited").contains("Old"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_file_still_importing_is_never_misplaced_or_lost_by_a_title_saved_elsewhere(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let blocks = |cx: &mut gpui::VisualTestContext| {
+            let body = summary_editor(&note, "summary", cx)
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap_or_default();
+            serde_json::from_str::<Value>(&body).unwrap_or_default()["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|block| match block["content"][0]["text"].as_str() {
+                    Some(text) => text.to_owned(),
+                    None => block["type"].as_str().unwrap().to_owned(),
+                })
+                .collect::<Vec<_>>()
+        };
+        settle(cx, |cx| blocks(cx) == ["Old", "Body"]);
+        let mut body: Value = serde_json::from_str(&summary_body("New", "One")).unwrap();
+        body["content"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type": "paragraph", "content": [{"type": "text", "text": "Two"}]}));
+        execute(
+            &runtime,
+            "UPDATE session_documents
+             SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = 'summary'",
+            vec![json!(body.to_string())],
+        );
+        settle(cx, |cx| blocks(cx) == ["Old", "New", "One", "Two"]);
+        let editor = summary_editor(&note, "summary", cx);
+        let file = fixture._directory.path().join("photo.png");
+        std::fs::write(&file, b"\x89PNG\r\n\x1a\n").unwrap();
+        let vault = fixture._directory.path().join("vault");
+        let hold = || {
+            let (release, held) = futures::channel::oneshot::channel::<()>();
+            let reply = runtime
+                .submit(move |_| async move {
+                    let _ = held.await;
+                    Ok(())
+                })
+                .unwrap();
+            (release, reply)
+        };
+
+        let (release, reply) = hold();
+        editor.update_in(cx, |editor, window, cx| {
+            editor.configure_attachments(vault, cx);
+            editor.drop_file_for_test(file.clone(), Some(10), window, cx);
+            assert!(editor.follow_title("New", cx));
+        });
+        release.send(()).unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| !editor.is_attachment_importing())
+        });
+        assert_eq!(blocks(cx), ["New", "One", "Two"]);
+        editor.read_with(cx, |editor, _| assert!(editor.awaits_attachment()));
+
+        execute(&runtime, "UPDATE sessions SET title = 'Third'", vec![]);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| note.title.read(cx).buffer.text == "Third")
+        });
+        assert_eq!(summary_editor(&note, "summary", cx), editor);
+        editor.update(cx, |editor, cx| editor.insert_pending_attachment(cx));
+        assert_eq!(
+            blocks(cx).iter().filter(|block| *block == "image").count(),
+            1
+        );
+
+        settle(cx, |cx| {
+            stored_body(&runtime, "summary").contains("image")
+                && !editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+        editor.update_in(cx, |editor, window, cx| {
+            editor.drop_file_for_test(file.clone(), None, window, cx);
+        });
+        settle(cx, |cx| {
+            blocks(cx).iter().filter(|block| *block == "image").count() == 2
+        });
+        assert!(file.exists());
+        settle(cx, |cx| {
+            !editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_summary_kept_for_a_file_uses_the_title_the_note_ends_with(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary", "other"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            summary_editor(&note, "summary", cx)
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap_or_default()
+        };
+        let store = |text: &str| {
+            execute(
+                &runtime,
+                "UPDATE session_documents
+                 SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = 'summary'",
+                vec![json!(summary_body("New", text))],
+            )
+        };
+        let retitle = |title: &str, cx: &mut gpui::VisualTestContext| {
+            execute(
+                &runtime,
+                "UPDATE sessions SET title = ?",
+                vec![json!(title)],
+            );
+            settle(cx, |cx| {
+                note.read_with(cx, |note, cx| note.title.read(cx).buffer.text == title)
+            });
+        };
+        settle(cx, |cx| shown(cx).contains("Body"));
+        store("Body");
+        settle(cx, |cx| {
+            shown(cx).contains("Old") && shown(cx).contains("New")
+        });
+        let editor = summary_editor(&note, "summary", cx);
+        let file = fixture._directory.path().join("photo.png");
+        std::fs::write(&file, b"\x89PNG\r\n\x1a\n").unwrap();
+        let vault = fixture._directory.path().join("vault");
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let reply = runtime
+            .submit(move |_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        editor.update_in(cx, |editor, window, cx| {
+            editor.configure_attachments(vault, cx);
+            editor.drop_file_for_test(file, Some(10), window, cx);
+            assert!(editor.follow_title("New", cx));
+        });
+        release.send(()).unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| !editor.is_attachment_importing())
+        });
+
+        retitle("New", cx);
+        note.update(cx, |note, cx| note.leave_title(cx));
+        assert_eq!(summary_editor(&note, "summary", cx), editor);
+        editor.read_with(cx, |editor, _| assert!(editor.awaits_attachment()));
+
+        retitle("Old", cx);
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("other".into()), cx)
+        });
+        store("Changed");
+        settle(cx, |cx| shown(cx).contains("Changed"));
+        assert_eq!(summary_editor(&note, "summary", cx), editor);
+        assert!(shown(cx).contains("Old"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn redoing_a_pasted_title_keeps_a_later_rename_but_editing_it_renames(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for (typed, redone) in [("Old", "New"), ("Mine", "Mine")] {
+            let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+            let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+            let shown = |cx: &mut gpui::VisualTestContext| {
+                summary_editor(&note, "summary", cx)
+                    .read_with(cx, |editor, _| editor.document_body())
+                    .unwrap_or_default()
+            };
+            let saved = |title: &str, body: &str, cx: &mut gpui::VisualTestContext| {
+                settle(cx, |cx| {
+                    stored_body(&runtime, "summary").contains(body)
+                        && note.read_with(cx, |note, cx| {
+                            !note.is_busy() && !note.has_unsaved_summary(cx)
+                        })
+                });
+                assert_eq!(
+                    execute(&runtime, "SELECT title FROM sessions", vec![])[0]["title"],
+                    title
+                );
+            };
+            settle(cx, |cx| shown(cx).contains("Body"));
+            execute(
+                &runtime,
+                "UPDATE session_documents
+                 SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = 'summary'",
+                vec![json!(summary_body("New", "Body"))],
+            );
+            settle(cx, |cx| {
+                shown(cx).contains("Old") && shown(cx).contains("New")
+            });
+            let editor = summary_editor(&note, "summary", cx);
+            editor.update(cx, |editor, cx| {
+                editor.replace_for_test(1..4, typed, cx);
+                assert!(editor.undo_for_test(cx));
+            });
+            execute(&runtime, "UPDATE sessions SET title = 'New'", vec![]);
+            settle(cx, |cx| !shown(cx).contains("Old"));
+            assert_eq!(summary_editor(&note, "summary", cx), editor);
+
+            editor.update(cx, |editor, cx| editor.redo_for_test(cx));
+            saved(redone, typed, cx);
+            assert!(shown(cx).contains(typed));
+            if typed == "Old" {
+                editor.update(cx, |editor, cx| editor.append_for_test(" more", cx));
+                saved("New", "more", cx);
+                editor.update(cx, |editor, cx| editor.replace_for_test(4..4, " again", cx));
+                saved("Old again", "Old again", cx);
+                editor.update(cx, |editor, cx| assert!(editor.undo_for_test(cx)));
+                settle(cx, |cx| {
+                    !stored_body(&runtime, "summary").contains("again")
+                        && note.read_with(cx, |note, cx| {
+                            !note.is_busy() && !note.has_unsaved_summary(cx)
+                        })
+                });
+                saved("Old", "more", cx);
+            }
+            futures::executor::block_on(runtime.shutdown()).unwrap();
+        }
+    }
+
+    #[gpui::test]
+    fn a_saved_old_title_does_not_gain_a_second_new_one(cx: &mut gpui::TestAppContext) {
+        for (typed, late) in [(false, false), (true, false), (false, true)] {
+            let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+            let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+            let lines = |body: &str| {
+                serde_json::from_str::<Value>(body).unwrap()["content"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|block| {
+                        block["content"][0]["text"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let shown = |cx: &mut gpui::VisualTestContext| {
+                summary_editor(&note, "summary", cx)
+                    .read_with(cx, |editor, _| editor.document_body())
+                    .map(|body| lines(&body))
+                    .unwrap_or_default()
+            };
+            let reaches = |title: &str, expected: &[&str], cx: &mut gpui::VisualTestContext| {
+                settle(cx, |cx| {
+                    lines(&stored_body(&runtime, "summary")) == expected
+                        && shown(cx) == expected
+                        && note.read_with(cx, |note, cx| {
+                            !note.is_busy()
+                                && !note.has_unsaved_summary(cx)
+                                && note
+                                    .current
+                                    .as_ref()
+                                    .is_some_and(|session| session.summary.title.as_ref() == title)
+                        })
+                });
+                assert_eq!(
+                    execute(&runtime, "SELECT title FROM sessions", vec![])[0]["title"],
+                    title
+                );
+            };
+            let store = |body: String| {
+                execute(
+                    &runtime,
+                    "UPDATE session_documents
+                     SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                     WHERE id = 'summary'",
+                    vec![json!(body)],
+                )
+            };
+            settle(cx, |cx| shown(cx) == ["Old", "Body"]);
+            store(summary_body("New", "Body"));
+            settle(cx, |cx| shown(cx) == ["Old", "New", "Body"]);
+            let editor = summary_editor(&note, "summary", cx);
+            editor.update(cx, |editor, cx| {
+                if typed {
+                    editor.replace_for_test(1..4, "Old", cx);
+                }
+                editor.append_for_test(" one", cx)
+            });
+            if late {
+                futures::executor::block_on(editor.update(cx, |editor, _| editor.flush()))
+                    .unwrap()
+                    .unwrap();
+                assert!(editor.read_with(cx, |editor, _| editor.is_dirty()));
+                note.update(cx, |note, cx| {
+                    note.title
+                        .update(cx, |title, cx| title.set_text("New".into(), cx));
+                    note.reopen_retitled_summaries(true, cx);
+                });
+            } else {
+                reaches("Old", &["Old", "New", "Body one"], cx);
+            }
+            execute(&runtime, "UPDATE sessions SET title = 'New'", vec![]);
+            reaches("New", &["Old", "New", "Body one"], cx);
+            note.update(cx, |note, cx| note.leave_title(cx));
+            assert_eq!(summary_editor(&note, "summary", cx), editor);
+
+            editor.update(cx, |editor, cx| editor.append_for_test(" two", cx));
+            reaches("New", &["Old", "New", "Body one two"], cx);
+            editor.update(cx, |editor, cx| assert!(editor.undo_for_test(cx)));
+            settle(cx, |cx| shown(cx) == ["Old", "New", "Body one"]);
+            editor.update(cx, |editor, cx| editor.redo_for_test(cx));
+            reaches("New", &["Old", "New", "Body one two"], cx);
+
+            let heading = |text: &str| json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": text}]});
+            let body = |text: &str| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]});
+            store(json!({"type": "doc", "content": [heading("Old"), heading("New"), body("Elsewhere")]}).to_string());
+            settle(cx, |cx| shown(cx) == ["Old", "New", "Elsewhere"]);
+            let editor = summary_editor(&note, "summary", cx);
+            editor.update(cx, |editor, cx| editor.append_for_test(" too", cx));
+            reaches("New", &["Old", "New", "Elsewhere too"], cx);
+
+            let editor = summary_editor(&note, "summary", cx);
+            editor.update(cx, |editor, cx| editor.replace_for_test(4..4, "er", cx));
+            reaches("Older", &["Older", "New", "Elsewhere too"], cx);
+            futures::executor::block_on(runtime.shutdown()).unwrap();
+        }
+    }
+
+    #[gpui::test]
+    fn a_saved_old_title_in_a_markdown_summary_does_not_gain_a_second_new_one(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for way in ["rename", "change", "conflict", "restore"] {
+            let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+            let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+            let lines = |body: &str| {
+                serde_json::from_str::<Value>(body)
+                    .ok()
+                    .and_then(|body| {
+                        body["content"].as_array().map(|blocks| {
+                            blocks
+                                .iter()
+                                .filter_map(|block| block["content"][0]["text"].as_str())
+                                .map(str::to_owned)
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .unwrap_or_default()
+            };
+            let shown = |cx: &mut gpui::VisualTestContext| {
+                summary_editor(&note, "summary", cx)
+                    .read_with(cx, |editor, _| editor.document_body())
+                    .map(|body| lines(&body))
+                    .unwrap_or_default()
+            };
+            let store = |body: &str, format: &str| {
+                execute(
+                    &runtime,
+                    "UPDATE session_documents
+                     SET body = ?, body_format = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                     WHERE id = 'summary'",
+                    vec![json!(body), json!(format)],
+                );
+            };
+            let heading = |text: &str| json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": text}]});
+            let elsewhere = "# Old\n\n# New\n\nElsewhere";
+            if way == "rename" {
+                store(elsewhere, "markdown");
+                settle(cx, |cx| shown(cx) == ["Old", "New", "Elsewhere"]);
+            } else {
+                let body =
+                    json!({"type": "paragraph", "content": [{"type": "text", "text": "Body"}]});
+                store(
+                    &json!({"type": "doc", "content": [heading("Old"), heading("New"), body]})
+                        .to_string(),
+                    "prosemirror_json",
+                );
+                settle(cx, |cx| shown(cx) == ["Old", "New", "Body"]);
+            }
+            execute(&runtime, "UPDATE sessions SET title = 'New'", vec![]);
+            settle(cx, |cx| {
+                note.read_with(cx, |note, cx| note.title.read(cx).buffer.text == "New")
+            });
+            let editor = summary_editor(&note, "summary", cx);
+            match way {
+                "rename" => {}
+                "change" => store(elsewhere, "markdown"),
+                "conflict" => {
+                    editor.update(cx, |editor, cx| editor.append_for_test(" mine", cx));
+                    store(elsewhere, "markdown");
+                    settle(cx, |cx| {
+                        editor.read_with(cx, |editor, _| editor.save_conflict())
+                    });
+                    editor.update(cx, |editor, cx| editor.use_external(cx));
+                }
+                _ => editor
+                    .update(cx, |editor, cx| {
+                        editor.restore(elsewhere.into(), "markdown".into(), cx)
+                    })
+                    .detach(),
+            }
+            settle(cx, |cx| {
+                shown(cx).last().is_some_and(|line| line == "Elsewhere")
+            });
+            assert_eq!(shown(cx), ["Old", "New", "Elsewhere"]);
+            summary_editor(&note, "summary", cx)
+                .update(cx, |editor, cx| editor.append_for_test(" too", cx));
+            settle(cx, |cx| {
+                stored_body(&runtime, "summary").contains("Elsewhere too")
+                    && note.read_with(cx, |note, cx| {
+                        !note.is_busy() && !note.has_unsaved_summary(cx)
+                    })
+            });
+            assert_eq!(
+                lines(&stored_body(&runtime, "summary")),
+                ["Old", "New", "Elsewhere too"]
+            );
+            assert_eq!(
+                execute(&runtime, "SELECT title FROM sessions", vec![])[0]["title"],
+                "New"
+            );
+            futures::executor::block_on(runtime.shutdown()).unwrap();
+        }
+    }
+
+    #[gpui::test]
+    fn a_title_that_arrives_before_the_summary_loads_does_not_add_a_third_line(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for format in ["markdown", "prosemirror_json"] {
+            let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+            let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+            let texts = |body: &str| {
+                serde_json::from_str::<Value>(body).unwrap_or_default()["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|block| block["content"][0]["text"].as_str())
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            };
+            let shown = |cx: &mut gpui::VisualTestContext| {
+                summary_editor(&note, "summary", cx)
+                    .read_with(cx, |editor, _| editor.document_body())
+                    .map(|body| texts(&body))
+                    .unwrap_or_default()
+            };
+            let heading = |text: &str| json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": text}]});
+            let body = json!({"type": "paragraph", "content": [{"type": "text", "text": "Body"}]});
+            let stored = match format {
+                "markdown" => "# Old\n\n# New\n\nBody".to_owned(),
+                _ => json!({"type": "doc", "content": [heading("Old"), heading("New"), body]})
+                    .to_string(),
+            };
+            execute(
+                &runtime,
+                "UPDATE session_documents
+                 SET body = ?, body_format = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = 'summary'",
+                vec![json!(stored), json!(format)],
+            );
+            settle(cx, |cx| shown(cx) == ["Old", "New", "Body"]);
+            note.update(cx, |note, _| note.summary_editors.clear());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let loading = note.read_with(cx, |note, _| note.summary_editor_for("summary").unwrap());
+            assert!(loading.read_with(cx, |editor, _| editor.is_loading()));
+            note.update(cx, |note, cx| {
+                note.title
+                    .update(cx, |title, cx| title.set_text("New".into(), cx));
+                note.reopen_retitled_summaries(true, cx);
+            });
+            execute(&runtime, "UPDATE sessions SET title = 'New'", vec![]);
+            settle(cx, |cx| {
+                shown(cx).last().is_some_and(|line| line == "Body")
+                    && summary_editor(&note, "summary", cx) != loading
+            });
+            assert_eq!(shown(cx), ["Old", "New", "Body"]);
+            settle(cx, |cx| {
+                note.read_with(cx, |note, _| {
+                    note.current
+                        .as_ref()
+                        .is_some_and(|session| session.summary.title.as_ref() == "New")
+                })
+            });
+            summary_editor(&note, "summary", cx)
+                .update(cx, |editor, cx| editor.append_for_test(" more", cx));
+            settle(cx, |cx| {
+                stored_body(&runtime, "summary").contains("Body more")
+                    && note.read_with(cx, |note, cx| {
+                        !note.is_busy() && !note.has_unsaved_summary(cx)
+                    })
+            });
+            assert_eq!(
+                texts(&stored_body(&runtime, "summary")),
+                ["Old", "New", "Body more"]
+            );
+            assert_eq!(
+                execute(&runtime, "SELECT title FROM sessions", vec![])[0]["title"],
+                "New"
+            );
+            futures::executor::block_on(runtime.shutdown()).unwrap();
+        }
+    }
+
+    #[gpui::test]
+    fn a_first_line_changed_elsewhere_keeps_its_text_format_and_the_note_title(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let line = |kind: &str, text: &str| {
+            let mut block = json!({"type": kind, "content": [{"type": "text", "text": text}]});
+            if kind == "heading" {
+                block["attrs"] = json!({"level": 1});
+            }
+            block
+        };
+        for (hidden, kind, first) in [
+            (true, "heading", "Other"),
+            (true, "paragraph", "Scratch"),
+            (false, "heading", "Other"),
+            (false, "paragraph", "Scratch"),
+            (false, "paragraph", "Old"),
+        ] {
+            let (fixture, cx) = summary_fixture(cx, "Old", &["summary", "second"]);
+            let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+            let shown = |cx: &mut gpui::VisualTestContext| {
+                summary_editor(&note, "summary", cx)
+                    .read_with(cx, |editor, _| editor.document_body())
+                    .map(|body| serde_json::from_str::<Value>(&body).unwrap()["content"].clone())
+                    .unwrap_or_default()
+            };
+            let has = |lines: &Value, texts: [&str; 3]| {
+                lines.as_array().is_some_and(|lines| {
+                    lines.len() == 3
+                        && lines
+                            .iter()
+                            .zip(texts)
+                            .all(|(line, text)| line["content"][0]["text"] == text)
+                })
+            };
+            let store = |lines: [Value; 3]| {
+                execute(
+                    &runtime,
+                    "UPDATE session_documents
+                     SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                     WHERE id = 'summary'",
+                    vec![json!(json!({"type": "doc", "content": lines}).to_string())],
+                );
+            };
+            store([
+                line("heading", "Old"),
+                line("heading", "New"),
+                line("paragraph", "Body"),
+            ]);
+            settle(cx, |cx| has(&shown(cx), ["Old", "New", "Body"]));
+            execute(&runtime, "UPDATE sessions SET title = 'New'", vec![]);
+            settle(cx, |cx| {
+                note.read_with(cx, |note, cx| note.title.read(cx).buffer.text == "New")
+            });
+            if hidden {
+                note.update(cx, |note, cx| {
+                    note.select_tab(NoteTab::Summary("second".into()), cx)
+                });
+            }
+            store([
+                line(kind, first),
+                line("heading", "New"),
+                line("paragraph", "Elsewhere"),
+            ]);
+            settle(cx, |cx| has(&shown(cx), [first, "New", "Elsewhere"]));
+            note.update(cx, |note, cx| {
+                note.select_tab(NoteTab::Summary("summary".into()), cx)
+            });
+            settle(cx, |cx| has(&shown(cx), [first, "New", "Elsewhere"]));
+            summary_editor(&note, "summary", cx)
+                .update(cx, |editor, cx| editor.append_for_test(" mine", cx));
+            settle(cx, |cx| {
+                stored_body(&runtime, "summary").contains("mine")
+                    && note.read_with(cx, |note, cx| {
+                        !note.is_busy() && !note.has_unsaved_summary(cx)
+                    })
+            });
+            let saved: Value = serde_json::from_str(&stored_body(&runtime, "summary")).unwrap();
+            assert!(has(&saved["content"], [first, "New", "Elsewhere mine"]));
+            assert_eq!(saved["content"][0]["type"], kind);
+            assert_eq!(
+                execute(&runtime, "SELECT title FROM sessions", vec![])[0]["title"],
+                "New"
+            );
+
+            summary_editor(&note, "summary", cx)
+                .update(cx, |editor, cx| editor.replace_for_test(1..1, "My ", cx));
+            settle(cx, |_| {
+                execute(&runtime, "SELECT title FROM sessions", vec![])[0]["title"]
+                    == format!("My {first}")
+            });
+            futures::executor::block_on(runtime.shutdown()).unwrap();
+        }
+    }
+
+    #[gpui::test]
+    fn a_title_that_arrives_while_one_is_typed_keeps_the_summary_open(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        for file in [false, true] {
+            let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+            let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+            let saved = json!({"type": "doc", "content": [
+                {"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": "Old"}]},
+                {"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": "New"}]},
+                {"type": "paragraph", "content": [{"type": "text", "text": "Text"}]}
+            ]})
+            .to_string();
+            let saved = if file {
+                summary_body("New", "Text")
+            } else {
+                saved
+            };
+            execute(
+                &runtime,
+                "UPDATE session_documents
+                 SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = 'summary'",
+                vec![json!(saved)],
+            );
+            settle(cx, |cx| {
+                summary_editor(&note, "summary", cx).read_with(cx, |editor, _| {
+                    editor
+                        .document_body()
+                        .is_some_and(|body| body.contains("Text"))
+                })
+            });
+            let editor = summary_editor(&note, "summary", cx);
+            if file {
+                let photo = fixture._directory.path().join("photo.png");
+                std::fs::write(&photo, b"\x89PNG\r\n\x1a\n").unwrap();
+                let vault = fixture._directory.path().join("vault");
+                let release = crate::test_support::block_queue(&runtime, "SELECT 1".into(), false);
+                editor.update_in(cx, |editor, window, cx| {
+                    editor.configure_attachments(vault, cx);
+                    editor.drop_file_for_test(photo, Some(10), window, cx);
+                    assert!(editor.follow_title("New", cx));
+                });
+                release();
+                settle(cx, |cx| {
+                    editor.read_with(cx, |editor, _| !editor.is_attachment_importing())
+                });
+                execute(&runtime, "UPDATE sessions SET title = 'New'", vec![]);
+                settle(cx, |cx| {
+                    note.read_with(cx, |note, cx| note.title.read(cx).buffer.text == "New")
+                });
+            }
+            note.update(cx, |note, cx| {
+                note.title
+                    .update(cx, |title, cx| title.set_text("Local".into(), cx));
+                note.typing_title = true;
+            });
+            let title = if file { "Third" } else { "New" };
+            execute(
+                &runtime,
+                "UPDATE sessions SET title = ?",
+                vec![json!(title)],
+            );
+            settle(cx, |cx| {
+                note.read_with(cx, |note, _| note.newer_session.is_some())
+            });
+            note.update(cx, |note, cx| {
+                assert_eq!(note.title.read(cx).buffer.text, "Local");
+                note.restore_title(cx);
+                assert_eq!(note.title.read(cx).buffer.text, title);
+            });
+            settle(cx, |cx| note.read_with(cx, |note, _| !note.is_busy()));
+            assert_eq!(summary_editor(&note, "summary", cx), editor);
+            editor.update(cx, |editor, cx| {
+                assert_eq!(editor.awaits_attachment(), file);
+                editor.append_for_test(" more", cx);
+            });
+            if !file {
+                settle(cx, |_| stored_body(&runtime, "summary").contains("more"));
+                assert_eq!(
+                    stored_body(&runtime, "summary")
+                        .matches("\"heading\"")
+                        .count(),
+                    2
+                );
+            }
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn a_heading_that_was_just_stored_does_not_rename_the_note_back(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            summary_editor(&note, "summary", cx)
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap_or_default()
+        };
+        settle(cx, |cx| shown(cx).contains("Body"));
+        execute(
+            &runtime,
+            "UPDATE session_documents
+             SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = 'summary'",
+            vec![json!(summary_body("New", "Body"))],
+        );
+        settle(cx, |cx| {
+            shown(cx).contains("Old") && shown(cx).contains("New")
+        });
+        let editor = summary_editor(&note, "summary", cx);
+        editor.update(cx, |editor, cx| editor.append_for_test(" edited", cx));
+        futures::executor::block_on(editor.update(cx, |editor, _| editor.flush()))
+            .unwrap()
+            .unwrap();
+        assert!(editor.read_with(cx, |editor, _| editor.is_dirty()));
+        editor.update(cx, |editor, cx| assert!(!editor.follow_title("New", cx)));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_title_saved_elsewhere_does_not_stop_a_failed_removal_from_returning(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["first", "second"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            summary_editor(&note, "first", cx)
+                .read_with(cx, |editor, _| editor.document_body())
+                .unwrap_or_default()
+        };
+        settle(cx, |cx| shown(cx).contains("Body"));
+        execute(
+            &runtime,
+            "UPDATE session_documents
+             SET body = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE id = 'first'",
+            vec![json!(summary_body("New", "Body"))],
+        );
+        settle(cx, |cx| {
+            shown(cx).contains("Old") && shown(cx).contains("New")
+        });
+        let editor = summary_editor(&note, "first", cx);
+        editor.update(cx, |editor, cx| editor.append_for_test(" edited", cx));
+        execute(&runtime, REFUSE_REMOVAL, vec![]);
+        let second = NoteTab::Summary("second".into());
+        note.update(cx, |note, cx| {
+            note.select_tab(second.clone(), cx);
+            note.remove_summary("second".into(), cx);
+            editor.update(cx, |editor, cx| assert!(editor.follow_title("New", cx)));
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| !note.message.is_empty())
+        });
+        note.read_with(cx, |note, _| assert_eq!(note.view.as_ref(), Some(&second)));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| !note.has_unsaved_summary(cx))
+        });
+        let body = stored_body(&runtime, "first");
+        assert!(body.contains("edited") && !body.contains("Old"), "{body}");
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_title_saved_elsewhere_never_replaces_typing(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let shown = |cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, cx| note.title.read(cx).buffer.text.clone())
+        };
+        let newer = |cx: &mut gpui::VisualTestContext, title: &str| {
+            note.read_with(cx, |note, _| {
+                note.newer_session
+                    .as_ref()
+                    .is_some_and(|(_, newer)| newer.summary.title.as_ref() == title)
+            })
+        };
+        note.update(cx, |note, cx| note.edit_title_draft("Local".into(), cx));
+        retitle_elsewhere(&runtime, "Old", "Theirs");
+        settle(cx, |cx| newer(cx, "Theirs"));
+        assert_eq!(shown(cx), "Local");
+        note.update(cx, |note, cx| note.restore_title(cx));
+        assert_eq!(shown(cx), "Theirs");
+
+        let replace = |cx: &mut gpui::VisualTestContext, text: &str| {
+            note.update_in(cx, |note, window, cx| {
+                note.title.update(cx, |title, cx| {
+                    title.select_all(cx);
+                    gpui::EntityInputHandler::replace_text_in_range(title, None, text, window, cx)
+                })
+            });
+        };
+        replace(cx, "Theirs and more");
+        replace(cx, "Theirs");
+        retitle_elsewhere(&runtime, "Theirs", "Newest");
+        settle(cx, |cx| newer(cx, "Newest"));
+        assert_eq!(shown(cx), "Theirs");
+        note.update(cx, |note, cx| {
+            note.leave_title(cx);
+        });
+        assert_eq!(shown(cx), "Newest");
+        assert!(!note.read_with(cx, |note, cx| note.has_unsaved_title(cx)));
+
+        note.update_in(cx, |note, window, cx| {
+            note.view = Some(NoteTab::Memos);
+            note.title.focus_handle(cx).focus(window, cx);
+            cx.notify();
+        });
+        replace(cx, "Newest and more");
+        replace(cx, "Newest");
+        retitle_elsewhere(&runtime, "Newest", "Escaped");
+        settle(cx, |cx| newer(cx, "Escaped"));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(shown(cx), "Escaped");
+
+        note.update_in(cx, |note, window, cx| {
+            note.edit_title_draft("Composed".into(), cx);
+            note.rename(cx);
+            note.title.update(cx, |title, cx| {
+                title.select_all(cx);
+                gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                    title, None, "Composed", None, window, cx,
+                )
+            });
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                !note.is_busy() && !note.has_unsaved_title(cx)
+            })
+        });
+        retitle_elsewhere(&runtime, "Composed", "Newest");
+        settle(cx, |cx| newer(cx, "Newest"));
+        note.read_with(cx, |note, cx| {
+            let buffer = &note.title.read(cx).buffer;
+            assert_eq!(buffer.text, "Composed");
+            assert!(buffer.marked.is_some());
+        });
+        note.update(cx, |note, cx| note.restore_title(cx));
+        assert_eq!(shown(cx), "Newest");
+
+        note.update(cx, |note, cx| note.edit_title_draft("Local".into(), cx));
+        retitle_elsewhere(&runtime, "Newest", "Briefly");
+        settle(cx, |cx| newer(cx, "Briefly"));
+        retitle_elsewhere(&runtime, "Briefly", "Newest");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.newer_session.is_none())
+        });
+        retitle_elsewhere(&runtime, "Newest", "Final");
+        settle(cx, |cx| newer(cx, "Final"));
+        note.update(cx, |note, cx| note.rename(cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.rename_state.is_failed())
+        });
+        assert_eq!(shown(cx), "Local");
+        assert_eq!(
+            execute(&runtime, "SELECT title FROM sessions", vec![])[0]["title"],
+            "Final"
+        );
+
+        retitle_elsewhere(&runtime, "Final", "Local");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                !note.rename_state.is_failed() && !note.has_unsaved_title(cx)
+            })
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_title_saved_elsewhere_during_a_version_action_shows_once_it_ends(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        execute(
+            &runtime,
+            "INSERT INTO e2ee_field_conflicts (id, table_name, row_id, field_name, value_json)
+             VALUES ('title', 'sessions', ?, 'title', '\"Remote title\"')",
+            vec![json!(fixture.open.summary.id)],
+        );
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.version_conflicts_len() == 1)
+        });
+        let (release, gate) = futures::channel::oneshot::channel::<()>();
+        let _held = runtime
+            .submit(move |_| async move {
+                let _ = gate.await;
+                Ok(())
+            })
+            .unwrap();
+        note.update(cx, |note, cx| note.keep_this_version(cx));
+        let renamed = runtime
+            .service(|services| async move {
+                services
+                    .executor
+                    .execute("UPDATE sessions SET title = 'Theirs'".into(), vec![])
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            })
+            .unwrap();
+        futures::executor::block_on(renamed.receive()).unwrap();
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.details.title.as_deref() == Some("Theirs")
+            })
+        });
+        note.read_with(cx, |note, cx| {
+            assert!(note.is_versions_busy());
+            assert_eq!(note.title.read(cx).buffer.text, "Old");
+        });
+        release.send(()).unwrap();
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| note.title.read(cx).buffer.text == "Theirs")
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]

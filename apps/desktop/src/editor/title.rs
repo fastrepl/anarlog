@@ -1,6 +1,9 @@
 use serde_json::{Value, json};
 
-use super::{document::NodeRef, sequence::Sequence};
+use super::{
+    document::{NodeRef, inline_text},
+    sequence::Sequence,
+};
 
 fn text(node: &Value) -> String {
     node["text"].as_str().unwrap_or_default().to_owned()
@@ -15,6 +18,10 @@ fn is_title_heading(node: &Value) -> bool {
 }
 
 pub fn ensure_first_line_title(body: &str, title: &str) -> Option<String> {
+    with_first_line_title(body, title).map(|(body, _)| body)
+}
+
+pub(super) fn with_first_line_title(body: &str, title: &str) -> Option<(String, bool)> {
     let title = title.trim();
     let mut document: Value = if body.trim().is_empty() {
         json!({"type": "doc", "content": []})
@@ -27,24 +34,28 @@ pub fn ensure_first_line_title(body: &str, title: &str) -> Option<String> {
             return None;
         }
         blocks.insert(0, json!({"type":"heading","attrs":{"level":1}}));
-        return Some(document.to_string());
+        return Some((document.to_string(), true));
     }
     let heading = json!({
         "type": "heading",
         "attrs": {"level": 1},
         "content": [{"type": "text", "text": title}],
     });
-    match blocks.first() {
+    let added = match blocks.first() {
         Some(first) if is_title_heading(first) && text(first).trim() == title => return None,
         Some(first)
             if (first["type"] == "paragraph" && text(first).trim() == title)
                 || (is_title_heading(first) && text(first).trim().is_empty()) =>
         {
-            blocks[0] = heading
+            blocks[0] = heading;
+            false
         }
-        _ => blocks.insert(0, heading),
-    }
-    Some(document.to_string())
+        _ => {
+            blocks.insert(0, heading);
+            true
+        }
+    };
+    Some((document.to_string(), added))
 }
 
 pub fn first_line_title(body: &str) -> Option<String> {
@@ -62,6 +73,29 @@ pub fn first_line_title(body: &str) -> Option<String> {
     } else {
         Some(String::new())
     }
+}
+
+pub(super) fn is_below_first_line(body: &str, title: &str) -> bool {
+    let title = title.trim();
+    let Ok(document) = serde_json::from_str::<Value>(body) else {
+        return false;
+    };
+    let first = text(&document["content"][0]);
+    let second = &document["content"][1];
+    !first.trim().is_empty()
+        && first.trim() != title
+        && is_title_heading(second)
+        && text(second).trim() == title
+}
+
+pub(super) fn line_text(block: &NodeRef) -> String {
+    text(&block.value()).trim().to_owned()
+}
+
+pub(super) fn is_title(block: &NodeRef, title: &str) -> bool {
+    block.kind() == "heading"
+        && block.attr("level").and_then(Value::as_u64) == Some(1)
+        && inline_text(&block.children).trim() == title
 }
 
 pub(super) fn is_pristine(blocks: &Sequence<NodeRef>) -> bool {

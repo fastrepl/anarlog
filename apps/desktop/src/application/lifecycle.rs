@@ -11720,6 +11720,63 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_rename_in_either_note_window_shows_in_the_other(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        let main = cx.read(|cx| {
+            fixture
+                .app_entity
+                .read(cx)
+                .workspace
+                .read(cx)
+                .note()
+                .clone()
+        });
+        let detached = detached_note(&fixture, cx);
+        for (index, (from, to)) in [(&main, &detached), (&detached, &main), (&main, &detached)]
+            .into_iter()
+            .enumerate()
+        {
+            let title = format!("Renamed {index}");
+            cx.update(|cx| {
+                from.update(cx, |note, cx| {
+                    note.edit_title_draft(title.clone(), cx);
+                    note.rename(cx);
+                })
+            });
+            wait_until(cx, |cx| {
+                for window in [fixture.main_window, fixture.detached_window] {
+                    let _ = cx.update(|cx| {
+                        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                    });
+                }
+                cx.read(|cx| {
+                    let note = to.read(cx);
+                    !note.has_unsaved_title(cx)
+                        && note.summary_editors().iter().any(|editor| {
+                            editor
+                                .read(cx)
+                                .document_body()
+                                .and_then(|body| crate::editor::title::first_line_title(&body))
+                                .as_deref()
+                                == Some(title.as_str())
+                        })
+                })
+            });
+            assert_eq!(
+                gpui::VisualTestContext::from_window(fixture.detached_window, cx)
+                    .window_title()
+                    .as_deref(),
+                Some(title.as_str())
+            );
+        }
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
     fn a_locked_app_keeps_the_recording_title_out_of_the_tray(cx: &mut gpui::TestAppContext) {
         let fixture = open_app_with_detached_note(cx);
         let mut gated = install_gated_capture(&fixture, cx);

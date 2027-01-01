@@ -1044,6 +1044,207 @@ fn multiline_composition_across_containers_can_cancel_and_commit() {
 }
 
 #[test]
+fn an_erased_composition_does_not_bring_a_removed_title_back() {
+    let heading = |text: &str| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
+    let shown = json!({"type":"doc","content":[heading("Old"), heading("New"),
+        {"type":"paragraph","content":[{"type":"text","text":"Body with more words"}]}]});
+    for replaced in [0, 2] {
+        let mut editor = fixture(shown.clone());
+        editor.document.added_title = editor.document.root.children.get(0).cloned();
+        let end = caret_at(&editor, &[2], 4);
+        let start = end - replaced;
+        editor.select(Selection {
+            anchor: start,
+            head: end,
+        });
+        editor.compose(None, "ㅎ", 1..1).unwrap();
+        editor.compose(None, "", 0..0).unwrap();
+        assert_eq!(editor.remove_added_title("New"), Some(5));
+        editor.compose(Some(start..start), "한", 1..1).unwrap();
+        editor.commit_composition();
+        for _ in 0..3 {
+            editor.undo().unwrap();
+            assert!(!editor.document.root.value().to_string().contains("Old"));
+        }
+    }
+}
+
+#[test]
+fn a_replaced_title_is_known_only_while_history_brings_it_back() {
+    let heading = |text: &str| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
+    let mut editor = fixture(
+        json!({"type":"doc","content":[heading("Old"), heading("New"),
+        {"type":"paragraph","content":[{"type":"text","text":"Body"}]}]}),
+    );
+    editor.document.added_title = editor.document.root.children.get(0).cloned();
+    editor.replace(1..4, "Old").unwrap();
+    let pasted = Arc::downgrade(editor.document.root.children.get(0).unwrap());
+    editor.undo().unwrap();
+    assert_eq!(editor.remove_added_title("New"), Some(5));
+    assert!(editor.replaced_title().is_none());
+    editor.redo().unwrap();
+    assert!(editor.replaced_title().is_some());
+    let end = editor.document.units() - 1;
+    editor.replace(end..end, "!").unwrap();
+    assert!(editor.replaced_title().is_some());
+    editor.replace(4..4, "er").unwrap();
+    assert!(editor.replaced_title().is_none());
+    for _ in 0..3 {
+        editor.undo().unwrap();
+    }
+    editor.replace(1..1, "Very ").unwrap();
+    assert!(editor.replaced_title().is_none());
+    assert!(pasted.upgrade().is_none());
+}
+
+#[test]
+fn a_title_below_the_first_line_counts_only_when_the_first_line_is_saved() {
+    let heading = |text: &str| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
+    let body = json!({"type":"paragraph","content":[{"type":"text","text":"Body"}]});
+    let blank = json!({"type":"heading","attrs":{"level":1}});
+    for (saved, below) in [
+        (vec![heading("Old"), heading("New"), body.clone()], true),
+        (vec![heading("New"), body.clone()], false),
+        (vec![blank, heading("New"), body.clone()], false),
+        (vec![heading("Old"), body.clone(), heading("New")], false),
+    ] {
+        let saved = json!({"type":"doc","content":saved}).to_string();
+        let document = Document::parse_titled(saved.into(), Some("Old")).unwrap();
+        let mut editor = EditorModel::new(document);
+        assert_eq!(
+            super::title::line_text(editor.document.root.children.get(0).unwrap()),
+            "Old"
+        );
+        assert_eq!(editor.has_saved_title_below("Old", "New"), below);
+        editor.compose(Some(1..1), "x", 1..1).unwrap();
+        assert_eq!(editor.has_saved_title_below("Old", "New"), below);
+    }
+}
+
+#[test]
+fn cancelled_input_does_not_bring_a_forgotten_title_back() {
+    let heading = |text: &str| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
+    for erased in [false, true] {
+        let mut editor = fixture(
+            json!({"type":"doc","content":[heading("Old"), heading("New"),
+            {"type":"paragraph","content":[{"type":"text","text":"Body"}]}]}),
+        );
+        editor.document.added_title = editor.document.root.children.get(0).cloned();
+        editor.replace(1..4, "Old").unwrap();
+        editor.undo().unwrap();
+        assert_eq!(editor.remove_added_title("New"), Some(5));
+        editor.redo().unwrap();
+        assert!(editor.replaced_title().is_some());
+        let end = editor.document.units() - 1;
+        editor.compose(Some(end - 1..end), "x", 1..1).unwrap();
+        if erased {
+            editor.compose(None, "", 0..0).unwrap();
+        }
+        editor.forget_replaced_titles();
+        if erased {
+            editor.compose(Some(end - 1..end - 1), "x", 1..1).unwrap();
+        }
+        editor.undo().unwrap();
+        assert!(editor.replaced_title().is_none());
+    }
+}
+
+#[test]
+fn removing_an_added_title_keeps_the_edit_cursor_composition_and_undo() {
+    let heading = |text: &str| json!({"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":text}]});
+    let body = |text: &str| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let shown = json!({"type":"doc","content":[heading("Old"), heading("New"), body("Body")]});
+    let end = |editor: &EditorModel, block: usize| caret_at(editor, &[block], 4);
+
+    let titled = || {
+        let mut editor = fixture(shown.clone());
+        editor.document.added_title = editor.document.root.children.get(0).cloned();
+        editor
+    };
+
+    let mut editor = titled();
+    let at = end(&editor, 2);
+    editor.select(Selection {
+        anchor: at,
+        head: at,
+    });
+    editor.replace(at..at, " edit").unwrap();
+    editor.compose(None, "日本", 2..2).unwrap();
+    assert_eq!(editor.remove_added_title("Newer"), None);
+    assert_eq!(editor.remove_added_title("New"), Some(5));
+    assert!(editor.composing());
+    editor.compose(None, "日本語", 3..3).unwrap();
+    editor.commit_composition();
+    editor.replace(editor.selection.range(), "!").unwrap();
+    assert_eq!(
+        editor.document.root.value(),
+        json!({"type":"doc","content":[heading("New"), body("Body edit日本語!")]})
+    );
+    for _ in 0..3 {
+        editor.undo().unwrap();
+    }
+    assert_eq!(
+        editor.document.root.value(),
+        json!({"type":"doc","content":[heading("New"), body("Body")]})
+    );
+    assert_eq!(editor.selection.head, end(&editor, 1));
+
+    let mut lengthened = titled();
+    lengthened.replace(4..4, " longer").unwrap();
+    let longer = lengthened.document.root.value();
+    lengthened.undo().unwrap();
+    assert_eq!(lengthened.remove_added_title("New"), Some(5));
+    lengthened.redo().unwrap();
+    assert_eq!(lengthened.document.root.value(), longer);
+
+    let mut joined = titled();
+    joined.replace(4..end(&joined, 2) - 2, "").unwrap();
+    let deleted = joined.document.root.value();
+    assert!(deleted.to_string().contains("dy"), "{deleted}");
+    joined.undo().unwrap();
+    assert_eq!(joined.remove_added_title("New"), Some(5));
+    joined.redo().unwrap();
+    assert_eq!(joined.document.root.value(), deleted);
+
+    let mut retyped = titled();
+    retyped.replace(1..4, "").unwrap();
+    retyped.replace(1..1, "Old").unwrap();
+    assert_eq!(retyped.document.root.value(), shown);
+    assert_eq!(retyped.remove_added_title("New"), None);
+    retyped.undo().unwrap();
+    retyped.undo().unwrap();
+    assert_eq!(retyped.remove_added_title("New"), Some(5));
+    retyped.redo().unwrap();
+    retyped.redo().unwrap();
+    assert_eq!(retyped.document.root.value(), shown);
+    assert_eq!(retyped.remove_added_title("New"), None);
+
+    let rule = json!({"type":"doc","content":[{"type":"horizontalRule"}]});
+    let rule = Document::parse_titled(rule.to_string().into(), Some("Old")).unwrap();
+    let mut emptied = EditorModel::new(rule);
+    let remove_rule = |editor: &mut EditorModel| {
+        let rule = editor.document.root.children.get(1).unwrap().id;
+        editor.remove_block_atom(5, rule).unwrap();
+    };
+    remove_rule(&mut emptied);
+    emptied
+        .insert_block_atom_at_boundary(5, "horizontalRule", Default::default())
+        .unwrap();
+    remove_rule(&mut emptied);
+    emptied.select(Selection::caret(6));
+    emptied.replace(6..6, "New").unwrap();
+    emptied.set_block("heading", Some(1)).unwrap();
+    assert_eq!(emptied.remove_added_title("New"), Some(5));
+    for _ in 0..4 {
+        emptied.undo().unwrap();
+    }
+    assert_eq!(
+        emptied.document.root.value(),
+        json!({"type":"doc","content":[{"type":"paragraph","content":[]}]})
+    );
+}
+
+#[test]
 fn runtime_mentions_read_all_three_domains_and_cancel() {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {

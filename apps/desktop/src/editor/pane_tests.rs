@@ -7311,6 +7311,390 @@ fn a_note_too_large_to_follow_says_its_updates_stopped(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn a_view_still_reaches_its_target_after_an_added_title_goes(cx: &mut TestAppContext) {
+    let heading = |text: &str| json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": text}]});
+    for (finds, edits) in [(false, false), (false, true), (true, false), (true, true)] {
+        let lines = (0..80).map(|line| paragraph(&format!("line {line}.")));
+        let (fixture, cx) = fixture(cx, std::iter::once(heading("New")).chain(lines).collect());
+        let editor = &fixture.editor;
+        block_on(editor.update(cx, |editor, _| editor.flush()))
+            .unwrap()
+            .unwrap();
+        settle(cx, |cx| {
+            !editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+        editor.update(cx, |editor, cx| {
+            editor.set_title("Old");
+            editor.model.as_mut().unwrap().document =
+                Document::parse_titled(editor.init.document.body.clone(), Some("Old")).unwrap();
+            cx.notify();
+        });
+        frame(cx);
+        editor.update(cx, |editor, cx| {
+            if edits {
+                let end = editor.model.as_ref().unwrap().document.units() - 1;
+                editor.replace_text(Some(end..end), "!", cx);
+            }
+            if finds {
+                editor.find("line 60.", FindOptions::default(), cx);
+            } else {
+                let model = editor.model.as_mut().unwrap();
+                let position = model.document.position_at_path(&[62]).unwrap() + 1;
+                model.select(super::model::Selection::caret(position));
+                editor.reveal_caret();
+            }
+            assert!(editor.follow_title("New", cx));
+        });
+        for _ in 0..20 {
+            frame(cx);
+            cx.run_until_parked();
+        }
+        editor.read_with(cx, |editor, _| {
+            let position = editor
+                .model
+                .as_ref()
+                .unwrap()
+                .document
+                .position_at_path(&[61])
+                .unwrap()
+                + 1;
+            let bounds = editor
+                .layouts
+                .values()
+                .find_map(|layout| layout.bounds_for(position..position));
+            let viewport = editor.viewport.unwrap();
+            assert!(
+                bounds.is_some_and(|bounds| viewport.contains(&bounds.center())),
+                "finds {finds}, edits {edits}: {bounds:?} in {viewport:?}"
+            );
+        });
+    }
+}
+
+#[gpui::test]
+fn a_title_change_does_not_read_the_stored_summary_again(cx: &mut TestAppContext) {
+    let heading = |text: &str| json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": text}]});
+    let (fixture, cx) = fixture(cx, vec![heading("Old"), heading("New"), paragraph("Body")]);
+    let editor = &fixture.editor;
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.is_loaded() && !editor.is_dirty())
+    });
+    editor.update(cx, |editor, _| {
+        editor.set_title("Old");
+        editor.init.document.body = "unreadable".into();
+        editor.init.document.body_format = "markdown".into();
+        assert!(!editor.keep_first_line("Old", "Other"));
+        assert!(editor.keep_first_line("Old", "New"));
+    });
+}
+
+#[gpui::test]
+fn the_view_and_an_open_link_stay_after_an_added_title_goes(cx: &mut TestAppContext) {
+    let heading = json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": "New"}]});
+    for (edits, finds) in [(false, false), (true, false), (true, true)] {
+        let lines = (0..80).map(|line| paragraph(&format!("line {line}.")));
+        let (fixture, cx) = fixture(cx, std::iter::once(heading.clone()).chain(lines).collect());
+        let editor = &fixture.editor;
+        block_on(editor.update(cx, |editor, _| editor.flush()))
+            .unwrap()
+            .unwrap();
+        settle(cx, |cx| {
+            !editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+        let line = |number: usize, cx: &mut VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                let document = &editor.model.as_ref().unwrap().document;
+                document.position_at_path(&[number]).unwrap() + 1
+            })
+        };
+        editor.update(cx, |editor, cx| {
+            editor.set_title("Old");
+            editor.model.as_mut().unwrap().document =
+                Document::parse_titled(editor.init.document.body.clone(), Some("Old")).unwrap();
+            cx.notify();
+        });
+        frame(cx);
+        let start = line(2, cx);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.focus.focus(window, cx);
+            let model = editor.model.as_mut().unwrap();
+            model.select(super::model::Selection {
+                anchor: start,
+                head: start + 4,
+            });
+            if edits {
+                editor.replace_text(Some(start + 6..start + 6), "!", cx);
+                let model = editor.model.as_mut().unwrap();
+                model.select(super::model::Selection {
+                    anchor: start,
+                    head: start + 4,
+                });
+            }
+        });
+        frame(cx);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.open_link_editor(window, cx);
+            editor.list.scroll_to(gpui::ListOffset {
+                item_ix: 40,
+                offset_in_item: px(3.),
+            });
+            cx.notify();
+        });
+        frame(cx);
+        editor.update(cx, |editor, cx| {
+            if finds {
+                editor.find("line 60.", FindOptions::default(), cx);
+            }
+            assert!(editor.follow_title("New", cx));
+        });
+        if finds {
+            let target = line(61, cx);
+            settle(cx, |cx| {
+                editor.read_with(cx, |editor, _| {
+                    let viewport = editor.viewport.unwrap();
+                    editor
+                        .layouts
+                        .values()
+                        .find_map(|layout| layout.bounds_for(target..target))
+                        .is_some_and(|bounds| viewport.contains(&bounds.center()))
+                })
+            });
+        } else {
+            for _ in 0..3 {
+                frame(cx);
+                cx.run_until_parked();
+            }
+            let top = editor.read_with(cx, |editor, _| editor.list.logical_scroll_top());
+            assert_eq!((top.item_ix, top.offset_in_item), (39, px(3.)));
+            editor.update_in(cx, |editor, window, cx| {
+                let input = editor.link_input.as_ref().unwrap().input.clone();
+                input.update(cx, |input, cx| {
+                    input.set_text("https://example.com".into(), cx)
+                });
+                editor.commit_link(window, cx);
+            });
+            assert!(
+                body(editor, cx)["content"][1]
+                    .to_string()
+                    .contains("https://example.com")
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn a_drag_and_an_image_resize_continue_after_an_added_title_goes(cx: &mut TestAppContext) {
+    let heading = |text: &str| json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": text}]});
+    let image = json!({"type": "image", "attrs": {"src": "https://example.com/a.png"}});
+    let text = paragraph("alpha beta gamma");
+    for clicks in [2, 3] {
+        let (fixture, cx) = fixture(
+            cx,
+            vec![
+                heading("New"),
+                text.clone(),
+                image.clone(),
+                paragraph("End"),
+            ],
+        );
+        let editor = &fixture.editor;
+        let node = |index: usize, cx: &mut VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                let document = &editor.model.as_ref().unwrap().document;
+                (
+                    document.position_at_path(&[index]).unwrap(),
+                    document.root.children.get(index).unwrap().id,
+                )
+            })
+        };
+        block_on(editor.update(cx, |editor, _| editor.flush()))
+            .unwrap()
+            .unwrap();
+        settle(cx, |cx| {
+            !editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+        editor.update(cx, |editor, _| {
+            editor.set_title("Old");
+            editor.model.as_mut().unwrap().document =
+                Document::parse_titled(editor.init.document.body.clone(), Some("Old")).unwrap();
+        });
+        let (_, line) = node(2, cx);
+        let word = |bytes: std::ops::Range<usize>, cx: &mut VisualTestContext| {
+            settle(cx, |cx| {
+                editor.read_with(cx, |editor, _| editor.layouts.contains_key(&line))
+            });
+            editor.read_with(cx, |editor, _| {
+                editor.layouts[&line].byte_rects(bytes)[0].center()
+            })
+        };
+        let from = word(6..10, cx);
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: from,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: clicks,
+            first_mouse: false,
+        });
+        let (start, id) = node(3, cx);
+        editor.update(cx, |editor, cx| {
+            editor.image_container_widths.insert(id, px(800.));
+            editor.resize = Some(super::pane::ImageResize {
+                id,
+                start,
+                left: false,
+                origin: px(0.),
+                initial: px(400.),
+                max: px(800.),
+                width: px(400.),
+            });
+            assert!(editor.follow_title("New", cx));
+            editor.resize_move(px(100.), cx);
+            editor.resize_commit(cx);
+        });
+        assert_eq!(body(editor, cx)["content"][2]["attrs"]["editorWidth"], 63.);
+        frame(cx);
+        let to = word(11..16, cx);
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        let (start, _) = node(1, cx);
+        let selected = editor.read_with(cx, |editor, _| {
+            editor.model.as_ref().unwrap().selection.range()
+        });
+        let begin = if clicks == 2 { 7 } else { 1 };
+        assert_eq!(selected, start + begin..start + 17);
+    }
+}
+
+#[gpui::test]
+fn a_merge_is_not_applied_after_an_added_title_goes(cx: &mut TestAppContext) {
+    let heading = json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": "New"}]});
+    let (fixture, cx) = fixture(cx, vec![heading.clone(), paragraph("Body")]);
+    let editor = &fixture.editor;
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    frame(cx);
+    block_on(editor.update(cx, |editor, _| editor.flush()))
+        .unwrap()
+        .unwrap();
+    settle(cx, |cx| {
+        !editor.read_with(cx, |editor, _| editor.is_dirty())
+    });
+    editor.update_in(cx, |editor, window, cx| {
+        let mut remote = editor.init.document.clone();
+        editor.set_title("Old");
+        let model = editor.model.as_mut().unwrap();
+        model.document = Document::parse_titled(remote.body.clone(), Some("Old")).unwrap();
+        remote.body = json!({"type": "doc", "content": [heading, paragraph("Body elsewhere")]})
+            .to_string()
+            .into();
+        remote.updated_at = "2099-01-01T00:00:00.000Z".into();
+        remote.observed_seq = None;
+        editor.apply_external_revision(remote, window, cx);
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.shows_merge_external())
+    });
+    assert_eq!(texts(editor, cx), ["Old", "New", "Body"]);
+    editor.update(cx, |editor, cx| {
+        editor.merge_external(cx);
+        assert!(editor.follow_title("New", cx));
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| {
+            editor.message.contains("changed during merge")
+        })
+    });
+    assert_eq!(texts(editor, cx), ["New", "Body"]);
+}
+
+#[gpui::test]
+fn an_open_menu_still_replaces_its_own_text_after_an_added_title_goes(cx: &mut TestAppContext) {
+    use super::menu::{MentionCandidate, MentionTarget};
+
+    let heading = |text: &str| json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": text}]});
+    let (fixture, cx) = fixture(cx, vec![heading("Old"), heading("New"), paragraph("Ask ")]);
+    let editor = &fixture.editor;
+    editor.update(cx, |editor, cx| {
+        editor.set_title("Old");
+        let document = &mut editor.model.as_mut().unwrap().document;
+        document.added_title = document.root.children.get(0).cloned();
+        editor.init.document.body =
+            json!({"type": "doc", "content": [heading("New"), paragraph("Ask ")]})
+                .to_string()
+                .into();
+        editor.use_external_mention_provider(true);
+        let end = editor.model.as_ref().unwrap().document.units() - 1;
+        editor.replace_text(Some(end..end), "/heading", cx);
+        assert!(editor.follow_title("New", cx));
+        editor.slash_commit(cx);
+    });
+    assert_eq!(texts(editor, cx), ["New", "Ask "]);
+
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        model.replace_all(
+            Document::parse(
+                json!({"type": "doc", "content": [heading("New"), heading("Next"), paragraph("Ask ")]})
+                    .to_string()
+                    .into(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        model.document.added_title = model.document.root.children.get(0).cloned();
+        let end = model.document.units() - 1;
+        editor.init.document.body =
+            json!({"type": "doc", "content": [heading("Next"), paragraph("Ask ")]})
+                .to_string()
+                .into();
+        editor.replace_text(Some(end..end), "@gre", cx);
+        editor.mention.as_mut().unwrap().results.candidates = vec![MentionCandidate {
+            label: "Gregory".into(),
+            target: MentionTarget::Human("gregory".into()),
+        }];
+        assert!(editor.follow_title("Next", cx));
+        editor.commit_mention(cx);
+    });
+    let blocks = body(editor, cx)["content"].clone();
+    assert_eq!(blocks[0], heading("Next"));
+    assert_eq!(blocks[1]["content"][0]["text"], "Ask ");
+    assert_eq!(blocks[1]["content"][1]["type"], "mention-@");
+}
+
+#[gpui::test]
+fn comments_stay_in_place_when_a_block_changes_after_an_added_title_goes(cx: &mut TestAppContext) {
+    use super::comment_anchors::ResolvedCommentAnchor;
+
+    let heading = |text: &str| json!({"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": text}]});
+    let (fixture, cx) = fixture(cx, vec![heading("Old"), heading("New"), paragraph("Body")]);
+    let anchor = |from, to| ResolvedCommentAnchor {
+        comment_id: "comment".into(),
+        from,
+        to,
+    };
+    fixture.editor.update(cx, |editor, cx| {
+        editor.set_title("Old");
+        editor.init.document.body =
+            json!({"type": "doc", "content": [heading("New"), paragraph("Body")]})
+                .to_string()
+                .into();
+        let document = &mut editor.model.as_mut().unwrap().document;
+        document.added_title = document.root.children.get(0).cloned();
+        editor.set_comment_anchors(vec![anchor(11, 15)], cx);
+        editor.replace_text(Some(15..15), "!", cx);
+        assert!(editor.follow_title("New", cx));
+        assert_eq!(editor.comment_anchors(), [anchor(6, 10)]);
+        let model = editor.model.as_mut().unwrap();
+        model.select(super::model::Selection::caret(6));
+        let before = model.revision;
+        let result = model.set_block("heading", Some(2));
+        editor.edited(before, result, cx);
+        assert_eq!(editor.comment_anchors(), [anchor(6, 10)]);
+    });
+}
+
+#[gpui::test]
 fn text_that_never_loads_keeps_its_stored_values_out_of_the_log(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(cx, vec![]);
     let log = fixture.directory.path().join("app.log");

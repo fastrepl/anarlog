@@ -46,6 +46,7 @@ impl Selection {
 struct Checkpoint {
     root: NodeRef,
     selection: Selection,
+    replaced_title: bool,
 }
 
 #[derive(Clone)]
@@ -119,6 +120,7 @@ pub struct EditorModel {
     history_bytes: usize,
     composition: Option<Composition>,
     erased_composition: Option<ErasedComposition>,
+    replaced_title: Option<NodeRef>,
     batch_cost: Option<usize>,
     last_input_rule: Option<InputRuleUndo>,
     typing: Option<Typing>,
@@ -141,6 +143,7 @@ impl EditorModel {
             history_bytes: 0,
             composition: None,
             erased_composition: None,
+            replaced_title: None,
             batch_cost: None,
             last_input_rule: None,
             typing: None,
@@ -152,11 +155,19 @@ impl EditorModel {
         Checkpoint {
             root: self.document.root.clone(),
             selection: self.selection,
+            replaced_title: self.replaced_title().is_some(),
         }
     }
 
     fn restore(&mut self, checkpoint: &Checkpoint) {
         self.document.root = checkpoint.root.clone();
+        self.replaced_title = self
+            .document
+            .root
+            .children
+            .get(0)
+            .filter(|_| checkpoint.replaced_title)
+            .cloned();
         self.selection = checkpoint.selection;
         self.stored_marks = None;
         self.last_mapping = None;
@@ -226,6 +237,9 @@ impl EditorModel {
 
     fn push_history(&mut self, mut before: Checkpoint, mut bytes: usize) {
         self.redo.clear();
+        if self.replaced_title().is_none() {
+            self.replaced_title = None;
+        }
         if let Some(joining) = self.joining_bytes.take()
             && let Some(group) = self.undo.pop_back()
         {
@@ -2400,6 +2414,116 @@ impl EditorModel {
         self.last_input_rule = None;
         self.record(before, text.len() + 4096);
         Ok(())
+    }
+
+    pub fn remove_added_title(&mut self, title: &str) -> Option<usize> {
+        if !self.document.has_added_title_above(title) {
+            return None;
+        }
+        let added = self.document.added_title.take()?;
+        self.document.first_line_unsaved = false;
+        self.erased_composition = None;
+        let units = added.units();
+        let shift = |position: usize, first: usize| {
+            if position > units {
+                position - units
+            } else {
+                first
+            }
+        };
+        let mut document = self.document.clone();
+        let mut strip = |checkpoint: &mut Checkpoint| {
+            let children = &checkpoint.root.children;
+            if children
+                .get(0)
+                .is_some_and(|block| Arc::ptr_eq(block, &added))
+            {
+                let children = if children.len() == 1 {
+                    Sequence::one(Node::fresh("paragraph", Sequence::default()))
+                } else {
+                    children.split(1).1
+                };
+                checkpoint.root = checkpoint.root.with_children(children);
+                document.root = checkpoint.root.clone();
+                let first = document.first_caret();
+                checkpoint.selection = Selection {
+                    anchor: shift(checkpoint.selection.anchor, first),
+                    head: shift(checkpoint.selection.head, first),
+                };
+            }
+        };
+        let mut current = self.checkpoint();
+        strip(&mut current);
+        let replaced = super::title::line_text(&added);
+        for entry in self.undo.iter_mut().chain(&mut self.redo) {
+            for checkpoint in [&mut entry.before, &mut entry.after] {
+                strip(checkpoint);
+                checkpoint.replaced_title |= checkpoint
+                    .root
+                    .children
+                    .get(0)
+                    .is_some_and(|first| super::title::line_text(first) == replaced);
+            }
+        }
+        if let Some(composition) = &mut self.composition {
+            strip(&mut composition.before);
+        }
+        self.document.root = current.root;
+        self.selection = current.selection;
+        let first = self.document.first_caret();
+        if let Some(composition) = &mut self.composition {
+            composition.range =
+                shift(composition.range.start, first)..shift(composition.range.end, first);
+        }
+        self.last_input_rule = None;
+        self.last_mapping = Some(Mapping {
+            old: 0..units,
+            inserted: 0,
+        });
+        Some(units)
+    }
+
+    pub fn has_saved_title_below(&self, first: &str, title: &str) -> bool {
+        let root = self
+            .composition
+            .as_ref()
+            .map_or(&self.document.root, |composition| &composition.before.root);
+        !self.document.first_line_unsaved
+            && !first.is_empty()
+            && first != title
+            && root.children.get(1).is_some_and(|second| {
+                second.kind() == "heading"
+                    && second.attr("level").and_then(Value::as_u64) == Some(1)
+                    && super::title::line_text(second) == title
+            })
+            && root
+                .children
+                .get(0)
+                .is_some_and(|line| super::title::line_text(line) == first)
+    }
+
+    pub fn replaced_title(&self) -> Option<&NodeRef> {
+        self.replaced_title
+            .as_ref()
+            .zip(self.document.root.children.get(0))
+            .filter(|(title, first)| Arc::ptr_eq(title, first))
+            .map(|(title, _)| title)
+    }
+
+    pub fn forget_replaced_titles(&mut self) {
+        self.replaced_title = None;
+        for entry in self.undo.iter_mut().chain(&mut self.redo) {
+            entry.before.replaced_title = false;
+            entry.after.replaced_title = false;
+        }
+        let erased = self.erased_composition.as_mut();
+        for composition in self
+            .composition
+            .iter_mut()
+            .chain(erased.map(|erased| &mut erased.composition))
+        {
+            composition.before.replaced_title = false;
+        }
     }
 
     pub fn atom_path(&self, position: usize, id: u64) -> Option<Vec<usize>> {

@@ -265,6 +265,29 @@ impl SaveJournal {
         self.shared.wake.notify_one();
     }
 
+    pub fn remove_added_title(&self, title: &str) -> bool {
+        let mut state = self.shared.state.lock().expect("editor journal");
+        if state.last_saved.is_some()
+            && super::title::first_line_title(&state.base.body).as_deref() != Some(title)
+        {
+            return false;
+        }
+        match &mut state.phase {
+            JournalPhase::Clean => true,
+            JournalPhase::Pending { draft, .. } | JournalPhase::Failed { draft, .. } => {
+                let document = &mut draft.document;
+                let removed = document.has_added_title_above(title);
+                if removed {
+                    let rest = document.root.children.split(1).1;
+                    document.root = document.root.with_children(rest);
+                    document.added_title = None;
+                }
+                removed
+            }
+            JournalPhase::Saving { .. } | JournalPhase::Conflicted { .. } => false,
+        }
+    }
+
     pub fn retry(&self) {
         let mut state = self.shared.state.lock().expect("editor journal");
         let now = Instant::now();

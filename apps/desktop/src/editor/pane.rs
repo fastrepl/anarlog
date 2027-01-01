@@ -313,6 +313,7 @@ pub struct EditorPane {
     pub(super) preferred_x: Option<Pixels>,
     ime_caret: Option<(gpui::Bounds<Pixels>, f32)>,
     pub(super) viewport: Option<gpui::Bounds<Pixels>>,
+    title_below_first_line: bool,
     pending_reveal: Option<usize>,
     rows_changed: bool,
     clipboard_generation: u64,
@@ -554,7 +555,7 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::create(context, init, None, window, cx)
+        Self::create(context, init, None, false, window, cx)
     }
 
     pub fn titled(
@@ -564,7 +565,17 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::create(context, init, Some(title), window, cx)
+        Self::create(context, init, Some(title), false, window, cx)
+    }
+
+    pub fn titled_below_first_line(
+        context: LaneContext,
+        init: EditorInit,
+        title: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::create(context, init, Some(title), true, window, cx)
     }
 
     pub fn external(
@@ -666,6 +677,7 @@ impl EditorPane {
             preferred_x: None,
             ime_caret: None,
             viewport: None,
+            title_below_first_line: false,
             pending_reveal: None,
             rows_changed: false,
             clipboard_generation: 0,
@@ -728,6 +740,7 @@ impl EditorPane {
         context: LaneContext,
         init: EditorInit,
         title: Option<SharedString>,
+        title_below_first_line: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -864,12 +877,14 @@ impl EditorPane {
                     ));
                 }
             };
-            let mut document = Document::parse(with_title(body, display_title.as_deref()))?;
+            let display_title = Self::title_above(display_title, title_below_first_line, &body);
+            let below = title_below_first_line && display_title.is_none();
+            let mut document = Document::parse_titled(body, display_title.as_deref())?;
             document.ensure_image_trailing_paragraphs();
             let (journal, events) = SaveJournal::start(runtime, snapshot.clone())
                 .await
                 .map_err(|error| error.to_string())?;
-            Ok((document, snapshot, latest_on_load, journal, events))
+            Ok((document, below, snapshot, latest_on_load, journal, events))
         });
         cx.spawn_in(window, async move |entity, cx| {
             let loaded = load.await;
@@ -883,7 +898,8 @@ impl EditorPane {
                     _ => (None, None),
                 };
                 match loaded {
-                    Ok((document, loaded_snapshot, latest_on_load, journal, receiver)) => {
+                    Ok((document, below, loaded_snapshot, latest_on_load, journal, receiver)) => {
+                        this.title_below_first_line = below;
                         if this.init.document.same_revision_content(&loaded_snapshot)
                             && this.init.document.observed_seq.is_none()
                         {
@@ -1051,6 +1067,7 @@ impl EditorPane {
             placeholder: Some("Start writing...".into()),
             label: None,
             title,
+            title_below_first_line,
             title_date: None,
             mention: None,
             mention_results: MentionResults::default(),
@@ -2245,6 +2262,10 @@ impl EditorPane {
         else {
             return;
         };
+        self.center_on(position);
+    }
+
+    fn center_on(&mut self, position: usize) {
         self.find_center = Some(position);
         if !self
             .layouts
@@ -2614,6 +2635,11 @@ impl EditorPane {
                     self.adopt_document_snapshot(effective_snapshot.clone());
                 }
                 let current_base = self.init.document.clone();
+                if let Some(model) = &mut self.model
+                    && current_base.same_revision_content(&effective_snapshot)
+                {
+                    model.document.first_line_unsaved = false;
+                }
                 if self
                     .in_flight_external_reload
                     .as_ref()
@@ -2772,6 +2798,144 @@ impl EditorPane {
             .as_ref()
             .and_then(|model| model.document.serialize().ok())
             .map(|body| body.to_string())
+    }
+
+    pub fn set_title(&mut self, title: &str) {
+        self.title = Some(title.to_owned().into());
+        self.title_below_first_line = false;
+    }
+
+    pub fn has_title_below_first_line(&self) -> bool {
+        self.title_below_first_line
+    }
+
+    pub fn saved_first_line(&self) -> Option<String> {
+        self.model
+            .as_ref()
+            .filter(|_| self.title_below_first_line && !self.is_dirty())
+            .and_then(|model| model.document.root.children.get(0))
+            .map(super::title::line_text)
+    }
+
+    fn title_above(title: Option<SharedString>, below: bool, body: &str) -> Option<SharedString> {
+        title.filter(|title| !below || !super::title::is_below_first_line(body, title))
+    }
+
+    pub fn keep_first_line(&mut self, first: &str, title: &str) -> bool {
+        let dirty = self.is_dirty();
+        let Some(model) = self
+            .model
+            .as_mut()
+            .filter(|model| !dirty && model.has_saved_title_below(first, title.trim()))
+        else {
+            return false;
+        };
+        model.document.added_title = None;
+        self.set_title(title);
+        self.title_below_first_line = true;
+        true
+    }
+
+    pub fn replaced_title(&self) -> Option<String> {
+        self.model
+            .as_ref()?
+            .replaced_title()
+            .map(super::title::line_text)
+    }
+
+    pub fn forget_replaced_titles(&mut self) {
+        if let Some(model) = &mut self.model {
+            model.forget_replaced_titles();
+        }
+    }
+
+    pub fn has_title(&self, title: &str) -> bool {
+        self.title.as_deref() == Some(title)
+    }
+
+    pub fn follow_title(&mut self, title: &str, cx: &mut Context<Self>) -> bool {
+        let title = title.trim();
+        if title.is_empty()
+            || self
+                .title
+                .as_ref()
+                .is_none_or(|added| added.trim() == title)
+            || self.read_only
+            || self.save_conflict()
+            || self
+                .model
+                .as_ref()
+                .is_none_or(|model| !model.document.has_added_title_above(title))
+            || super::title::first_line_title(&self.init.document.body).as_deref() != Some(title)
+            || self
+                .journal
+                .as_ref()
+                .is_some_and(|journal| !journal.remove_added_title(title))
+        {
+            return false;
+        }
+        let dirty = self.is_dirty();
+        let adds_link = self.link_field_has_its_text();
+        let mut top = self.list.logical_scroll_top();
+        let Some(mut model) = self.model.take() else {
+            return false;
+        };
+        let Some(removed) = model.remove_added_title(title) else {
+            self.model = Some(model);
+            return false;
+        };
+        let menus = [
+            self.slash.as_mut().map(|menu| &mut menu.start),
+            self.slash_dismissed.as_mut(),
+            self.mention.as_mut().map(|menu| &mut menu.start),
+            self.selected_image.as_mut().map(|(start, _)| start),
+            self.resize.as_mut().map(|resize| &mut resize.start),
+            self.pending_reveal.as_mut(),
+            self.find_center.as_mut(),
+        ];
+        let first = model.document.first_caret();
+        for start in menus.into_iter().flatten() {
+            *start = start.saturating_sub(removed).max(first);
+        }
+        if let EditorDragMode::Word(origin) | EditorDragMode::Block(origin) = &mut self.drag_mode {
+            *origin = origin.start.saturating_sub(removed).max(first)
+                ..origin.end.saturating_sub(removed).max(first);
+        }
+        self.drop_cursor = None;
+        let comments = model
+            .last_mapping
+            .take()
+            .filter(|_| self.comment_root.is_some())
+            .map(|mapping| remap_anchors_through_mapping(&self.comment_anchors, &mapping));
+        let before = model.revision;
+        model.revision += u64::from(dirty);
+        model.document.original = self.init.document.body.clone();
+        self.set_title(title);
+        self.install_displayed_model_clean(model, cx);
+        if let Some(comments) = comments {
+            self.set_comment_anchors(comments, cx);
+        }
+        let reveal = self.pending_reveal;
+        if dirty {
+            self.apply_edit(before, Ok(()), cx);
+        }
+        if top.item_ix == 0 {
+            top.offset_in_item = px(0.);
+        }
+        top.item_ix = top.item_ix.saturating_sub(1);
+        self.list.scroll_to(top);
+        self.pending_reveal = reveal;
+        if reveal.is_some() {
+            self.reveal_caret();
+        }
+        if let Some(position) = self.find_center {
+            self.center_on(position);
+        }
+        let target = self.link_target();
+        if let Some(link) = self.link_input.as_mut().filter(|_| adds_link) {
+            link.target = target;
+        }
+        true
     }
 
     pub fn saved_snapshot(&self) -> Option<(u64, DocumentSnapshot)> {
@@ -2939,6 +3103,43 @@ impl EditorPane {
     }
 
     #[cfg(test)]
+    pub(crate) fn append_for_test(&mut self, text: &str, cx: &mut Context<Self>) {
+        let end = self.model.as_ref().unwrap().document.units() - 1;
+        assert!(self.replace_text(Some(end..end), text, cx));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drop_file_for_test(
+        &mut self,
+        file: std::path::PathBuf,
+        boundary: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let end = self.model.as_ref().unwrap().document.units();
+        self.drop_cursor = Some(DropTarget::BlockBoundary(boundary.unwrap_or(end)));
+        self.drop_files(&[file], window, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn replace_for_test(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) {
+        assert!(self.replace_text(Some(range), text, cx));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn redo_for_test(&mut self, cx: &mut Context<Self>) {
+        let model = self.model.as_mut().unwrap();
+        let before = model.revision;
+        let result = model.redo();
+        self.edited(before, result, cx);
+    }
+
+    #[cfg(test)]
     pub(crate) fn undo_for_test(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(model) = &mut self.model else {
             return false;
@@ -3065,8 +3266,8 @@ impl EditorPane {
 
     fn shown_version(&self, body: &str, format: &str) -> Option<super::document::Document> {
         let body = conflict::stored_prosemirror(body.into(), format).ok()?;
-        let mut document =
-            super::document::Document::parse(with_title(body, self.title.as_deref())).ok()?;
+        let title = Self::title_above(self.title.clone(), self.title_below_first_line, &body);
+        let mut document = super::document::Document::parse_titled(body, title.as_deref()).ok()?;
         document.ensure_image_trailing_paragraphs();
         Some(document)
     }
@@ -3384,6 +3585,10 @@ impl EditorPane {
         }
     }
 
+    pub(crate) fn is_loading(&self) -> bool {
+        matches!(self.lifecycle, DocumentLifecycle::Loading { .. })
+    }
+
     pub(crate) fn load_failed(&self) -> bool {
         matches!(self.lifecycle, DocumentLifecycle::LoadFailed { .. })
     }
@@ -3551,6 +3756,15 @@ impl EditorPane {
     }
 
     pub(super) fn edited(&mut self, before: u64, result: EditResult<()>, cx: &mut Context<Self>) {
+        if self.apply_edit(before, result, cx) && self.backend == EditorBackend::LocalJournal {
+            cx.emit(EditorEvent::Dirty {
+                session_id: self.init.session_id.clone(),
+                dirty: true,
+            });
+        }
+    }
+
+    fn apply_edit(&mut self, before: u64, result: EditResult<()>, cx: &mut Context<Self>) -> bool {
         Caret::reset_entity(&self.caret, cx);
         if let Err(error) = result {
             if !self.is_remotely_deleted() {
@@ -3565,9 +3779,10 @@ impl EditorPane {
         }
         self.doubt_comments_from_another_document();
         let Some(model) = &mut self.model else {
-            return;
+            return false;
         };
-        if model.revision != before {
+        let changed = model.revision != before;
+        if changed {
             self.brief_preview_base_model = None;
             self.spell_menu = None;
             self.text_menu = None;
@@ -3659,10 +3874,6 @@ impl EditorPane {
                             journal.publish(model.revision, model.document.clone());
                         }
                     }
-                    cx.emit(EditorEvent::Dirty {
-                        session_id: self.init.session_id.clone(),
-                        dirty: true,
-                    });
                 }
                 EditorBackend::External => {
                     if !model.composing() && !self.read_only {
@@ -3700,6 +3911,7 @@ impl EditorPane {
             self.reveal_caret();
         }
         cx.notify();
+        changed
     }
 
     pub fn command(&mut self, command: BlockCommand, cx: &mut Context<Self>) {
@@ -4349,7 +4561,7 @@ impl EditorPane {
         }
     }
 
-    pub(super) fn is_attachment_importing(&self) -> bool {
+    pub(crate) fn is_attachment_importing(&self) -> bool {
         self.attachment_import.importing_epoch == Some(self.attachment_epoch)
     }
 
@@ -4358,6 +4570,10 @@ impl EditorPane {
             Some((epoch, previews)) if *epoch == self.attachment_epoch => previews.as_slice(),
             _ => &[],
         }
+    }
+
+    pub(crate) fn awaits_attachment(&self) -> bool {
+        self.is_attachment_importing() || !self.pending_attachment_previews().is_empty()
     }
 
     #[cfg(test)]
@@ -4816,7 +5032,7 @@ impl EditorPane {
             .insert(id, CachedAttachmentPreview { generation, result });
     }
 
-    pub(super) fn insert_pending_attachment(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn insert_pending_attachment(&mut self, cx: &mut Context<Self>) {
         if !self.can_mutate_document() {
             return;
         }
@@ -5767,6 +5983,7 @@ impl EditorPane {
         let generation = external.generation;
         let remote = external.snapshot;
         let local = model.document.clone();
+        let original = local.original.clone();
         let ancestor = journal.base();
         let base = if ancestor.body_format.as_ref() == "prosemirror_json" {
             normalize_stored_prosemirror(ancestor.body.clone())
@@ -5810,7 +6027,12 @@ impl EditorPane {
                     || this
                         .model
                         .as_ref()
-                        .is_none_or(|model| model.revision != revision || model.composing() || model.read_only)
+                        .is_none_or(|model| {
+                            model.revision != revision
+                                || !Arc::ptr_eq(&model.document.original, &original)
+                                || model.composing()
+                                || model.read_only
+                        })
                 {
                     this.warn("Draft changed during merge. Retry merge when typing has stopped.");
                     cx.notify();
@@ -6420,12 +6642,11 @@ impl EditorPane {
         {
             *ext = in_flight;
         }
-        let body = with_title(
-            normalize_stored_prosemirror(snapshot.body.clone()),
-            self.title.as_deref(),
-        );
+        let body = normalize_stored_prosemirror(snapshot.body.clone());
+        let (title, below) = (self.title.clone(), self.title_below_first_line);
         let job = cx.background_executor().spawn(async move {
-            let mut document = Document::parse(body)?;
+            let title = Self::title_above(title, below, &body);
+            let mut document = Document::parse_titled(body, title.as_deref())?;
             document.ensure_image_trailing_paragraphs();
             Ok(document)
         });
@@ -8478,12 +8699,6 @@ pub(super) fn normalize_stored_prosemirror(body: Arc<str>) -> Arc<str> {
     } else {
         body
     }
-}
-
-fn with_title(body: Arc<str>, title: Option<&str>) -> Arc<str> {
-    title
-        .and_then(|title| super::title::ensure_first_line_title(&body, title))
-        .map_or(body, Into::into)
 }
 
 fn interval_distance(value: Pixels, low: Pixels, high: Pixels) -> f32 {
