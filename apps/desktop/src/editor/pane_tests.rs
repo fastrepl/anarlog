@@ -7550,6 +7550,423 @@ fn note_menu_labels_are_not_cut_off_above_or_below() {
     });
 }
 
+fn grip(
+    editor: &Entity<EditorPane>,
+    text: &str,
+    cx: &mut VisualTestContext,
+) -> gpui::Point<gpui::Pixels> {
+    editor.read_with(cx, |editor, _| {
+        let row = editor
+            .layouts
+            .values()
+            .find(|layout| layout.row.text.as_ref() == text)
+            .expect("visible row");
+        let bounds = row.layout.bounds();
+        point(
+            bounds.left() - px(11.),
+            bounds.top() + row.layout.line_height() / 2.,
+        )
+    })
+}
+
+fn drag_grip(
+    editor: &Entity<EditorPane>,
+    text: &str,
+    to: gpui::Point<gpui::Pixels>,
+    cx: &mut VisualTestContext,
+) {
+    let from = grip(editor, text, cx);
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    frame(cx);
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    frame(cx);
+    for position in [from + point(px(4.), px(0.)), to] {
+        cx.simulate_mouse_move(position, MouseButton::Left, Modifiers::none());
+        frame(cx);
+    }
+}
+
+#[gpui::test]
+fn a_dragged_text_block_lands_where_the_line_is_shown_without_splitting_a_list(
+    cx: &mut TestAppContext,
+) {
+    let item = |text| json!({"type": "listItem", "content": [paragraph(text)]});
+    let list = json!({"type": "bulletList", "content": [item("a"), item("b"), item("c")]});
+    let content = vec![
+        paragraph("One"),
+        paragraph("Two"),
+        list.clone(),
+        paragraph("Three"),
+    ];
+    let (fixture, cx) = fixture(cx, content.clone());
+    let editor = fixture.editor.clone();
+    let original = body(&editor, cx);
+    editor.update(cx, |editor, _| {
+        let model = editor.model.as_mut().unwrap();
+        model.select(super::model::Selection::caret(3));
+    });
+
+    let over = grip(&editor, "b", cx) + point(px(40.), px(6.));
+    drag_grip(&editor, "One", over, cx);
+    let (_, line) = editor
+        .read_with(cx, |editor, _| editor.block_drop())
+        .expect("insertion line");
+    assert!(line > grip(&editor, "c", cx).y);
+    assert!(line < grip(&editor, "Three", cx).y);
+    cx.simulate_mouse_up(over, MouseButton::Left, Modifiers::none());
+    frame(cx);
+    assert_eq!(
+        body(&editor, cx)["content"],
+        json!([content[1], list, content[0], content[3]])
+    );
+    editor.read_with(cx, |editor, _| {
+        let model = editor.model.as_ref().unwrap();
+        let caret = model.document.resolve(model.selection.head).unwrap();
+        assert_eq!(
+            (inline_text(&caret.node.children).as_str(), caret.offset),
+            ("One", 2)
+        );
+    });
+
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(body(&editor, cx), original);
+
+    let beside = grip(&editor, "Two", cx) + point(px(40.), px(2.));
+    drag_grip(&editor, "Two", beside, cx);
+    assert!(editor.read_with(cx, |editor, _| editor.block_drop().is_none()));
+    cx.simulate_mouse_up(beside, MouseButton::Left, Modifiers::none());
+    assert_eq!(body(&editor, cx), original);
+}
+
+#[gpui::test]
+fn a_block_drag_moves_nothing_once_cancelled_locked_or_out_of_date(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![paragraph("One"), paragraph("Two"), paragraph("Three")],
+    );
+    let editor = fixture.editor.clone();
+    for interruption in ["escape", "lock", "edit"] {
+        let end = grip(&editor, "Three", cx) + point(px(40.), px(20.));
+        drag_grip(&editor, "One", end, cx);
+        assert!(editor.read_with(cx, |editor, _| editor.block_drop().is_some()));
+        match interruption {
+            "escape" => cx.simulate_keystrokes("escape"),
+            "lock" => editor.update(cx, |editor, cx| {
+                editor.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx)
+            }),
+            _ => type_x(&editor, cx),
+        }
+        let expected = body(&editor, cx);
+        assert!(editor.read_with(cx, |editor, _| editor.block_drop().is_none()));
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+        frame(cx);
+        assert_eq!(body(&editor, cx), expected, "{interruption}");
+        editor.update(cx, |editor, cx| {
+            editor.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx)
+        });
+        frame(cx);
+    }
+}
+
+#[gpui::test]
+fn pressing_a_grip_leaves_unfinished_text_in_its_line(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![paragraph("One"), paragraph("Two"), paragraph("Three")],
+    );
+    let editor = fixture.editor.clone();
+    let compose = |cx: &mut VisualTestContext| {
+        editor.update_in(cx, |editor, window, cx| {
+            let model = editor.model.as_mut().unwrap();
+            model.select(super::model::Selection::caret(9));
+            gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                editor, None, "한", None, window, cx,
+            );
+        });
+        frame(cx);
+    };
+    for (text, finished, expected) in [
+        ("One", false, ["One", "Twox", "Three"]),
+        ("Two한", false, ["One", "Twox", "Three"]),
+        ("One", true, ["Two한x", "Three", "One"]),
+        ("Two한", true, ["One", "Three", "Two한x"]),
+    ] {
+        compose(cx);
+        let from = grip(&editor, text, cx);
+        let to = grip(&editor, "Three", cx) + point(px(40.), px(20.));
+        cx.simulate_mouse_move(from, None, Modifiers::none());
+        frame(cx);
+        if finished {
+            editor.update_in(cx, |editor, window, cx| {
+                gpui::EntityInputHandler::unmark_text(editor, window, cx)
+            });
+        }
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        frame(cx);
+        for position in [from + point(px(4.), px(0.)), to] {
+            cx.simulate_mouse_move(position, MouseButton::Left, Modifiers::none());
+            frame(cx);
+        }
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        type_x(&editor, cx);
+        assert_eq!(texts(&editor, cx), expected, "{text} {finished}");
+        for _ in 0..3 {
+            if texts(&editor, cx) != ["One", "Two", "Three"] {
+                cx.simulate_keystrokes("secondary-z");
+            }
+        }
+        assert_eq!(texts(&editor, cx), ["One", "Two", "Three"]);
+        frame(cx);
+    }
+}
+
+#[gpui::test]
+fn a_heading_moves_when_dragged_beside_its_text(cx: &mut TestAppContext) {
+    let heading = |level: u8| {
+        json!({
+            "type": "heading",
+            "attrs": {"level": level},
+            "content": [{"type": "text", "text": format!("Heading {level}")}],
+        })
+    };
+    let (fixture, cx) = fixture(
+        cx,
+        vec![paragraph("One"), heading(1), heading(2), heading(3)],
+    );
+    let editor = fixture.editor.clone();
+    let start = ["One", "Heading 1", "Heading 2", "Heading 3"];
+    for text in &start[1..] {
+        let to = grip(&editor, "One", cx) + point(px(40.), px(-10.));
+        drag_grip(&editor, text, to, cx);
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        assert_eq!(texts(&editor, cx)[..2], [*text, "One"]);
+        cx.simulate_keystrokes("secondary-z");
+        assert_eq!(texts(&editor, cx), start);
+        frame(cx);
+    }
+}
+
+#[gpui::test]
+fn a_selected_image_can_be_deleted_after_its_move_is_undone(cx: &mut TestAppContext) {
+    let image = json!({"type": "image", "attrs": {"src": "https://example.com/a.png"}});
+    let (fixture, cx) = fixture(cx, vec![image, paragraph("One"), paragraph("Two")]);
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |editor, window, cx| {
+        let blocks = &editor.model.as_ref().unwrap().document.root.children;
+        let (id, end) = (blocks.get(0).unwrap().id, blocks.units());
+        editor.selected_image = Some((0, id));
+        editor.reorder(Some(id), |model| model.move_block(0, id, end), cx);
+        assert!(editor.undo_for_test(cx));
+        editor.focus.focus(window, cx);
+    });
+    frame(cx);
+    cx.simulate_keystrokes("delete");
+    assert_eq!(texts(&editor, cx), ["One", "Two"]);
+}
+
+#[gpui::test]
+fn a_summary_title_stays_first_when_blocks_move(cx: &mut TestAppContext) {
+    let title = json!({
+        "type": "heading",
+        "attrs": {"level": 1},
+        "content": [{"type": "text", "text": "Title"}],
+    });
+    let (fixture, cx) = fixture(cx, vec![title.clone(), paragraph("One"), paragraph("Two")]);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |editor, cx| {
+        editor.title = Some("Title".into());
+        cx.notify();
+    });
+    frame(cx);
+    let top = grip(&editor, "Title", cx) + point(px(40.), px(-8.));
+
+    drag_grip(&editor, "Title", grip(&editor, "Two", cx), cx);
+    assert!(!cx.update(|_, cx| cx.has_active_drag()));
+    cx.simulate_mouse_up(top, MouseButton::Left, Modifiers::none());
+    frame(cx);
+
+    drag_grip(&editor, "Two", top, cx);
+    cx.simulate_mouse_up(top, MouseButton::Left, Modifiers::none());
+    frame(cx);
+    assert_eq!(texts(&editor, cx), ["Title", "Two", "One"]);
+    cx.simulate_keystrokes("alt-up");
+    assert_eq!(texts(&editor, cx), ["Title", "Two", "One"]);
+    cx.simulate_keystrokes("alt-down");
+    assert_eq!(texts(&editor, cx), ["Title", "One", "Two"]);
+}
+
+#[gpui::test]
+fn a_comment_stays_on_its_block_through_a_move_undo_and_redo(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, ["ab", "cd", "ab", "cd"].map(paragraph).to_vec());
+    let editor = fixture.editor.clone();
+    let still = ("still", 1, 3);
+    let across = ("across", 1, 7);
+    editor.update(cx, |editor, cx| {
+        let anchors = [still, across, ("moved", 5, 7)].map(|(id, from, to)| {
+            super::comment_anchors::ResolvedCommentAnchor {
+                comment_id: id.into(),
+                from,
+                to,
+                added: None,
+            }
+        });
+        editor.set_comments(anchors.iter().map(|anchor| anchor.comment_id.clone()));
+        editor.set_comment_anchors(anchors.into(), cx);
+        let model = editor.model.as_mut().unwrap();
+        model.select(super::model::Selection::caret(5));
+    });
+    frame(cx);
+    let start = (
+        ["ab", "cd", "ab", "cd"],
+        vec![still, across, ("moved", 5, 7)],
+    );
+    let moved = (["ab", "ab", "cd", "cd"], vec![still, ("moved", 9, 11)]);
+    for (keys, (order, expected)) in [
+        ("alt-down", &moved),
+        ("secondary-z", &start),
+        ("secondary-shift-z", &moved),
+    ] {
+        cx.simulate_keystrokes(keys);
+        assert_eq!(texts(&editor, cx), order);
+        editor.read_with(cx, |editor, _| {
+            let shown: Vec<_> = editor
+                .comment_anchors()
+                .iter()
+                .map(|anchor| (anchor.comment_id.as_ref(), anchor.from, anchor.to))
+                .collect();
+            assert_eq!(&shown, expected, "{keys}");
+        });
+    }
+}
+
+#[gpui::test]
+fn a_comment_that_cannot_follow_its_text_is_hidden_instead_of_marking_other_text(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Alpha beta"), paragraph("Bravo")]);
+    let editor = fixture.editor.clone();
+    let comment_on = |from, to, cx: &mut VisualTestContext| {
+        editor.update(cx, |editor, cx| {
+            let anchor = super::comment_anchors::ResolvedCommentAnchor {
+                comment_id: "comment".into(),
+                from,
+                to,
+                added: None,
+            };
+            editor.set_comment_anchors(vec![anchor], cx);
+            let model = editor.model.as_mut().unwrap();
+            model.select(super::model::Selection::caret(1));
+        });
+        frame(cx);
+    };
+
+    comment_on(7, 15, cx);
+    cx.simulate_keystrokes("alt-down");
+    assert_eq!(texts(&editor, cx), ["Bravo", "Alpha beta"]);
+    assert!(editor.read_with(cx, |editor, _| editor.comment_anchors().is_empty()));
+}
+
+#[gpui::test]
+fn a_comment_across_blocks_never_marks_a_block_moved_into_it(cx: &mut TestAppContext) {
+    let content = ["Alpha beta", "Bravo", "Charlie", "Delta"].map(paragraph);
+    let (fixture, cx) = fixture(cx, content.to_vec());
+    let editor = fixture.editor.clone();
+    let mut highlights_after = |from: usize, to: usize| {
+        editor.update(cx, |editor, cx| {
+            let anchor = super::comment_anchors::ResolvedCommentAnchor {
+                comment_id: "comment".into(),
+                from: 7,
+                to: 18,
+                added: None,
+            };
+            editor.set_comment_anchors(vec![anchor], cx);
+            let blocks = &editor.model.as_ref().unwrap().document.root.children;
+            let (start, id, target) = (
+                blocks.prefix(from),
+                blocks.get(from).unwrap().id,
+                blocks.prefix(to),
+            );
+            editor.reorder(Some(id), |model| model.move_block(start, id, target), cx);
+            let kept = editor.comment_anchors().len();
+            assert!(editor.undo_for_test(cx));
+            kept
+        })
+    };
+    assert_eq!(highlights_after(2, 1), 0);
+    assert_eq!(highlights_after(3, 2), 1);
+    assert_eq!(highlights_after(3, 0), 1);
+}
+
+#[gpui::test]
+fn moving_a_visible_block_by_keyboard_keeps_the_scroll_position(cx: &mut TestAppContext) {
+    let blocks = (0..80).map(|n| paragraph(&format!("Block {n}"))).collect();
+    let (fixture, cx) = fixture(cx, blocks);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |editor, cx| {
+        let start = editor
+            .model
+            .as_ref()
+            .unwrap()
+            .document
+            .root
+            .children
+            .prefix(3);
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(start + 1));
+        editor.list.scroll_to(gpui::ListOffset::default());
+        cx.notify();
+    });
+    frame(cx);
+    cx.simulate_keystrokes("alt-down");
+    frame(cx);
+    assert_eq!(texts(&editor, cx)[4], "Block 3");
+    let top = editor.read_with(cx, |editor, _| editor.list.logical_scroll_top());
+    assert_eq!((top.item_ix, top.offset_in_item), (0, px(0.)));
+}
+
+#[gpui::test]
+fn dragging_a_block_to_the_edge_scrolls_to_a_further_drop(cx: &mut TestAppContext) {
+    let blocks = (0..80).map(|n| paragraph(&format!("Block {n}"))).collect();
+    let (fixture, cx) = fixture(cx, blocks);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |editor, cx| {
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(1));
+        editor.list.scroll_to(gpui::ListOffset::default());
+        cx.notify();
+    });
+    frame(cx);
+    let viewport = editor.read_with(cx, |editor, _| editor.viewport.unwrap());
+    let edge = point(viewport.center().x, viewport.bottom() - px(4.));
+    drag_grip(&editor, "Block 1", edge, cx);
+    settle(cx, |cx| {
+        cx.executor().advance_clock(Duration::from_millis(30));
+        editor.read_with(cx, |editor, _| {
+            editor.list.logical_scroll_top().item_ix > 20
+        })
+    });
+    frame(cx);
+    let (_, line) = editor
+        .read_with(cx, |editor, _| editor.block_drop())
+        .expect("insertion line");
+    assert!(viewport.contains(&point(edge.x, line)));
+    cx.simulate_mouse_up(edge, MouseButton::Left, Modifiers::none());
+    frame(cx);
+    let at = texts(&editor, cx)
+        .iter()
+        .position(|text| text == "Block 1")
+        .unwrap();
+    assert!(at > 20);
+    let landed = grip(&editor, "Block 1", cx);
+    assert!((landed.y - line).abs() < px(30.));
+}
+
 #[gpui::test]
 fn a_refusal_outlives_an_earlier_save_and_a_language_change(cx: &mut TestAppContext) {
     let nested = (0..62).fold(

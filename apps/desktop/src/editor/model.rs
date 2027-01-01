@@ -2242,7 +2242,7 @@ impl EditorModel {
         current.path == first.path
     }
 
-    pub fn move_block_atom(
+    pub fn move_block(
         &mut self,
         from_start: usize,
         id: u64,
@@ -2256,8 +2256,9 @@ impl EditorModel {
             .document
             .node(&from_path)
             .ok_or("Block no longer exists")?;
-        if !matches!(node.kind(), "image" | "fileAttachment" | "horizontalRule") {
-            return Err("Only image, attachment, or divider blocks can be reordered".into());
+        let text = matches!(node.kind(), "paragraph" | "heading");
+        if !text && !matches!(node.kind(), "image" | "fileAttachment" | "horizontalRule") {
+            return Err("Only text, image, attachment, or divider blocks can be reordered".into());
         }
         if from_path.len() != 1 {
             return Ok(());
@@ -2269,6 +2270,14 @@ impl EditorModel {
             return Ok(());
         }
         let before = self.checkpoint();
+        let endpoint = |position| {
+            let resolved = self.document.resolve(position).ok()?;
+            Some((resolved.node.id, resolved.offset))
+        };
+        let endpoints = (
+            endpoint(self.selection.anchor),
+            endpoint(self.selection.head),
+        );
         let without = root
             .children
             .splice(from_index..from_index + 1, &Sequence::default());
@@ -2280,8 +2289,15 @@ impl EditorModel {
         .min(without.len());
         let updated = without.splice(insert_at..insert_at, &Sequence::one(node.clone()));
         self.document.root = root.with_children(updated);
-        if node.kind() == "image" {
-            self.document.ensure_image_trailing_paragraphs();
+        self.document.ensure_image_trailing_paragraphs();
+        self.last_mapping = None;
+        if text && let (Some(anchor), Some(head)) = endpoints {
+            let position = |(id, offset)| Some(self.document.position_at_id(id)? + 1 + offset);
+            if let (Some(anchor), Some(head)) = (position(anchor), position(head)) {
+                self.selection = Selection { anchor, head };
+                self.record(before, 8192);
+                return Ok(());
+            }
         }
         let moved_index = (insert_at..self.document.root.children.len())
             .find(|&idx| {
@@ -2302,6 +2318,32 @@ impl EditorModel {
         self.selection = Selection::caret(next_caret);
         self.record(before, 8192);
         Ok(())
+    }
+
+    pub fn move_text_block(&mut self, up: bool, first: usize) -> EditResult<()> {
+        let (Ok(anchor), Ok(head)) = (
+            self.document.resolve(self.selection.anchor),
+            self.document.resolve(self.selection.head),
+        ) else {
+            return Ok(());
+        };
+        let blocks = &self.document.root.children;
+        let &[index] = head.path.as_slice() else {
+            return Ok(());
+        };
+        let target = if up {
+            index.saturating_sub(1)
+        } else {
+            index + 2
+        };
+        if anchor.path != head.path
+            || !matches!(head.node.kind(), "paragraph" | "heading")
+            || index < first
+            || !(first..=blocks.len()).contains(&target)
+        {
+            return Ok(());
+        }
+        self.move_block(blocks.prefix(index), head.node.id, blocks.prefix(target))
     }
 
     pub fn replace_all_plain_text(&mut self, text: &str) -> EditResult<()> {
