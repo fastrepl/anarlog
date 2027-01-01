@@ -3169,6 +3169,9 @@ impl EditorPane {
         anchors: Vec<ResolvedCommentAnchor>,
         cx: &mut Context<Self>,
     ) {
+        if !self.follows_comments() {
+            self.comment_history.forget_split_comments();
+        }
         self.comment_root = self.model.as_ref().map(|model| model.document.root.clone());
         if let Some(root) = &self.comment_root {
             self.comment_history.remember(root, &anchors);
@@ -3183,13 +3186,27 @@ impl EditorPane {
         &self.comment_anchors
     }
 
-    pub fn tracked_comment_anchors(&self) -> &[ResolvedCommentAnchor] {
-        let tracked = self
-            .comment_root
+    fn follows_comments(&self) -> bool {
+        self.comment_root
             .as_ref()
             .zip(self.model.as_ref())
-            .is_some_and(|(root, model)| Arc::ptr_eq(root, &model.document.root));
-        if tracked { &self.comment_anchors } else { &[] }
+            .is_some_and(|(root, model)| Arc::ptr_eq(root, &model.document.root))
+    }
+
+    pub fn tracked_comment_anchors(&self) -> &[ResolvedCommentAnchor] {
+        if self.follows_comments() {
+            &self.comment_anchors
+        } else {
+            &[]
+        }
+    }
+
+    pub fn split_comments(&self) -> HashSet<Arc<str>> {
+        if self.follows_comments() {
+            self.comment_history.split_comments()
+        } else {
+            HashSet::new()
+        }
     }
 
     fn doubt_comments_from_another_document(&mut self) {
@@ -3199,6 +3216,7 @@ impl EditorPane {
             for anchor in &mut self.comment_anchors {
                 anchor.added = None;
             }
+            self.comment_history.forget_split_comments();
         }
     }
 
@@ -3568,9 +3586,11 @@ impl EditorPane {
                             == new.children.units() + mapping.old.len()
                 };
                 let recalled = self.comment_history.recall(new, &self.comment_anchors);
-                self.comment_anchors = if let Some(mapping) = mapping.filter(complete) {
+                let mut returned = false;
+                let mut anchors = if let Some(mapping) = mapping.filter(complete) {
                     remap_anchors_through_mapping(&self.comment_anchors, new, &mapping)
                 } else if let Some(mut recalled) = recalled {
+                    returned = true;
                     let mut inserted = 0..0;
                     if recalled.has_new_comments || !recalled.moving.is_empty() {
                         let caret = model.selection.range().end;
@@ -3592,8 +3612,16 @@ impl EditorPane {
                     }
                     anchors
                 };
-                self.comment_history.sort(&mut self.comment_anchors);
-                self.comment_history.remember(new, &self.comment_anchors);
+                self.comment_history.follow_split_comments(
+                    root,
+                    new,
+                    &self.comment_anchors,
+                    &mut anchors,
+                    returned,
+                );
+                self.comment_history.sort(&mut anchors);
+                self.comment_history.remember(new, &anchors);
+                self.comment_anchors = anchors;
                 *root = new.clone();
             }
             match &mut self.lifecycle {

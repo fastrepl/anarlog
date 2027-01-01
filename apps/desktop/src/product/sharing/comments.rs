@@ -330,11 +330,13 @@ impl CommentsController {
         let can_comment = self.can_comment;
         let active = self.active_comment_id.clone();
         let pane = editor.read(cx);
+        let split = pane.split_comments();
         let resolved: Vec<ResolvedCommentAnchor> = pane.document().map_or_else(Vec::new, |doc| {
             resolve_comment_anchors(
                 doc,
                 self.content_revision,
-                self.anchored_comments(),
+                self.anchored_comments()
+                    .filter(|(id, ..)| !split.contains(id)),
                 pane.tracked_comment_anchors(),
             )
         });
@@ -381,10 +383,12 @@ impl CommentsController {
                 .collect();
             return;
         }
+        let split = pane.split_comments();
         let restored = restore_comment_anchors(
             document,
             self.content_revision,
-            self.anchored_comments(),
+            self.anchored_comments()
+                .filter(|(id, ..)| !split.contains(id)),
             pane.comment_anchors(),
             inserted,
             recalled,
@@ -1969,6 +1973,84 @@ mod tests {
             });
             assert_eq!(highlighted(cx), [expected], "after saving {keys}");
         }
+
+        drop(controller);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_comment_split_by_a_move_stays_hidden_until_its_text_is_whole_again(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("comment_move_split.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let rows = ["one", "two", "x", "one", "two"]
+            .map(|text| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]}));
+        let source: Arc<str> = json!({"type": "doc", "content": rows}).to_string().into();
+        let document = Document::parse(source.clone()).unwrap();
+        let comment = ShareComment {
+            comment_id: COMMENT_1.into(),
+            is_author: true,
+            snapshot_content_revision: 1,
+            body: "Why two?".into(),
+            anchor: capture_comment_anchor(&document, 14, 22),
+            created_at: "2026-07-21T10:00:00Z".into(),
+        };
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            let return_focus = cx.focus_handle();
+            EditorPane::external(context, document, false, return_focus, window, cx)
+        });
+        let controller =
+            cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(1), cx));
+        controller.update(cx, |controller, cx| {
+            controller.comments = vec![comment];
+            controller.attach_editor(&editor, cx);
+        });
+        editor.update_in(cx, |editor, window, cx| editor.focus_at_start(window, cx));
+        cx.run_until_parked();
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("one\ntwo\n".into()));
+
+        let highlighted = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                let anchors = editor.comment_anchors().iter();
+                anchors
+                    .map(|anchor| (anchor.from, anchor.to))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let whole = vec![(14, 22)];
+        for (revision, (keys, expected)) in (2..).zip([
+            ("down down down down alt-up", vec![]),
+            ("home secondary-v", vec![]),
+            ("secondary-z", vec![]),
+            ("alt-down", whole.clone()),
+            ("secondary-z", vec![]),
+            ("secondary-z", whole.clone()),
+            ("secondary-shift-z", vec![]),
+        ]) {
+            cx.simulate_keystrokes(keys);
+            assert_eq!(highlighted(cx), expected, "after {keys}");
+            controller.update(cx, |controller, cx| {
+                controller.update_access(true, true, Some(revision), cx)
+            });
+            assert_eq!(highlighted(cx), expected, "after saving {keys}");
+        }
+
+        editor.update(cx, |editor, cx| {
+            editor.replace_external_document(Document::parse(source).unwrap(), false, cx)
+        });
+        controller.update(cx, |controller, cx| {
+            controller.update_access(true, true, Some(20), cx)
+        });
+        assert_eq!(highlighted(cx), whole, "after another version was loaded");
 
         drop(controller);
         block_on(runtime.shutdown()).unwrap();

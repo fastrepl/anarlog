@@ -686,6 +686,31 @@ struct RememberedVersion {
     root: Weak<Node>,
     comments: CommentOrder,
     anchors: Vec<ResolvedCommentAnchor>,
+    split: Vec<SplitQuote>,
+}
+
+#[derive(Clone)]
+struct SplitQuote {
+    comment_id: Arc<str>,
+    rows: Arc<[NodeRef]>,
+    from: usize,
+    to: usize,
+    added: Option<usize>,
+}
+
+impl SplitQuote {
+    fn of(anchor: &ResolvedCommentAnchor, rows: &[(usize, NodeRef)]) -> Option<Self> {
+        let first = rows.partition_point(|(start, _)| *start <= anchor.from);
+        let last = rows.partition_point(|(start, _)| *start < anchor.to);
+        let rows = rows.get(first.checked_sub(1)?..last)?;
+        Some(Self {
+            comment_id: anchor.comment_id.clone(),
+            from: anchor.from - rows.first()?.0,
+            to: anchor.to - rows.last()?.0,
+            added: anchor.added,
+            rows: rows.iter().map(|(_, node)| node.clone()).collect(),
+        })
+    }
 }
 
 pub struct RecalledAnchors {
@@ -720,6 +745,7 @@ impl RecalledAnchors {
 pub struct CommentAnchorHistory {
     comments: CommentOrder,
     versions: Vec<RememberedVersion>,
+    split: Vec<SplitQuote>,
 }
 
 impl CommentAnchorHistory {
@@ -727,6 +753,86 @@ impl CommentAnchorHistory {
         let comments = ids.enumerate().map(|(order, id)| (id, order)).collect();
         if *self.comments != comments {
             self.comments = Arc::new(comments);
+        }
+        let comments = &self.comments;
+        self.split
+            .retain(|quote| comments.contains_key(&quote.comment_id));
+    }
+
+    pub fn split_comments(&self) -> HashSet<Arc<str>> {
+        let ids = self.split.iter().map(|quote| quote.comment_id.clone());
+        ids.collect()
+    }
+
+    pub fn forget_split_comments(&mut self) {
+        self.split.clear();
+    }
+
+    pub fn follow_split_comments(
+        &mut self,
+        old: &NodeRef,
+        new: &NodeRef,
+        held: &[ResolvedCommentAnchor],
+        anchors: &mut Vec<ResolvedCommentAnchor>,
+        recalled: bool,
+    ) {
+        if recalled && let Some(index) = self.position(&Arc::downgrade(new)) {
+            let version = &self.versions[index];
+            self.split
+                .retain(|quote| !version.comments.contains_key(&quote.comment_id));
+            let known = version.split.iter();
+            self.split.extend(
+                known
+                    .filter(|quote| self.comments.contains_key(&quote.comment_id))
+                    .cloned(),
+            );
+        }
+        let shown = comment_ids(anchors);
+        self.split
+            .retain(|quote| !shown.contains(&quote.comment_id));
+        let mut lost = held
+            .iter()
+            .filter(|anchor| !shown.contains(&anchor.comment_id))
+            .peekable();
+        if self.split.is_empty() && lost.peek().is_none() {
+            return;
+        }
+        let rows = textblocks(&new.children);
+        let places = rows.iter().enumerate();
+        let places: HashMap<_, _> = places.map(|(row, (_, node))| (node.id, row)).collect();
+        let place = |node: &NodeRef| {
+            let row = *places.get(&node.id)?;
+            Arc::ptr_eq(&rows[row].1, node).then_some(row)
+        };
+        let whole = |quote: &SplitQuote| {
+            let first = place(&quote.rows[0])?;
+            let mut following = quote.rows.iter().enumerate();
+            following
+                .all(|(offset, node)| place(node) == Some(first + offset))
+                .then(|| {
+                    let last = first + quote.rows.len() - 1;
+                    (rows[first].0 + quote.from, rows[last].0 + quote.to)
+                })
+        };
+        self.split.retain(|quote| {
+            let Some((from, to)) = whole(quote) else {
+                return true;
+            };
+            anchors.push(ResolvedCommentAnchor {
+                comment_id: quote.comment_id.clone(),
+                from,
+                to,
+                added: quote.added,
+            });
+            false
+        });
+        if lost.peek().is_some() {
+            let old_rows = textblocks(&old.children);
+            self.split.extend(lost.filter_map(|anchor| {
+                let quote = SplitQuote::of(anchor, &old_rows)?;
+                let moved = quote.rows.iter().all(|node| place(node).is_some());
+                (moved && whole(&quote).is_none()).then_some(quote)
+            }));
         }
     }
 
@@ -746,6 +852,7 @@ impl CommentAnchorHistory {
             root,
             comments: self.comments.clone(),
             anchors,
+            split: self.split.clone(),
         });
     }
 
