@@ -8336,6 +8336,37 @@ mod tests {
     }
 
     #[gpui::test]
+    fn typing_does_not_replace_a_selection_whose_paragraph_another_window_repeats_in_longer_text(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["first", "second"]);
+        let note = fixture.note.clone();
+        let (other, mut side) = second_window(&fixture, cx);
+        let side = &mut side;
+        settle_on_lines(&note, "first", &["Body"], cx);
+        settle_on_lines(&other, "first", &["Body"], side);
+        let text = cx.debug_bounds("summary-editor").unwrap().center();
+        cx.simulate_click(text, gpui::Modifiers::none());
+        cx.simulate_input(" one");
+        settle_on_lines(&note, "first", &["Body one"], cx);
+        settle_on_lines(&other, "first", &["Body one"], side);
+        cx.simulate_keystrokes("shift-left shift-left shift-left");
+
+        let repeated = ["Body one and Body one more"];
+        let editor = summary_editor(&other, "first", side);
+        edit_summary(&editor, summary_lines(&repeated), side);
+        settle_on_lines(&other, "first", &repeated, side);
+        settle_on_lines(&note, "first", &repeated, cx);
+        cx.simulate_input("lost");
+        assert!(!note.read_with(cx, |note, cx| note.has_unsaved_summary(cx)));
+        settle_on_lines(&note, "first", &repeated, cx);
+        cx.simulate_keystrokes("ctrl-end");
+        cx.simulate_input("X");
+        settle_on_lines(&note, "first", &["Body one and Body one moreX"], cx);
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn clicks_on_empty_space_do_not_rename_a_note_whose_summary_lost_its_text(
         cx: &mut gpui::TestAppContext,
     ) {

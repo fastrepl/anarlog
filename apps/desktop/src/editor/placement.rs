@@ -59,6 +59,12 @@ impl Lines {
                 .strip_suffix(tail)
                 .map(|kept| (last, kept.len()))
                 .filter(fits);
+            let found = (part == 1)
+                .then(|| copies_of(text, &now[first..=last]))
+                .flatten();
+            if found.is_some_and(|(_, [one, other])| one != other) {
+                return None;
+            }
             match (start, end) {
                 (Some(start), Some(end)) => {
                     let (before, after) = if first == last && end < start {
@@ -75,12 +81,16 @@ impl Lines {
                             tail.split_word_bounds(),
                             after.split_word_bounds(),
                         ));
-                    let kept_whole = (now[first].starts_with(text), now[last].ends_with(text));
-                    match (is_repeated, kept_whole) {
-                        (false, _) if is_start => end,
-                        (false, _) | (true, (true, false)) => start,
-                        (true, (false, true)) => end,
-                        (true, _) => return None,
+                    let kept = found.and_then(|(skipped, [(line, at), _])| {
+                        let (index, at) = (first + line, at.checked_sub(skipped)?);
+                        let is_whole = now[index].get(at..)?.starts_with(text);
+                        is_whole.then_some((index, at + head.len()))
+                    });
+                    match kept {
+                        Some(kept) if is_repeated || (kept != start && kept != end) => kept,
+                        _ if is_repeated => return None,
+                        _ if is_start => end,
+                        _ => start,
                     }
                 }
                 (start, end) => start
@@ -101,9 +111,58 @@ fn shares_a_word<'a>(
     old: impl Iterator<Item = &'a str>,
     new: impl Iterator<Item = &'a str>,
 ) -> bool {
+    let mut has_one_letter = false;
     old.zip(new)
         .take_while(|(old, new)| old == new)
-        .any(|(word, _)| word.contains(char::is_alphanumeric))
+        .map(|(word, _)| word)
+        .filter(|word| word.contains(char::is_alphanumeric))
+        .any(|word| {
+            let is_unspaced = word.starts_with(|letter| ('\u{e00}'..='\u{9fff}').contains(&letter));
+            !is_unspaced
+                || word.chars().nth(1).is_some()
+                || std::mem::replace(&mut has_one_letter, true)
+        })
+}
+
+fn copies_of(text: &str, lines: &[String]) -> Option<(usize, [(usize, usize); 2])> {
+    let is_word = |part: &str| {
+        part.contains(|letter: char| {
+            letter.is_alphanumeric() || ('\u{1f000}'..='\u{1faff}').contains(&letter)
+        })
+    };
+    let mut parts = text
+        .split_word_bound_indices()
+        .filter(|(_, part)| is_word(part));
+    let (from, only) = parts.next()?;
+    let (to, last) = parts.next_back().unwrap_or((from, only));
+    let words = &text[from..to + last.len()];
+    let takes_particles =
+        words.contains(' ') && words.ends_with(|letter| ('가'..='힣').contains(&letter));
+    let is_copy = |line: &str, at: usize| {
+        is_word_edge(line, at) && (takes_particles || is_word_edge(line, at + words.len()))
+    };
+    let lines = lines.iter().enumerate();
+    let one = lines.clone().find_map(|(index, line)| {
+        let mut found = line.match_indices(words).map(|(at, _)| at);
+        Some((index, found.find(|&at| is_copy(line, at))?))
+    })?;
+    let other = lines.rev().find_map(|(index, line)| {
+        let mut found = line.rmatch_indices(words).map(|(at, _)| at);
+        Some((index, found.find(|&at| is_copy(line, at))?))
+    })?;
+    Some((from, [one, other]))
+}
+
+fn is_word_edge(line: &str, at: usize) -> bool {
+    let from = line[..at].char_indices().rev().nth(1);
+    let from = from.map_or(0, |(from, _)| from);
+    let near = line[at..].char_indices().nth(2);
+    let near = &line[from..near.map_or(line.len(), |(to, _)| at + to)];
+    at == 0
+        || at == line.len()
+        || near
+            .split_word_bound_indices()
+            .any(|(edge, _)| from + edge == at)
 }
 
 fn is_edited(old: &str, new: &str) -> bool {
@@ -218,6 +277,13 @@ mod tests {
             ("T/<Alpha> beta", "T/Alpha <Alpha> beta"),
             ("T/회의 |준비 😀", "T/회의 회의 |준비 😀"),
             ("Al|pha/Body", "Al|pha Alpha/Body"),
+            ("T/Alpha |beta", "T/Alpha Alpha |beta beta"),
+            ("T/Alpha |beta", "T/Alpha |beta and Alphabet"),
+            ("T/in|", "T/in| winter, indoors"),
+            ("T/회의|", "T/회의|록은 회의실에"),
+            ("T/A、|B", "T/A、|X、B"),
+            ("T/今天|开会", "T/今天|明天开会"),
+            ("T/-|", "T/-| a - b"),
         ] {
             let ((before, selection), (after, expected)) = (marked(old), marked(new));
             let selection = selection.unwrap();
@@ -262,6 +328,16 @@ mod tests {
             ("T/One two |three", "T/One two /two three"),
             ("T/회의 |준비 😀", "T/회의 준비 😀 회의 준비 😀"),
             ("T/会議|記録", "T/会議記録会議記録"),
+            ("T/Alpha |beta", "T/Alpha beta Alpha beta."),
+            ("T/Alpha |beta", "T/New Alpha beta Alpha beta"),
+            ("T/Alpha |beta", "T/Alpha beta Alpha beta beta"),
+            ("T/Alpha |beta.", "T/Alpha beta, Alpha beta."),
+            ("T/Alpha beta|", "T/Alpha beta and Alpha beta too"),
+            ("T/Alpha <beta>", "T/Alpha beta Alpha beta more"),
+            ("T/a b |a", "T/a b a b a a"),
+            ("T/né |ok", "T/né ok and né ok too"),
+            ("T/회의 |준비", "T/회의 준비와 회의 준비 더"),
+            ("T/😀|", "T/😀 and 😀 too"),
         ] {
             let ((before, selection), (after, _)) = (marked(old), marked(new));
             let selection = selection.unwrap();
