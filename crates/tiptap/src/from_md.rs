@@ -74,7 +74,7 @@ fn convert_table(t: &mdast::Table) -> Value {
 fn convert_table_cell(cell: &mdast::TableCell, cell_type: &str) -> Value {
     let mut content = Vec::new();
     let mut inline = Vec::new();
-    for node in cell.children.iter().flat_map(split_cell_breaks) {
+    for node in cell.children.iter().cloned().flat_map(split_cell_breaks) {
         match convert_inline_node(&node) {
             Some(image) if image["type"] == "image" => {
                 if !inline.is_empty() {
@@ -94,34 +94,46 @@ fn convert_table_cell(cell: &mdast::TableCell, cell_type: &str) -> Value {
     json!({ "type": cell_type, "content": content })
 }
 
-fn split_cell_breaks(node: &mdast::Node) -> Vec<mdast::Node> {
+fn split_cell_breaks(mut node: mdast::Node) -> Vec<mdast::Node> {
     let line_break = mdast::Node::Break(mdast::Break { position: None });
-    if let mdast::Node::Html(h) = node
+    if let mdast::Node::Html(h) = &node
         && matches!(h.value.as_str(), "<br>" | "<br/>" | "<br />")
     {
         return vec![line_break];
     }
-    let Some(children) = node.children() else {
-        return vec![node.clone()];
+    let Some(children) = node.children_mut().map(std::mem::take) else {
+        return vec![node];
     };
-    let children: Vec<mdast::Node> = children.iter().flat_map(split_cell_breaks).collect();
-    let parts: Vec<mdast::Node> = children
+    let children: Vec<mdast::Node> = children.into_iter().flat_map(split_cell_breaks).collect();
+    let mut parts = children
         .split(|child| matches!(child, mdast::Node::Break(_)))
-        .map(|part| {
-            let mut node = node.clone();
-            if let Some(children) = node.children_mut() {
-                *children = part.to_vec();
-            }
-            node
-        })
-        .collect();
+        .enumerate()
+        .peekable();
     let mut result = Vec::new();
-    for (i, part) in parts.into_iter().enumerate() {
+    while let Some((i, part)) = parts.next() {
         if i > 0 {
             result.push(line_break.clone());
         }
-        if part.children().is_some_and(|c| !c.is_empty()) {
-            result.push(part);
+        let mut part = part.to_vec();
+        // `**a **` is not valid emphasis, and HTML ignores spaces around `<br>`.
+        if i > 0
+            && let Some(mdast::Node::Text(text)) = part.first_mut()
+        {
+            text.value = text.value.trim_ascii_start().to_string();
+        }
+        if parts.peek().is_some()
+            && let Some(mdast::Node::Text(text)) = part.last_mut()
+        {
+            text.value = text.value.trim_ascii_end().to_string();
+        }
+        part.retain(|child| !matches!(child, mdast::Node::Text(text) if text.value.is_empty()));
+        if !part.is_empty() {
+            // `node` has no children here, so this only copies the wrapper.
+            let mut wrapper = node.clone();
+            if let Some(children) = wrapper.children_mut() {
+                *children = part;
+            }
+            result.push(wrapper);
         }
     }
     result

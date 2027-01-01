@@ -1356,6 +1356,18 @@ fn line_breaks_inside_formatted_table_text_are_kept() {
         tiptap_json_to_md(&json).unwrap(),
         "| h |\n| - |\n| **a**<br>**b** |\n"
     );
+
+    for (cell, expected) in [
+        ("**a <br> b**", "**a**<br>**b**"),
+        ("*a <br> b*", "*a*<br>*b*"),
+        ("[a <br> b](u)", "[a](u)<br>[b](u)"),
+    ] {
+        let json = md_to_tiptap_json(&format!("| h |\n| - |\n| {cell} |\n")).unwrap();
+        let md = tiptap_json_to_md(&json).unwrap();
+
+        assert_eq!(md, format!("| h |\n| - |\n| {expected} |\n"));
+        assert_eq!(md_to_tiptap_json(&md).unwrap(), json);
+    }
 }
 
 #[test]
