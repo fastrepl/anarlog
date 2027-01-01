@@ -12651,3 +12651,15 @@ msgstr "Link"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Weniger anzeigen"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Die Zusammenfassung wurde geändert. Klicken Sie oder verwenden Sie die Pfeiltasten, um den Cursor zu platzieren."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Die Zusammenfassung wurde geändert. Drücken Sie Ende und dann die Eingabetaste, um unter dem Titel zu schreiben."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Die Zusammenfassung wurde geändert. Drücken Sie Befehlstaste+Abwärtspfeil und dann die Eingabetaste, um unter dem Titel zu schreiben."

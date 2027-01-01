@@ -338,6 +338,7 @@ pub struct Toasts {
     hovered: bool,
     hidden: bool,
     covered: HashSet<SharedString>,
+    hint: Option<SharedString>,
     ticker: Option<Task<()>>,
     tight: bool,
     notice_focus: Option<[FocusHandle; 2]>,
@@ -384,6 +385,39 @@ impl Global for DraftInset {}
 struct Covered(RefCell<HashMap<WindowId, HashSet<SharedString>>>);
 
 impl Global for Covered {}
+
+#[derive(Default)]
+struct Hints(RefCell<HashMap<WindowId, Toast>>);
+
+impl Global for Hints {}
+
+fn hint_toast(message: &'static str, cx: &App) -> Toast {
+    let text = crate::i18n::t_resolved(message, cx);
+    Toast::warning(text.text)
+        .locale(text.locale)
+        .id(text.text)
+        .sticky()
+}
+
+pub fn repeat_hint(message: &'static str, window: &Window, cx: &mut App) {
+    show_for(window.window_handle(), hint_toast(message, cx), cx);
+}
+
+pub fn hint(message: &'static str, cx: &App) -> impl IntoElement {
+    let toast = hint_toast(message, cx);
+    canvas(
+        move |_, window, cx| {
+            if let Some(hints) = cx.try_global::<Hints>() {
+                hints
+                    .0
+                    .borrow_mut()
+                    .insert(window.window_handle().window_id(), toast);
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+}
 
 pub fn stands_in_for(id: impl Into<SharedString>) -> impl IntoElement {
     let id = id.into();
@@ -464,12 +498,14 @@ pub fn install(cx: &mut App) -> Entity<Toasts> {
 pub fn stack(cx: &mut App) -> Entity<Toasts> {
     cx.default_global::<KeptClear>();
     cx.default_global::<Covered>();
+    cx.default_global::<Hints>();
     cx.default_global::<DraftInset>();
     cx.new(|_| Toasts {
         items: Vec::new(),
         hovered: false,
         hidden: false,
         covered: HashSet::new(),
+        hint: None,
         ticker: None,
         tight: false,
         notice_focus: None,
@@ -2108,6 +2144,23 @@ impl Render for Toasts {
                         })
                     });
                 }
+                let hint = cx.global::<Hints>().0.borrow_mut().remove(&window_id);
+                if toasts.read(cx).hint.as_ref() != hint.as_ref().map(Toast::id_ref) {
+                    let toasts = toasts.clone();
+                    cx.defer(move |cx| {
+                        if let Some(shown) = toasts.update(cx, |toasts, _| {
+                            std::mem::replace(
+                                &mut toasts.hint,
+                                hint.as_ref().map(|hint| hint.id.clone()),
+                            )
+                        }) {
+                            toasts.update(cx, |toasts, cx| toasts.close(shown, cx));
+                        }
+                        if let Some(hint) = hint {
+                            show_in(&toasts, hint, cx);
+                        }
+                    });
+                }
                 if toasts.read(cx).covered != covered {
                     let toasts = toasts.clone();
                     cx.defer(move |cx| {
@@ -2311,6 +2364,7 @@ mod tests {
             hovered: false,
             hidden: false,
             covered: HashSet::new(),
+            hint: None,
             ticker: None,
             tight: false,
             notice_focus: None,

@@ -11607,3 +11607,15 @@ msgstr "Linkki"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Näytä vähemmän"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Yhteenveto muuttui. Sijoita kohdistin napsauttamalla tai nuolinäppäimillä."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Yhteenveto muuttui. Kirjoita otsikon alle painamalla ensin End ja sitten Enter."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Yhteenveto muuttui. Kirjoita otsikon alle painamalla ensin Command+alanuoli ja sitten Return."

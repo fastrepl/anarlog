@@ -11496,3 +11496,15 @@ msgstr "Link"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Afișați mai puțin"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Rezumatul s-a schimbat. Faceți clic sau folosiți tastele săgeată pentru a plasa cursorul."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Rezumatul s-a schimbat. Apăsați End, apoi Enter pentru a scrie sub titlu."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Rezumatul s-a schimbat. Apăsați Command+Săgeată jos, apoi Return pentru a scrie sub titlu."

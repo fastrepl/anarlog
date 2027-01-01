@@ -11721,3 +11721,15 @@ msgstr "Link"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Uri inqas"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Is-sommarju nbidel. Ikklikkja jew uża t-tasti tal-vleġeġ biex tqiegħed il-cursor."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Is-sommarju nbidel. Agħfas End, imbagħad Enter biex tikteb taħt it-titlu."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Is-sommarju nbidel. Agħfas Command+Vleġġa 'l Isfel, imbagħad Return biex tikteb taħt it-titlu."

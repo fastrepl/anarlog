@@ -11495,3 +11495,15 @@ msgstr "Liamm"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Diskouez nebeutoc'h"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Cheñchet eo an diverradenn. Klikit pe implijit ar birioù evit dibab pelec'h skrivañ."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Cheñchet eo an diverradenn. Pouezit war Fin, ha goude war Entrée, evit skrivañ dindan an titl."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Cheñchet eo an diverradenn. Pouezit war Command+Bir d'an traoñ, ha goude war Return, evit skrivañ dindan an titl."

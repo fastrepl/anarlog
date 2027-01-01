@@ -65,6 +65,11 @@ const NOT_LOADED_TITLE: &str = "This text couldn't be opened.";
 const NOT_LOADED_DETAIL: &str = "Opening it didn't change what's saved, but it can't be shown or edited here. If you imported it from a file, keep that file.";
 const REMOTELY_DELETED_MESSAGE: &str =
     "This document was removed remotely; local content retained.";
+const ONLY_TITLE_LEFT_MESSAGE: &str = if cfg!(target_os = "macos") {
+    "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+} else {
+    "Summary changed. Press End, then Enter to write below the title."
+};
 const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your draft and composition are retained; resolve before saving.";
 const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
 const WATCH_STOPPED_MESSAGE: &str =
@@ -270,6 +275,7 @@ pub struct EditorPane {
     pub(super) pending_composition_publish: bool,
     pub(super) model: Option<EditorModel>,
     pub(super) brief_preview_base_model: Option<EditorModel>,
+    pub(super) replaced: Option<super::model::Place>,
     pub(super) focus: FocusHandle,
     pub(super) caret: Entity<Caret>,
     pub(super) journal: Option<SaveJournal>,
@@ -620,6 +626,7 @@ impl EditorPane {
             focus,
             model: Some(model),
             brief_preview_base_model: None,
+            replaced: None,
             journal: None,
             lifecycle: DocumentLifecycle::Loaded(SyncState::Clean),
             first_store: FirstStore::Settled,
@@ -943,6 +950,11 @@ impl EditorPane {
                         };
                         this.list_count = document.root.children.render_blocks();
                         let mut model = EditorModel::new(document);
+                        let replaced = this.replaced.clone();
+                        let is_replacing = replaced.is_some();
+                        if let Some(place) = replaced {
+                            model.continue_from(place);
+                        }
                         this.journal = Some(journal);
                         events = Some(receiver);
                         match pending_watch {
@@ -983,6 +995,9 @@ impl EditorPane {
                                     this.message.clear();
                                 }
                             }
+                        }
+                        if is_replacing && !this.is_place_lost() {
+                            this.reveal_caret();
                         }
                     }
                     Err(error) => {
@@ -1028,6 +1043,7 @@ impl EditorPane {
             focus,
             model: None,
             brief_preview_base_model: None,
+            replaced: None,
             journal: None,
             lifecycle: DocumentLifecycle::Loading {
                 pending_watch: None,
@@ -1165,6 +1181,64 @@ impl EditorPane {
         Caret::reset_entity(&self.caret, cx);
         self.reveal_caret();
         cx.notify();
+    }
+
+    pub fn continue_from(&mut self, shown: &Self, focused: Option<&FocusHandle>, cx: &App) -> bool {
+        self.replaced = match &shown.model {
+            Some(model) => Some(model.place()),
+            None => shown.replaced.clone(),
+        };
+        let link_field = shown.link_input.as_ref();
+        let link_field = link_field.map(|link| link.input.focus_handle(cx));
+        let closes_focused = shown
+            .attachment_backup_focuses
+            .values()
+            .chain(&link_field)
+            .any(|focus| Some(focus) == focused);
+        if closes_focused {
+            self.replaced = Some(super::model::Place::Lost);
+        }
+        closes_focused || focused == Some(&shown.focus)
+    }
+
+    pub(super) fn miss_gesture(&mut self) {
+        if let Some(place) = &mut self.replaced {
+            *place = super::model::Place::Lost;
+            if let Some(model) = &mut self.model {
+                model.lose_place();
+            }
+        }
+    }
+
+    fn is_only_title_left(&self) -> bool {
+        self.model.as_ref().is_some_and(|model| {
+            model.lost && surface::block_index(&model.document, model.selection.head) == Some(0)
+        })
+    }
+
+    fn is_beside_title_left_alone(&self, position: Point<Pixels>) -> bool {
+        self.is_only_title_left()
+            && !self
+                .layouts
+                .values()
+                .any(|layout| layout.layout.bounds().contains(&position))
+    }
+
+    fn keeps_place_lost(
+        &self,
+        position: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let is_kept = self.is_beside_title_left_alone(position);
+        if is_kept && !self.read_only {
+            crate::application::toasts::repeat_hint(ONLY_TITLE_LEFT_MESSAGE, window, cx);
+        }
+        is_kept
+    }
+
+    pub(super) fn is_place_lost(&self) -> bool {
+        self.model.as_ref().is_some_and(|model| model.lost)
     }
 
     pub fn focus_at_pixel_width(
@@ -1367,10 +1441,15 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.miss_gesture();
         if self.model.as_ref().is_none_or(EditorModel::composing) {
             return false;
         }
         self.close_link_editor(window, cx);
+        if self.keeps_place_lost(click, window, cx) {
+            self.focus.focus(window, cx);
+            return true;
+        }
         let misspelling = self
             .layouts
             .values()
@@ -1645,7 +1724,8 @@ impl EditorPane {
         block_mode: bool,
         cx: &mut Context<Self>,
     ) {
-        let cursor = (bounds.contains(&position) && !declined && !self.read_only)
+        let is_refused = !block_mode && self.is_beside_title_left_alone(position);
+        let cursor = (bounds.contains(&position) && !declined && !self.read_only && !is_refused)
             .then(|| self.drop_hit(position, block_mode))
             .flatten();
         if self.drop_cursor != cursor
@@ -1848,6 +1928,16 @@ impl EditorPane {
         cx: &mut Context<Self>,
     ) {
         if self.read_only {
+            return;
+        }
+        if self.replaced.is_some() {
+            self.miss_gesture();
+            self.focus.focus(window, cx);
+            return;
+        }
+        if self.keeps_place_lost(window.mouse_position(), window, cx) {
+            self.drop_cursor = None;
+            self.focus.focus(window, cx);
             return;
         }
         let position = self
@@ -6504,10 +6594,17 @@ impl EditorPane {
                             this.invalidate_spellcheck();
                             this.list_count = document.root.children.render_blocks();
                             let mut model = EditorModel::new(document);
+                            let shown = this.model.take().filter(|_| this.title.is_some());
+                            if let Some(shown) = &shown {
+                                model.continue_from(shown.place());
+                            }
                             model.read_only = this.read_only;
                             this.model = Some(model);
                             this.brief_preview_base_model = None;
                             this.reset_list(cx);
+                            if shown.is_some() && !this.is_place_lost() {
+                                this.reveal_caret();
+                            }
                             this.init.document = snapshot;
                             this.pending_composition_publish = false;
                             this.projection.clear();
@@ -7441,7 +7538,7 @@ impl Render for EditorPane {
                     && self
                         .model
                         .as_ref()
-                        .is_some_and(|model| model.selection.is_empty())
+                        .is_some_and(|model| model.selection.is_empty() && !model.lost)
                     && self.link_input.is_none(),
                 window,
                 cx,
@@ -7507,6 +7604,9 @@ impl Render for EditorPane {
         let menu_position =
             popup_position(mention_start.and_then(anchor_at).or(caret), 280., 256., 4.);
         self.prune_projection();
+        if self.model.is_some() {
+            self.replaced = None;
+        }
         self.layouts.clear();
         self.a11y_layouts.borrow_mut().clear();
         self.image_bounds.clear();
@@ -7877,6 +7977,7 @@ impl Render for EditorPane {
                             let text = text.to_string();
                             let _ = weak_replace.update(cx, |this, cx| {
                                 if !this.read_only
+                                    && !this.is_place_lost()
                                     && let Some(model) = &mut this.model
                                 {
                                     let before = model.revision;
@@ -8019,6 +8120,10 @@ impl Render for EditorPane {
                         }
                         return;
                     }
+                    this.miss_gesture();
+                    if this.keeps_place_lost(event.position, window, cx) {
+                        return;
+                    }
                     if let Some((position, wrap_end)) = this.hit_with_affinity(event.position)
                         && let Some(model) = &mut this.model
                     {
@@ -8048,7 +8153,7 @@ impl Render for EditorPane {
                                 }
                             }
                             _ => {
-                                let anchor = if event.modifiers.shift {
+                                let anchor = if event.modifiers.shift && !model.lost {
                                     model.selection.anchor
                                 } else {
                                     position
@@ -8327,6 +8432,20 @@ impl Render for EditorPane {
             .children(menu.map(gpui::deferred))
             .children(mentions.map(gpui::deferred))
             .children(text_menu)
+            .when(
+                !self.read_only
+                    && self.is_place_lost()
+                    && self.focus.is_focused(window)
+                    && window.is_window_active(),
+                |view| {
+                    let message = if self.is_only_title_left() {
+                        ONLY_TITLE_LEFT_MESSAGE
+                    } else {
+                        "Summary changed. Click or use the arrow keys to place the cursor."
+                    };
+                    view.child(crate::application::toasts::hint(message, cx))
+                },
+            )
             .child(
                 canvas(
                     move |_, _, _| (),

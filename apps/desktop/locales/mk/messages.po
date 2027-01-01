@@ -11498,3 +11498,15 @@ msgstr "Врска"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Прикажи помалку"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Резимето е сменето. Кликнете или користете ги копчињата со стрелки за да го поставите курсорот."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Резимето е сменето. Притиснете End, па Enter за да пишувате под насловот."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Резимето е сменето. Притиснете Command+стрелка надолу, па Return за да пишувате под насловот."

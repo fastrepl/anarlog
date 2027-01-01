@@ -11462,3 +11462,15 @@ msgstr "IT管理者によってGoogle Antigravityがオフにされています�
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "リンク"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "要約が変更されました。クリックするか矢印キーを使って、カーソルの位置を指定してください。"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "要約が変更されました。タイトルの下に入力するには、Endキーを押してからEnterキーを押してください。"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "要約が変更されました。タイトルの下に入力するには、Command+下矢印キーを押してからReturnキーを押してください。"

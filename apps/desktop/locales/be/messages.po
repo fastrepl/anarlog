@@ -11489,3 +11489,15 @@ msgstr "Спасылка"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Паказаць менш"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Зводка змянілася. Націсніце ў патрэбным месцы або скарыстайцеся клавішамі са стрэлкамі, каб паставіць курсор."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Зводка змянілася. Націсніце End, а потым Enter, каб пісаць пад назвай."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Зводка змянілася. Націсніце Command+стрэлка ўніз, а потым Return, каб пісаць пад назвай."

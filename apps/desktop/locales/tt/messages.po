@@ -11695,3 +11695,15 @@ msgstr "Сылтама"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Азрак күрсәтү"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Кыскача эчтәлек үзгәрде. Курсорны кую өчен басыгыз яки ук клавишаларын кулланыгыз."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Кыскача эчтәлек үзгәрде. Исем астында язу өчен башта End, аннары Enter клавишасына басыгыз."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Кыскача эчтәлек үзгәрде. Исем астында язу өчен башта Command+аска ук, аннары Return клавишасына басыгыз."

@@ -11610,3 +11610,15 @@ msgstr "Nasc"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Taispeáin níos lú"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Athraíodh an achoimre. Cliceáil nó úsáid na saigheadeochracha chun an cúrsóir a shuíomh."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Athraíodh an achoimre. Brúigh End, ansin Enter, le scríobh faoin teideal."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Athraíodh an achoimre. Brúigh Command+Saighead Síos, ansin Return, le scríobh faoin teideal."

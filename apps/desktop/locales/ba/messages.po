@@ -11490,3 +11490,15 @@ msgstr "Һылтанма"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Әҙерәк күрһәтеү"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Йомғаҡ үҙгәргән. Курсорҙы ҡуйыу өсөн баҫығыҙ йәки уҡ клавишаларын ҡулланығыҙ."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Йомғаҡ үҙгәргән. Исем аҫтында яҙыу өсөн башта End, аҙаҡ Enter клавишаһына баҫығыҙ."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Йомғаҡ үҙгәргән. Исем аҫтында яҙыу өсөн башта Command+аҫҡа уҡ, аҙаҡ Return клавишаһына баҫығыҙ."

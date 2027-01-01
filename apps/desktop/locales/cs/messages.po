@@ -11496,3 +11496,15 @@ msgstr "Odkaz"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Zobrazit méně"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Souhrn se změnil. Kliknutím nebo šipkami umístěte kurzor."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Souhrn se změnil. Stiskněte End a potom Enter, abyste mohli psát pod název."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Souhrn se změnil. Stiskněte Command+šipka dolů a potom Return, abyste mohli psát pod název."

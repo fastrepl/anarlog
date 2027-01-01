@@ -11836,3 +11836,15 @@ msgstr "लिंक"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "कमी दाखवा"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "सारांश बदलला आहे. कर्सर ठेवण्यासाठी क्लिक करा किंवा बाणाच्या की वापरा."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "सारांश बदलला आहे. शीर्षकाखाली लिहिण्यासाठी End, त्यानंतर Enter दाबा."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "सारांश बदलला आहे. शीर्षकाखाली लिहिण्यासाठी Command+खाली बाण, त्यानंतर Return दाबा."

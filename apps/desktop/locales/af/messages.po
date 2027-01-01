@@ -11490,3 +11490,15 @@ msgstr "Skakel"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Wys minder"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Die opsomming het verander. Klik of gebruik die pyltjiesleutels om die invoegpunt te plaas."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Die opsomming het verander. Druk End en dan Enter om onder die titel te skryf."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Die opsomming het verander. Druk Command+Afpyltjie en dan Return om onder die titel te skryf."

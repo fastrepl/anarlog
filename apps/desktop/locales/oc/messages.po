@@ -11721,3 +11721,15 @@ msgstr "Ligam"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Afichar mens"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Lo resumit a cambiat. Clicatz o utilizatz las tòcas de sageta per plaçar lo cursor."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Lo resumit a cambiat. Quichatz Fin, puèi Entrée per escriure jos lo títol."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Lo resumit a cambiat. Quichatz Command+Sageta bas, puèi Return per escriure jos lo títol."

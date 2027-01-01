@@ -11498,3 +11498,15 @@ msgstr "Σύνδεσμος"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Εμφάνιση λιγότερων"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Η σύνοψη άλλαξε. Κάντε κλικ ή χρησιμοποιήστε τα πλήκτρα βέλους για να τοποθετήσετε τον δρομέα."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Η σύνοψη άλλαξε. Πατήστε End και μετά Enter για να γράψετε κάτω από τον τίτλο."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Η σύνοψη άλλαξε. Πατήστε Command+Κάτω βέλος και μετά Return για να γράψετε κάτω από τον τίτλο."

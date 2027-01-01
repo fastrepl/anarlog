@@ -11490,3 +11490,15 @@ msgstr "Link"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Prikaži manje"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Sažetak je promijenjen. Kliknite ili koristite tipke sa strelicama da postavite kursor."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Sažetak je promijenjen. Pritisnite End, a zatim Enter da pišete ispod naslova."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Sažetak je promijenjen. Pritisnite Command+strelica nadolje, a zatim Return da pišete ispod naslova."

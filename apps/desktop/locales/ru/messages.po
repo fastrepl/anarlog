@@ -10774,3 +10774,15 @@ msgstr "Системный администратор отключил Google An
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Ссылка"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Конспект изменился. Нажмите в нужном месте или используйте клавиши со стрелками, чтобы поставить курсор."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Конспект изменился. Нажмите End, затем Enter, чтобы писать под заголовком."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Конспект изменился. Нажмите Command+стрелка вниз, затем Return, чтобы писать под заголовком."

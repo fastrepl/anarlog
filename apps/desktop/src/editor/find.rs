@@ -145,7 +145,7 @@ pub fn highlight_ranges(text: &str, query: &str, options: FindOptions) -> Vec<Ra
     merged
 }
 
-fn textblocks(document: &Document) -> Vec<(Range<usize>, &NodeRef)> {
+pub(super) fn textblocks(document: &Document) -> Vec<(Range<usize>, &NodeRef)> {
     fn visit<'a>(node: &'a NodeRef, start: usize, found: &mut Vec<(Range<usize>, &'a NodeRef)>) {
         for index in 0..node.children.len() {
             let child = node.children.get(index).expect("child");

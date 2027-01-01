@@ -11331,3 +11331,15 @@ msgstr "Link"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Manner weisen"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "De Resumé gouf geännert. Klickt oder benotzt d'Feiltasten, fir de Cursor ze placéieren."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "De Resumé gouf geännert. Dréckt End an dann Enter, fir ënner dem Titel ze schreiwen."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "De Resumé gouf geännert. Dréckt Command+Feil erof an dann Return, fir ënner dem Titel ze schreiwen."

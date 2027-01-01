@@ -11498,3 +11498,15 @@ msgstr "Връзка"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Показване на по-малко"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Резюмето е променено. Щракнете или използвайте клавишите със стрелки, за да поставите курсора."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Резюмето е променено. Натиснете End, след това Enter, за да пишете под заглавието."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Резюмето е променено. Натиснете Command+стрелка надолу, след това Return, за да пишете под заглавието."

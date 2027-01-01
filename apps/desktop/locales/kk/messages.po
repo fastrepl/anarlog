@@ -11490,3 +11490,15 @@ msgstr "Сілтеме"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Азырақ көрсету"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Қорытынды өзгерді. Курсорды қою үшін басыңыз немесе көрсеткі пернелерді пайдаланыңыз."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Қорытынды өзгерді. Атаудың астына жазу үшін алдымен End, содан кейін Enter пернесін басыңыз."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Қорытынды өзгерді. Атаудың астына жазу үшін алдымен Command+төмен көрсеткі, содан кейін Return пернесін басыңыз."

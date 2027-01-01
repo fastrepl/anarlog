@@ -11490,3 +11490,15 @@ msgstr "Пайванд"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Камтар нишон додан"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Хулоса тағйир ёфт. Барои гузоштани курсор клик кунед ё тугмаҳои тирдорро истифода баред."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Хулоса тағйир ёфт. Барои навиштан дар зери сарлавҳа аввал End-ро, пас Enter-ро пахш кунед."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Хулоса тағйир ёфт. Барои навиштан дар зери сарлавҳа аввал Command+тири поёнро, пас Return-ро пахш кунед."

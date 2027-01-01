@@ -11490,3 +11490,15 @@ msgstr "Веза"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Прикажи мање"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Резиме је промењен. Кликните или употребите тастере са стрелицама да бисте поставили курсор."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Резиме је промењен. Притисните End, а затим Enter да бисте писали испод наслова."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Резиме је промењен. Притисните Command+стрелица надоле, а затим Return да бисте писали испод наслова."

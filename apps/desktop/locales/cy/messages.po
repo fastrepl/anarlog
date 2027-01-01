@@ -11602,3 +11602,15 @@ msgstr "Dolen"
 #: src/editor/pane/toolbar.rs
 msgid "Show less"
 msgstr "Dangos llai"
+
+#: src/editor/pane.rs
+msgid "Summary changed. Click or use the arrow keys to place the cursor."
+msgstr "Newidiodd y crynodeb. Cliciwch neu defnyddiwch y bysellau saeth i osod y cyrchwr."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press End, then Enter to write below the title."
+msgstr "Newidiodd y crynodeb. Pwyswch End, yna Enter, i ysgrifennu o dan y teitl."
+
+#: src/editor/pane.rs
+msgid "Summary changed. Press Command+Down Arrow, then Return to write below the title."
+msgstr "Newidiodd y crynodeb. Pwyswch Command+Saeth i Lawr, yna Return, i ysgrifennu o dan y teitl."
