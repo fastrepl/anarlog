@@ -317,12 +317,15 @@ impl FindTarget {
         }
     }
 
-    fn focus(&self, window: &mut Window, cx: &mut App) {
-        let handle = match self {
+    pub(crate) fn focus_handle(&self, cx: &App) -> Option<FocusHandle> {
+        match self {
             Self::Editor(editor) => editor.upgrade().map(|editor| editor.focus_handle(cx)),
             Self::Transcript(transcript) => transcript.upgrade().map(|view| view.focus_handle(cx)),
-        };
-        if let Some(handle) = handle {
+        }
+    }
+
+    fn focus(&self, window: &mut Window, cx: &mut App) {
+        if let Some(handle) = self.focus_handle(cx) {
             handle.focus(window, cx);
         }
     }

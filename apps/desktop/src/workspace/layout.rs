@@ -19,7 +19,7 @@ const HOME_COLUMN_WIDTH: f32 = 640.;
 const SIDEBAR_GAP: f32 = 4.;
 const PAGE_DIVIDER: f32 = 1.;
 
-pub(super) fn sidebar_column_width(cx: &gpui::App) -> f32 {
+pub(crate) fn sidebar_column_width(cx: &gpui::App) -> f32 {
     f32::from(crate::zoom::sidebar_min_width(cx)) + 2. * SIDEBAR_GAP + PAGE_DIVIDER
 }
 
@@ -383,6 +383,9 @@ impl Render for WorkspaceView {
         let column = expanded || sliding;
         let folders_column = column && !route.custom_sidebar();
         if !(folders_column && expanded) && self.sidebar_focus.contains_focused(window, cx) {
+            self.focus.focus(window, cx);
+        }
+        if self.calendar_covered(window, cx) && self.calendar.read(cx).header_focused(window, cx) {
             self.focus.focus(window, cx);
         }
         let sidebar_width = f32::from(crate::zoom::sidebar_min_width(cx));

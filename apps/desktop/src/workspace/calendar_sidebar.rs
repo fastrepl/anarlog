@@ -618,6 +618,10 @@ impl CalendarSidebar {
         });
     }
 
+    pub(super) fn covers_page(&self) -> bool {
+        self.menu.is_some() || self.label_dialog.is_some() || self.permission_dialog
+    }
+
     fn close_label_dialog(&mut self, cx: &mut Context<Self>) {
         self.label_dialog = None;
         cx.notify();

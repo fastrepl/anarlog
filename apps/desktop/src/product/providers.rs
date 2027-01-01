@@ -3965,12 +3965,14 @@ impl ProviderView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap_3()
                     .child(
                         div()
                             .flex_1()
+                            .flex_basis(px(150.))
                             .min_w_0()
                             .flex()
                             .items_start()
@@ -4126,6 +4128,7 @@ impl ProviderView {
                         .child(
                             div()
                                 .flex()
+                                .flex_wrap()
                                 .items_center()
                                 .gap_2()
                                 .child(outline_pill_button_with_icon(
@@ -4158,6 +4161,7 @@ impl ProviderView {
                         .gap_2()
                         .child(
                             div()
+                                .min_w_0()
                                 .flex()
                                 .items_center()
                                 .gap_2()
@@ -4168,6 +4172,7 @@ impl ProviderView {
                                 ))
                                 .child(
                                     div()
+                                        .min_w_0()
                                         .text_xs()
                                         .text_color(colors.muted_foreground)
                                         .child(match &chatgpt_label {
@@ -4178,7 +4183,9 @@ impl ProviderView {
                         )
                         .child(
                             div()
+                                .min_w_0()
                                 .flex()
+                                .flex_wrap()
                                 .items_center()
                                 .gap_2()
                                 .when(!is_current, |row| {
@@ -4315,6 +4322,7 @@ impl ProviderView {
                         .child(
                             div()
                                 .flex()
+                                .flex_wrap()
                                 .items_center()
                                 .gap_2()
                                 .child(primary_pill_button(
@@ -4377,6 +4385,7 @@ impl ProviderView {
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap_2()
                         .when(flow.error.is_some(), |row| {
@@ -4532,6 +4541,7 @@ impl ProviderView {
                             .border_color(colors.border)
                             .bg(colors.card)
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .justify_between()
                             .gap_3()
@@ -4652,6 +4662,7 @@ impl ProviderView {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap_2()
                             .child(primary_pill_button(
@@ -4682,6 +4693,7 @@ impl ProviderView {
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap_2()
                         .child(primary_pill_button(
@@ -5329,11 +5341,13 @@ impl ProviderView {
     fn subscription_row(
         &self,
         info: &'static ProviderInfo,
+        window: &Window,
         colors: &Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = info.id;
         let open = self.subscription_visible(info);
+        let narrow = window.viewport_size().width < px(640.);
         let status = self.subscription_state(id);
         let connected = !matches!(
             status,
@@ -5420,7 +5434,7 @@ impl ProviderView {
                     div()
                         .px_4()
                         .pb_4()
-                        .pl(px(48.))
+                        .when(!narrow, |view| view.pl(px(48.)))
                         .child(self.render_subscription_section(info, colors, cx)),
                 )
             })
@@ -5742,15 +5756,18 @@ fn pill_button(
 ) -> Button {
     let id: gpui::ElementId = id.into();
     let selector = id.to_string();
-    Button::new(id, variant, colors)
-        .debug_selector(move || selector.clone())
-        .when_some(leading, |button, icon| button.child(icon))
-        .label(label)
-        .a11y_disabled(!enabled)
-        .disabled(!enabled)
-        .when_some(on_click.filter(|_| enabled), |button, on_click| {
-            button.on_click(on_click)
-        })
+    controls::wrapping_label(
+        Button::new(id, variant, colors)
+            .debug_selector(move || selector.clone())
+            .when_some(leading, |button, icon| button.child(icon)),
+        label,
+    )
+    .rounded(radius::WRAPPING_FIELD)
+    .a11y_disabled(!enabled)
+    .disabled(!enabled)
+    .when_some(on_click.filter(|_| enabled), |button, on_click| {
+        button.on_click(on_click)
+    })
 }
 
 fn ghost_pill_button(
@@ -7013,27 +7030,16 @@ impl Render for ProviderView {
                 .filter(|info| info.subscription && self.row_listed(info, &query, cx))
                 .collect::<Vec<_>>()
                 .into_iter()
-                .map(|info| self.subscription_row(info, &colors, cx))
+                .map(|info| self.subscription_row(info, window, &colors, cx))
                 .collect::<Vec<_>>()
         } else {
             Vec::new()
         };
         let no_match = !query.is_empty() && key_rows.is_empty() && subscription_rows.is_empty();
-        let section = |title: &'static str,
-                       detail: Option<&'static str>,
-                       cx: &mut Context<Self>| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(heading(crate::i18n::t_resolved(title, cx)))
-                .when_some(detail, |view, detail| {
-                    let detail = crate::i18n::t_resolved(detail, cx);
-                    view.child(
-                        controls::description(detail.text, &colors).a11y_language(detail.locale),
-                    )
-                })
-        };
+        let subscriptions = crate::i18n::t_resolved(
+            "Sign in with a plan you already pay for. Calls count against that plan's limits.",
+            cx,
+        );
         div()
             .flex()
             .flex_col()
@@ -7055,7 +7061,7 @@ impl Render for ProviderView {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(section("Model", None, cx))
+                    .child(heading(crate::i18n::t_resolved("Model", cx)))
                     .child(
                         group(&colors).child(
                             div()
@@ -7122,14 +7128,10 @@ impl Render for ProviderView {
                         div()
                             .flex()
                             .flex_wrap()
-                            .items_start()
+                            .items_center()
                             .justify_between()
                             .gap_4()
-                            .child(div().flex_1().min_w(px(160.)).child(section(
-                                "API keys",
-                                Some("Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."),
-                                cx,
-                            )))
+                            .child(heading(crate::i18n::t_resolved("API keys", cx)))
                             .child(
                                 controls::search_field(
                                     self.search.focus_handle(cx).is_focused(window),
@@ -7164,11 +7166,17 @@ impl Render for ProviderView {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(section(
-                            "Subscriptions",
-                            Some("Sign in with a plan you already pay for. Calls count against that plan's limits."),
-                            cx,
-                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(heading(crate::i18n::t_resolved("Subscriptions", cx)))
+                                .child(
+                                    controls::description(subscriptions.text, &colors)
+                                        .a11y_language(subscriptions.locale),
+                                ),
+                        )
                         .child(group(&colors).children(divided(subscription_rows, &colors))),
                 )
             })
@@ -9254,9 +9262,9 @@ mod tests {
     fn a_long_intelligence_key_offer_fits_beside_the_settings_navigation(cx: &mut TestAppContext) {
         struct Page(Entity<ProviderView>);
         impl Render for Page {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 div()
-                    .pl(super::super::navigation_width())
+                    .pl(super::super::navigation_width(cx))
                     .child(self.0.clone())
             }
         }
@@ -9337,7 +9345,7 @@ mod tests {
         let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
         view.update(cx, |view, cx| view.select_kind(ProviderKind::Stt, cx));
         for window_width in [427., 512.] {
-            let width = px(window_width) - super::super::navigation_width();
+            let width = px(window_width) - cx.update(|_, cx| super::super::navigation_width(cx));
             cx.simulate_resize(gpui::size(width, px(6000.)));
             draw_until(cx, "provider-remove-openrouter");
             redraw(cx);
@@ -9362,6 +9370,66 @@ mod tests {
     }
 
     #[gpui::test]
+    fn subscription_buttons_stay_inside_a_narrow_card(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        let width = px(500.) - cx.update(|_, cx| super::super::navigation_width(cx)) - px(40.);
+        cx.simulate_resize(gpui::size(width, px(12000.)));
+        draw_until(cx, "provider-card-github_copilot");
+        view.update(cx, |view, cx| {
+            view.toggle_subscription("github_copilot", cx)
+        });
+        let connect = "subscription-connect-github_copilot";
+        let switch = "subscription-use-github_copilot";
+        let reconnect = "subscription-reconnect-github_copilot";
+        let disconnect = "subscription-disconnect-github_copilot";
+        for (state, buttons) in [
+            (SubscriptionStatus::Disconnected, vec![connect]),
+            (
+                SubscriptionStatus::CleanupRequired,
+                vec![connect, disconnect],
+            ),
+            (
+                SubscriptionStatus::Connected,
+                vec![switch, reconnect, disconnect],
+            ),
+            (
+                SubscriptionStatus::NeedsReauth("Expired".into()),
+                vec![reconnect, disconnect],
+            ),
+        ] {
+            view.update(cx, |view, cx| {
+                view.subscription_states
+                    .insert("github_copilot", state.clone());
+                cx.notify();
+            });
+            redraw(cx);
+            let card = cx.debug_bounds("provider-card-github_copilot").unwrap();
+            let bounds: Vec<_> = buttons
+                .iter()
+                .map(|button| cx.debug_bounds(button).unwrap())
+                .collect();
+            for (index, button) in bounds.iter().enumerate() {
+                assert!(
+                    button.right() <= card.right() - px(16.),
+                    "{state:?} {button:?} {card:?}"
+                );
+                assert!(
+                    bounds[index + 1..]
+                        .iter()
+                        .all(|other| !other.intersects(button)),
+                    "{state:?} {bounds:?}"
+                );
+            }
+        }
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
     fn provider_search_and_set_up_buttons_fit_at_high_zoom(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
         cx.update(|cx| {
@@ -9371,7 +9439,7 @@ mod tests {
         let services = fixture.services.clone();
         let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
         view.update(cx, |view, cx| view.select_kind(ProviderKind::Stt, cx));
-        let width = px(427.) - super::super::navigation_width() - px(40.);
+        let width = px(427.) - cx.update(|_, cx| super::super::navigation_width(cx)) - px(40.);
         cx.simulate_resize(gpui::size(width, px(12000.)));
         draw_until(cx, "provider-action-custom");
         redraw(cx);
@@ -9381,7 +9449,7 @@ mod tests {
         assert!(search.right() <= width, "{search:?}");
         assert!(action.right() < card.right(), "{action:?} {card:?}");
         view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
-        let width = px(500.) - super::super::navigation_width() - px(40.);
+        let width = px(500.) - cx.update(|_, cx| super::super::navigation_width(cx)) - px(40.);
         cx.simulate_resize(gpui::size(width, px(12000.)));
         draw_until(cx, "provider-action-litellm");
         redraw(cx);

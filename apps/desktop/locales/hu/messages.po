@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Kulcs mentve"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "A kulcsok a rendszer kulcstárában maradnak, és közvetlenül a szolgáltatóhoz kerülnek. A mentett kulcshoz tartozó modellek megjelennek a modellválasztóban."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Nem található modell."
 
@@ -136,10 +132,6 @@ msgstr "Jelentkezzen be egy olyan csomaggal, amelyért már fizet. A kérések b
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Előfordulhat, hogy a hang egy része már el lett küldve az átírási szolgáltatójának, ezért az Anarlog nem küldi el újra, hacsak Ön nem próbálja újra."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "A jegyzetek tartalmát az ablak teljes szélességére nyújtja, ahelyett hogy a „Kérdezzen bármit” sáv szélességéhez igazítaná."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1187,6 +1179,15 @@ msgstr "Fotó módosítása"
 msgid "Change speaker"
 msgstr "Beszélő módosítása"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Beszélő: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "{number}. beszélő"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "A módosítások ezen az eszközön maradnak, amíg nem folytatja a szinkronizálást."
@@ -1454,10 +1455,6 @@ msgid "Company"
 msgstr "Cég"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "A Free, Pro, Team és Enterprise összehasonlítása."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Csomagok összehasonlítása"
 
@@ -1522,10 +1519,6 @@ msgstr "A kontaktok bővítéséhez csatlakoztasson CRM-et itt: Beállítások �
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Csatlakoztasson egy CRM-et, hogy az Anarlogból kereshesse kontaktjait. A kapcsolatokat az Anarlog-fiókjában kezelheti."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -1704,6 +1697,10 @@ msgstr "Nem sikerült elküldeni e-mailben a megbeszélés jegyzeteit."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Nem sikerült exportálni. Ellenőrizze az exportálás helyét a Beállításokban, és próbálja újra."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Nem sikerült létrehozni a PDF-et. Válassza a Markdown formátumot, és próbálja újra."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -2339,10 +2336,6 @@ msgstr "Adja meg a mentett helyreállítási kulcsot, ha nincs elérhető másik
 msgid "Event notifications"
 msgstr "Eseményértesítések"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Minden beszélgetéssel bővül a története."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Az automatizálás engedélyezése után összefoglalt minden jegyzet ide kerül mentésre egyetlen fájlként, az összefoglalóval és az átirattal együtt, a kiválasztott formátumban. Az Anarlognak nyitva kell lennie."
@@ -2789,10 +2782,6 @@ msgstr "Tartalom"
 msgid "Include meeting ID"
 msgstr "Megbeszélésazonosító"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Az importált átiratokat is tartalmazza. A törölt beszélgetések nem számítanak bele."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Soron belüli kód"
@@ -2934,10 +2923,6 @@ msgstr "Asztali módosítások megtartása"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Megőrzés örökre"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "A jegyzetek automatikus naprakészen tartása."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3089,10 +3074,6 @@ msgstr "Sorold fel a teendőket."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Figyelés…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Megőrzésre érdemes kis lépések. Gyűjtse őket a saját tempójában."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4279,10 +4260,6 @@ msgstr "fogadva"
 msgid "Recent"
 msgstr "Legutóbbiak"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "A CloudSync legutóbbi bejegyzései az alkalmazásnaplóból."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -5325,6 +5302,17 @@ msgstr "Automatikus hozzáadás leállítása"
 msgid "Stop listening"
 msgstr "Felvétel leállítása"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Felvétel leállítása"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Felvétel folytatása"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Felvétel leállítása a megbeszélés végén"
@@ -5513,10 +5501,6 @@ msgstr "A bővített jegyzet felhasználása a döntésekkel és további lépé
 msgid "Talk to sales"
 msgstr "Kapcsolatfelvétel az értékesítéssel"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Tanítsa meg a kódoló ügynököknek, mikor és hogyan használják az Anarlog CLI-t és MCP-t"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Csapat"
@@ -5648,10 +5632,6 @@ msgstr "Feladatok"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Időzóna"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Tipp: Adja hozzá a csapattársai nevét, a rövidítéseket, a céges szakszavakat és a termékekkel kapcsolatos kifejezéseket."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5990,10 +5970,6 @@ msgstr "A megbeszélés teendőinek és az összefoglaló feladatainak használa
 msgid "Use the other version"
 msgstr "A másik verzió használata"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Ennek a domainnek a használata a munkaterületről megosztott hivatkozásokhoz."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Ennek a címnek a használata"
@@ -6009,14 +5985,6 @@ msgstr "A megtekintéshez használja a Windows Hello arcfelismerést, PIN-kódot
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Munkahelyi e-mail használata"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Diktáláshoz és megbeszélésekhez."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Összefoglalókhoz és csevegéshez."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6844,10 +6812,6 @@ msgid "Domains"
 msgstr "Domainek"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Adja hozzá a csapata által használt e-mail-domaineket, majd ellenőrizze őket DNS TXT-rekorddal."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Adja hozzá a csapata által használt e-mail-domaineket, majd ellenőrizze őket DNS TXT-rekorddal. Az Enterprise csomagban az ellenőrzött domainről újonnan regisztrálók is ehhez a csapathoz csatlakoznak, és rájuk is vonatkozik az SSO megkövetelése."
 
@@ -7043,10 +7007,6 @@ msgstr "Kilépés az Anarlogból"
 #: src/product/pages.rs
 msgid "Languages"
 msgstr "Nyelvek"
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Az Anarlog következő megnyitásakor települ."
 
 #: src/product/pages.rs
 msgid "Select sound"
@@ -7283,7 +7243,7 @@ msgstr "{0} perccel előtte"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Az Anarlog {seconds} másodperc múlva leállítja a felvételt."
 
 #: src/workspace/automations/view.rs
@@ -7591,8 +7551,8 @@ msgid "Anarlog needs an update"
 msgstr "Az Anarlog frissítésre szorul"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Ez a jegyzet már nem frissül. Másolja ki a nem mentett szöveget, majd indítsa újra az Anarlogot."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Ez a jegyzet már nem frissül. Mielőtt kilép belőle, másolja át a teljes szövegét egy másik alkalmazásba."
 
 #: src/application/startup.rs
 #: src/main.rs
@@ -7745,8 +7705,8 @@ msgid "The focused field changed. Copy your last dictation from Settings > Dicta
 msgstr "A kijelölt mező megváltozott. Másolja ki az utolsó diktálást a Beállítások > Diktálás oldalról."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Diktálás előtt engedélyezze a mikrofont a Beállítások > Adatvédelem és adatok > Rendszerengedélyek alatt."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Diktálás előtt engedélyezze a mikrofont a Beállítások > Engedélyek alatt."
 
 #: src/dictation/shortcut.rs
 #: src/recording_shortcut.rs
@@ -9145,7 +9105,7 @@ msgstr "Új"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Az egyik elhagyott jegyzete nem lett mentve; az újrapróbáláshoz nyissa meg újra."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Egy résztvevő elutasította a felvételt. Az Anarlog leállította a felvételt."
 
 msgid "Account refresh: {error}"
@@ -11528,3 +11488,11 @@ msgstr "A Beszéd csak a következőkkel osztja meg az MI-modellek OpenRouter-ku
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Az informatikai rendszergazda kikapcsolta a Google Antigravity szolgáltatást."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Hivatkozás"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Kevesebb megjelenítése"

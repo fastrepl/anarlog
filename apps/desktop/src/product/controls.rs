@@ -17,6 +17,7 @@ pub const CONTROL_WIDTH: f32 = 192.;
 const SWITCH_HIT_INSET: f32 = 8.;
 
 pub type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+pub type RowToggle = (&'static str, Handler);
 
 pub fn page_title(title: impl Into<SharedString>) -> Stateful<Div> {
     let title = title.into();
@@ -24,7 +25,7 @@ pub fn page_title(title: impl Into<SharedString>) -> Stateful<Div> {
         .id(SharedString::from(format!("page-title:{title}")))
         .a11y_heading(title.clone(), 1)
         .min_w_0()
-        .text_size(px(20.))
+        .text_size(px(18.))
         .line_height(px(28.))
         .font(crate::ui::theme::heading_font())
         .child(div().truncate().m(px(-8.)).p(px(8.)).child(title))
@@ -125,7 +126,7 @@ pub fn locked_setting_row(
 
 pub fn settings_group(
     id: impl Into<ElementId>,
-    rows: impl IntoIterator<Item = (AnyElement, Option<Handler>)>,
+    rows: impl IntoIterator<Item = (AnyElement, Option<RowToggle>)>,
     colors: &Theme,
 ) -> Stateful<Div> {
     let rows: Vec<_> = rows.into_iter().collect();
@@ -145,8 +146,12 @@ pub fn settings_group(
             rows.into_iter()
                 .enumerate()
                 .map(move |(index, (row, toggle))| {
+                    let id = toggle.as_ref().map_or_else(
+                        || ElementId::from(("settings-row", index)),
+                        |(key, _)| ElementId::from(*key),
+                    );
                     div()
-                        .id(("settings-row", index))
+                        .id(id)
                         .w_full()
                         .min_w_0()
                         .min_h(px(56.))
@@ -159,7 +164,7 @@ pub fn settings_group(
                         .when(index == 0, |view| view.rounded_t(corner))
                         .when(index == last, |view| view.rounded_b(corner))
                         .child(row)
-                        .when_some(toggle, |view, toggle| {
+                        .when_some(toggle, |view, (_, toggle)| {
                             view.cursor_pointer()
                                 .hover(move |style| style.bg(hover))
                                 .active(move |style| style.bg(pressed))
@@ -954,9 +959,11 @@ mod tests {
             )
             .into_any_element();
             let toggle: Handler = Box::new(cx.listener(move |this, _, _, cx| flip(this, cx)));
-            div()
-                .w(px(400.))
-                .child(settings_group("group", [(row, Some(toggle))], &colors))
+            div().w(px(400.)).child(settings_group(
+                "group",
+                [(row, Some(("indicator", toggle)))],
+                &colors,
+            ))
         }
     }
 

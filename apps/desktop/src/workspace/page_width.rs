@@ -4,7 +4,8 @@ use gpui::{App, Context, Pixels, Size, Task, Window, px, size};
 
 use super::{layout::sidebar_column_width, navigation::Route, shell::WorkspaceView};
 use crate::platform::windows::{
-    FloatingFrame, FloatingPlacement, MAIN_MIN_WIDTH, floating_placement, set_floating_frame,
+    FloatingFrame, FloatingPlacement, MAIN_MIN_WIDTH, floating_placement,
+    keep_wider_window_on_screen, set_floating_frame,
 };
 
 const SLIDE: Duration = Duration::from_millis(200);
@@ -264,8 +265,9 @@ impl WorkspaceView {
         }
         let column = match beside {
             Beside::Home | Beside::OtherPage => 0.,
-            Beside::HomeSidebar | Beside::PageList => sidebar_column_width(cx),
-            Beside::SettingsNavigation => f32::from(crate::product::navigation_width()),
+            Beside::HomeSidebar | Beside::PageList | Beside::SettingsNavigation => {
+                sidebar_column_width(cx)
+            }
         };
         let minimum = crate::zoom::set_min_width(window, px(MAIN_MIN_WIDTH + column), cx);
         let minimum = f32::from(minimum) * factor;
@@ -360,7 +362,10 @@ impl WorkspaceView {
         state.pending = Some(next);
         match placement {
             Some(placement) if moved => set_floating_frame(window, frame(placement, next), cx),
-            _ => window.resize(size(px(next.width / factor), viewport.height)),
+            _ => {
+                window.resize(size(px(next.width / factor), viewport.height));
+                keep_wider_window_on_screen(window, px((next.width - width) / factor));
+            }
         }
     }
 }

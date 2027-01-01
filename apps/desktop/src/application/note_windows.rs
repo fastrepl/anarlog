@@ -4,7 +4,7 @@ use gpui::{Context, Entity, Subscription, Window};
 use super::ApplicationView;
 use crate::{
     contracts::{EditorEvent, WorkspaceEvent},
-    editor::menu::EditorRequest,
+    editor::{menu::EditorRequest, system_address},
     note_window::NoteWindow,
     workspace::{NoteEvent, navigation::Route},
 };
@@ -17,12 +17,10 @@ impl ApplicationView {
     ) -> Vec<Subscription> {
         vec![
             cx.subscribe(view, |this, _, event: &EditorEvent, cx| match event {
-                EditorEvent::OpenLink(url)
-                    if url.starts_with("https://")
-                        || url.starts_with("http://")
-                        || url.starts_with("mailto:") =>
-                {
-                    cx.open_url(url)
+                EditorEvent::OpenLink(url) => {
+                    if let Some(address) = system_address(url) {
+                        cx.open_url(&address)
+                    }
                 }
                 EditorEvent::MentionHuman(id) => {
                     let route = Route::Human(id.0.clone());

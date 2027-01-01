@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Калид нигоҳ дошта шуд"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Калидҳо дар анбори калидҳои система мемонанд ва бевосита ба провайдер мераванд. Моделҳои калиди нигоҳдошташуда дар интихобгари модел пайдо мешаванд."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Ягон модел ёфт нашуд."
 
@@ -136,10 +132,6 @@ msgstr "Бо тарифе ворид шавед, ки аллакай бароя�
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Шояд як қисми аудио аллакай ба провайдери транскрипсияи шумо фиристода шудааст, бинобар ин Anarlog онро дубора намефиристад, магар ин ки худатон аз нав кӯшиш кунед."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Муҳтавои ёддоштҳоро дар тамоми паҳнои равзана густариш медиҳад, ба ҷойи он ки ба паҳнои лавҳаи «Ҳар чизеро пурсед» мувофиқ кунад."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1179,6 +1171,15 @@ msgstr "Тағйири акс"
 msgid "Change speaker"
 msgstr "Иваз кардани гӯянда"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Гӯянда: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Гӯяндаи {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Тағйирот то аз сар гирифтани ҳамоҳангсозӣ дар ҳамин дастгоҳ мемонад."
@@ -1446,10 +1447,6 @@ msgid "Company"
 msgstr "Ширкат"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Free, Pro, Team ва Enterprise-ро муқоиса кунед."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Муқоисаи тарифҳо"
 
@@ -1514,10 +1511,6 @@ msgstr "Барои пурра кардани тамосҳо CRM-ро дар Та
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "CRM-ро пайваст кунед, то тамосҳои худро аз Anarlog ҷустуҷӯ кунед. Пайвастҳо тавассути ҳисоби Anarlog-и шумо идора мешаванд."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -1696,6 +1689,10 @@ msgstr "Ёддоштҳои вохӯрӣ бо почтаи электронӣ ф�
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Содирот иҷро нашуд. Ҷойи содиротро дар Танзимот санҷед ва аз нав кӯшиш кунед."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF сохта нашуд. Markdown-ро интихоб кунед ва аз нав кӯшиш кунед."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -2331,10 +2328,6 @@ msgstr "Агар дастгоҳи дигари тасдиқшуда дастра
 msgid "Event notifications"
 msgstr "Огоҳиҳои рӯйдодҳо"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Ҳар гуфтугӯ ба қиссаи шумо чизе меафзояд."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Ҳар ёддоште, ки пас аз фаъол кардани ин автоматикунонӣ ҷамъбаст мешавад, дар ин ҷо ҳамчун як файл бо хулоса ва стенограмма дар формати интихобшуда нигоҳ дошта мешавад. Anarlog бояд кушода бошад."
@@ -2781,10 +2774,6 @@ msgstr "Дохил кардан"
 msgid "Include meeting ID"
 msgstr "ID-и вохӯрӣ"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Стенограммаҳои воридшударо дар бар мегирад. Гуфтугӯҳои нестшуда ба ҳисоб гирифта намешаванд."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Коди дохили сатр"
@@ -2926,10 +2915,6 @@ msgstr "Нигоҳ доштани таҳрирҳои барномаи компю
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Ҳамеша нигоҳ доштан"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Ёддоштҳо ба таври худкор навсозӣ мешаванд."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3081,10 +3066,6 @@ msgstr "Вазифаҳои амалиро номбар кун."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Гӯш мекунад…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Қадамҳои хурде, ки ба нигоҳ доштан меарзанд. Онҳоро бо суръати худ ҷамъ кунед."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4271,10 +4252,6 @@ msgstr "гирифта шуд"
 msgid "Recent"
 msgstr "Охиринҳо"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Навиштаҷоти охирини CloudSync аз журнали барнома."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -5317,6 +5294,17 @@ msgstr "Қатъи иловаи худкор"
 msgid "Stop listening"
 msgstr "Қатъи сабт"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Қатъи сабт"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Идомаи сабт"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Қатъи сабт пас аз анҷоми вохӯрӣ"
@@ -5505,10 +5493,6 @@ msgstr "Ёддошти такмилёфтаро бо қарорҳо ва кор�
 msgid "Talk to sales"
 msgstr "Тамос бо шуъбаи фурӯш"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Ба агентҳои барномасозӣ ёд диҳед, ки CLI ва MCP-и Anarlog-ро кай ва чӣ тавр истифода баранд"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Даста"
@@ -5640,10 +5624,6 @@ msgstr "Вазифа"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Минтақаи вақт"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Маслиҳат: Номи ҳамкорон, ихтисораҳо, истилоҳоти ширкат ва маҳсулотро илова кунед."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5982,10 +5962,6 @@ msgstr "Вазифаҳои вохӯрӣ ва корҳои хулосаро ис�
 msgid "Use the other version"
 msgstr "Истифодаи версияи дигар"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Ин доменро барои пайвандҳое истифода баред, ки аз ин фазои корӣ мубодила мешаванд."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Истифодаи ин сарлавҳа"
@@ -6001,14 +5977,6 @@ msgstr "Барои дидан чеҳра ё PIN-и Windows Hello ё паролр
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Истифодаи почтаи корӣ"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Барои диктовка ва вохӯриҳо истифода мешавад."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Барои хулосаҳо ва чат истифода мешавад."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6735,8 +6703,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog бояд навсозӣ шавад"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Навсозии ин ёддошт қатъ шуд. Матни нигоҳдоштанашударо нусха бардоред, баъд Anarlog-ро бозоғозӣ кунед."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Навсозии ин ёддошт қатъ шуд. Пеш аз баромадан аз ёддошт тамоми матнашро ба барномаи дигар нусха бардоред."
 
 #: src/application/startup.rs
 msgid "Another Anarlog process is preparing your data, possibly finishing an update. The app will open automatically when it is ready."
@@ -7004,8 +6972,8 @@ msgid "Dictation is unavailable while Anarlog is recording a meeting."
 msgstr "Ҳангоми сабти вохӯрӣ дар Anarlog диктовка дастрас нест."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Пеш аз диктовка иҷозати микрофонро дар Танзимот > Махфият ва маълумот > Иҷозатҳои система фаъол кунед."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Пеш аз диктовка иҷозати микрофонро дар Танзимот > Иҷозатҳо фаъол кунед."
 
 #: src/dictation/mod.rs
 msgid "No speech detected. Please try again."
@@ -8938,10 +8906,6 @@ msgid "Add domain"
 msgstr "Иловаи домен"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Ҳар як домени почтаи дастаатонро илова кунед, пас онро бо сабти DNS TXT тасдиқ намоед."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Ҳар як домени почтаи дастаатонро илова кунед, пас онро бо сабти DNS TXT тасдиқ намоед. Дар Enterprise корбарони наве, ки бо домени тасдиқшуда ба қайд гирифта мешаванд, низ ба ин даста ҳамроҳ мешаванд ва «Талаб кардани SSO» ба онҳо дахл дорад."
 
@@ -9720,10 +9684,6 @@ msgid "Inactive because call detection or recording notifications are off."
 msgstr "Ғайрифаъол, зеро ошкорсозии занг ё огоҳиҳои сабт хомӯшанд."
 
 #: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Он ҳангоми кушодани навбатии Anarlog насб мешавад."
-
-#: src/product/pages.rs
 msgid "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation."
 msgstr "Мизи кории шумо миёнбури бекоркуниро таъин накардааст. Барои бекор кардани диктовка тугмаи «Бекор кардан»-ро истифода баред."
 
@@ -10499,7 +10459,7 @@ msgstr "{0} дақиқа пеш аз оғоз"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog пас аз {seconds} сония сабтро қатъ мекунад."
 
 #: src/workspace/calendar.rs
@@ -10805,7 +10765,7 @@ msgstr "Ситора додан"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Ёддоште, ки шумо тарк кардед, нигоҳ дошта нашуд; барои такрори кӯшиш онро аз нав кушоед."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Иштирокчӣ сабтро рад кард. Anarlog сабтро қатъ кард."
 
 msgid "Account refresh: {error}"
@@ -11522,3 +11482,11 @@ msgstr "Овоз калиди OpenRouter-и Интеллектро танҳо б
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Маъмури IT-и шумо Google Antigravity-ро хомӯш кардааст."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Пайванд"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Камтар нишон додан"

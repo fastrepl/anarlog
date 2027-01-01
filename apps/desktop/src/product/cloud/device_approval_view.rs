@@ -78,6 +78,11 @@ pub fn review(request: DeviceRequest, cx: &mut App) {
     update(cx, |this, cx| this.open(request, cx));
 }
 
+pub fn is_open(cx: &App) -> bool {
+    cx.try_global::<Store>()
+        .is_some_and(|store| store.0.read(cx).is_open())
+}
+
 fn update(cx: &mut App, update: impl FnOnce(&mut DeviceApproval, &mut Context<DeviceApproval>)) {
     if let Some(view) = cx.try_global::<Store>().map(|store| store.0.clone()) {
         view.update(cx, update);

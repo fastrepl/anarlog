@@ -240,6 +240,34 @@ fn new_note_saves_a_pending_title_and_opens_while_the_stopped_note_is_summarized
 }
 
 #[test]
+fn recordings_left_running_by_closed_apps_leave_room_to_save_the_next_one() {
+    let _capture_lock = futures::executor::block_on(CAPTURE_TEST_LOCK.lock());
+    let stt = FakeStt::start();
+    let exports = tempfile::tempdir().unwrap();
+    let start = || {
+        let app = Harness::start();
+        use_model(&app, FakeModel::ready());
+        use_local_providers(&app, &stt, &exports);
+        record_until_transcribed(&app);
+        app
+    };
+    for _ in 0..4 {
+        drop(start());
+    }
+
+    let app = start();
+    let Route::Session(recorded) = route(&app) else {
+        panic!("Record opened no note");
+    };
+    app.press(app.tree().find(Role::Button, "Stop").id);
+    app.until("the saved recording's summary", |_| {
+        note(&app.runtime, &recorded)
+            .1
+            .filter(|summary| summary.contains("Globex offered net-60"))
+    });
+}
+
+#[test]
 fn a_failed_summary_explains_itself_in_the_display_language() {
     const REFUSED: &str = "Your ChatGPT subscription session expired (PROVIDER TEXT). Reconnect ChatGPT in Settings → Intelligence.";
     let app = Harness::start();
@@ -313,10 +341,10 @@ fn record_on_home_opens_one_new_note_at_once_and_captures_in_it_when_repeated() 
         );
     }
     app.press(tree.find(Role::Button, "More").id);
-    app.press(app.tree().find(Role::MenuItem, "Start listening").id);
+    app.press(app.tree().find(Role::MenuItem, "Start recording").id);
     if app
         .tree()
-        .try_find(Role::MenuItem, "Start listening")
+        .try_find(Role::MenuItem, "Start recording")
         .is_some()
     {
         app.keys(&["escape"]);
@@ -457,7 +485,7 @@ fn home_hides_record_while_a_capture_runs_and_restores_it_after_stop() {
     app.press(
         app.tree()
             .find(Role::List, "Timeline")
-            .find(Role::Button, "Stop listening")
+            .find(Role::Button, "Stop recording")
             .id,
     );
     app.until("Record back on Home", |tree| {

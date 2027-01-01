@@ -22,8 +22,8 @@ use super::{
     document::{Document, inline_text},
     drop::SessionDrag,
     find::FindOptions,
-    menu::EditorRequest,
-    pane::{ConflictRemote, DocumentLifecycle, SyncState},
+    menu::{BlockCommand, EditorRequest},
+    pane::{ConflictRemote, DocumentLifecycle, EditorReadOnlyReason, SyncState},
 };
 use crate::contracts::{EditorEvent, EditorInit, LaneContext};
 use crate::test_support::wait_until;
@@ -969,6 +969,143 @@ fn spellcheck_context_menu_replaces_ignores_learns_and_skips_code(cx: &mut TestA
     assert_eq!(*stub.learned.read().unwrap(), ["wrogn"]);
 }
 
+fn right_click(editor: &Entity<EditorPane>, text: &str, cx: &mut VisualTestContext) {
+    frame(cx);
+    let target = editor.read_with(cx, |editor, _| {
+        editor
+            .layouts
+            .values()
+            .find_map(|layout| {
+                let start = layout.row.text.find(text)?;
+                Some(layout.byte_rects(start..start + text.len())[0].center())
+            })
+            .expect("text on screen")
+    });
+    cx.simulate_mouse_down(target, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(target, MouseButton::Right, Modifiers::none());
+    frame(cx);
+}
+
+fn select_text(editor: &Entity<EditorPane>, text: &str, cx: &mut VisualTestContext) {
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+        let range = editor
+            .layouts
+            .values()
+            .find_map(|layout| {
+                let start = layout.row.text.find(text)?;
+                let at = |byte| layout.block_start + layout.row.position(byte);
+                Some(at(start)..at(start + text.len()))
+            })
+            .expect("text on screen");
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection {
+                anchor: range.end,
+                head: range.start,
+            });
+    });
+}
+
+#[gpui::test]
+fn right_click_menu_edits_only_the_chosen_text_and_undoes_in_one_step(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("회의 alpha 👩‍👧 omega")]);
+    let editor = fixture.editor.clone();
+    let clipboard = |cx: &mut VisualTestContext| cx.read_from_clipboard()?.text();
+    let selection = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |e, _| e.model.as_ref().unwrap().selection)
+    };
+
+    select_text(&editor, "alpha 👩‍👧", cx);
+    let selected = selection(cx);
+    right_click(&editor, "alpha", cx);
+    cx.simulate_keystrokes("x tab");
+    right_click(&editor, "alpha", cx);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(selection(cx), selected);
+    assert_eq!(texts(&editor, cx), ["회의 alpha 👩‍👧 omega"]);
+
+    right_click(&editor, "alpha", cx);
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx).as_deref(), Some("alpha 👩‍👧"));
+    assert_eq!(texts(&editor, cx), ["회의  omega"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["회의 alpha 👩‍👧 omega"]);
+
+    right_click(&editor, "omega", cx);
+    assert!(selection(cx).is_empty());
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(clipboard(cx).as_deref(), Some("alpha 👩‍👧"));
+    assert_eq!(texts(&editor, cx), ["회의 alpha 👩‍👧 omalpha 👩‍👧ega"]);
+}
+
+#[gpui::test]
+fn right_click_menu_copies_but_never_edits_a_read_only_note(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Guarded note")]);
+    let editor = fixture.editor.clone();
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+
+    select_text(&editor, "Guarded", cx);
+    right_click(&editor, "Guarded", cx);
+    editor.update(cx, |editor, cx| {
+        editor.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx)
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("before".into())
+    );
+
+    right_click(&editor, "Guarded", cx);
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("Guarded".into())
+    );
+    assert_eq!(texts(&editor, cx), ["Guarded note"]);
+}
+
+#[gpui::test]
+fn right_click_menu_refuses_a_choice_after_the_selection_or_view_changes(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("alpha beta gamma")]);
+    let editor = fixture.editor.clone();
+    let menu = |cx: &mut VisualTestContext| {
+        select_text(&editor, "alpha", cx);
+        right_click(&editor, "alpha", cx);
+        editor.read_with(cx, |e, _| e.text_menu.as_ref().unwrap().target.clone())
+    };
+    let cut = |target: &super::pane::MenuTarget, cx: &mut VisualTestContext| {
+        editor.update_in(cx, |e, window, cx| {
+            e.choose_from_text_menu(target, 0, window, cx)
+        });
+        cx.run_until_parked();
+        texts(&editor, cx)
+    };
+
+    let target = menu(cx);
+    select_text(&editor, "gamma", cx);
+    assert_eq!(cut(&target, cx), ["alpha beta gamma"]);
+
+    let target = menu(cx);
+    let show = |away, cx: &mut VisualTestContext| {
+        fixture.harness.update(cx, |harness, cx| {
+            harness.away = away;
+            cx.notify();
+        });
+        frame(cx);
+    };
+    show(true, cx);
+    assert_eq!(cut(&target, cx), ["alpha beta gamma"]);
+    show(false, cx);
+    assert_eq!(cut(&target, cx), [" beta gamma"]);
+}
+
 struct TitleAndEditorHarness {
     title: Entity<crate::ui::input::TextInput>,
     editor: Entity<EditorPane>,
@@ -1167,6 +1304,178 @@ fn link_input_entity_commits_on_submit_prepopulates_and_dismisses(cx: &mut TestA
     frame(cx);
     assert!(editor.read_with(cx, |e, _| e.link_input.is_none()));
     assert!(cx.update(|window, cx| editor.read(cx).focus.is_focused(window)));
+}
+
+#[gpui::test]
+fn holding_enter_in_the_link_field_adds_the_link_and_no_lines(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("visit anarlog today")]);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let editor = fixture.editor.clone();
+    let enter = || gpui::Keystroke::parse("enter").unwrap();
+    let down = |cx: &mut VisualTestContext, is_held: bool| {
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: enter(),
+            is_held,
+            prefer_character_input: false,
+        });
+        frame(cx);
+    };
+    let release = |cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::KeyUpEvent { keystroke: enter() });
+    };
+    for repeats_are_marked in [true, false] {
+        let hold = |cx: &mut VisualTestContext| {
+            down(cx, false);
+            for _ in 0..3 {
+                cx.executor().advance_clock(Duration::from_millis(33));
+                if !repeats_are_marked {
+                    release(cx);
+                }
+                down(cx, repeats_are_marked);
+            }
+            release(cx);
+            cx.executor().advance_clock(Duration::from_millis(50));
+        };
+        editor.update_in(cx, |e, window, cx| {
+            let model = e.model.as_mut().unwrap();
+            model.replace_all_plain_text("visit anarlog today").unwrap();
+            let start = model.document.edge_caret(false);
+            model.select(super::model::Selection {
+                anchor: start + 6,
+                head: start + 13,
+            });
+            e.open_link_editor(window, cx);
+        });
+        frame(cx);
+        let input = editor.read_with(cx, |e, _| e.link_input.as_ref().unwrap().input.clone());
+        input.update(cx, |i, cx| i.set_text("https://example.com".into(), cx));
+        let blocks =
+            |cx: &mut VisualTestContext| body(&editor, cx)["content"].as_array().unwrap().len();
+        let before = blocks(cx);
+        hold(cx);
+        assert!(body(&editor, cx).to_string().contains("example.com"));
+        assert_eq!(blocks(cx), before);
+        hold(cx);
+        assert_eq!(blocks(cx), before + 4);
+    }
+}
+
+#[gpui::test]
+fn a_link_field_never_links_a_note_that_was_replaced(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("visit anarlog today")]);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let editor = fixture.editor.clone();
+    let show = |cx: &mut VisualTestContext, text: &str| {
+        let content = json!({"type": "doc", "content": [paragraph(text)]});
+        let document = Document::parse(content.to_string().into()).unwrap();
+        editor.update(cx, |e, cx| {
+            e.replace_external_document(document, false, cx);
+            let model = e.model.as_mut().unwrap();
+            let start = model.document.edge_caret(false);
+            model.select(super::model::Selection {
+                anchor: start + 6,
+                head: start + 13,
+            });
+            cx.notify();
+        });
+        body(&editor, cx)
+    };
+    show(cx, "visit anarlog today");
+    editor.update_in(cx, |e, window, cx| e.open_link_editor(window, cx));
+    frame(cx);
+    let input = editor.read_with(cx, |e, _| e.link_input.as_ref().unwrap().input.clone());
+    input.update(cx, |i, cx| i.set_text("https://example.com".into(), cx));
+    let replaced = show(cx, "email support first");
+    cx.simulate_keystrokes("enter");
+    frame(cx);
+    assert!(editor.read_with(cx, |e, _| e.link_input.is_none()));
+    assert_eq!(body(&editor, cx), replaced);
+}
+
+#[gpui::test]
+fn a_link_field_never_changes_text_it_was_not_opened_for(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("visit anarlog today")]);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    let editor = fixture.editor.clone();
+    let start = editor.read_with(cx, |e, _| {
+        e.model.as_ref().unwrap().document.edge_caret(false)
+    });
+    let select = |editor: &mut EditorPane, from: usize, to: usize| {
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection {
+                anchor: start + from,
+                head: start + to,
+            });
+    };
+    for change in ["selection", "text", "document", "read-only"] {
+        for repaint in [false, true] {
+            editor.update_in(cx, |e, window, cx| {
+                select(e, 6, 13);
+                e.open_link_editor(window, cx);
+            });
+            frame(cx);
+            let input = editor.read_with(cx, |e, _| e.link_input.as_ref().unwrap().input.clone());
+            input.update(cx, |i, cx| i.set_text("https://example.com".into(), cx));
+            let change_note = |cx: &mut gpui::App| {
+                editor.update(cx, |e, cx| {
+                    match change {
+                        "selection" => select(e, 14, 19),
+                        "text" => {
+                            let model = e.model.as_mut().unwrap();
+                            let before = model.revision;
+                            let result = model.replace(start..start, "please ");
+                            select(e, 6, 13);
+                            e.edited(before, result, cx);
+                        }
+                        "document" => {
+                            let document = e.model.as_ref().unwrap().document.clone();
+                            e.replace_external_document(document, false, cx);
+                            select(e, 0, 5);
+                        }
+                        _ => {
+                            e.set_read_only_reason(
+                                super::pane::EditorReadOnlyReason::WritersPaused,
+                                true,
+                                cx,
+                            );
+                        }
+                    }
+                    cx.notify();
+                    e.model.as_ref().unwrap().document.serialize().unwrap()
+                })
+            };
+            let enter = gpui::Keystroke::parse("enter").unwrap();
+            let changed = if repaint {
+                let changed = cx.update(|_, cx| change_note(cx));
+                frame(cx);
+                cx.simulate_keystrokes("m enter");
+                changed
+            } else {
+                cx.update(|window, cx| {
+                    let changed = change_note(cx);
+                    window.dispatch_keystroke(enter, cx);
+                    changed
+                })
+            };
+            frame(cx);
+            assert!(
+                cx.update(|window, cx| editor.read(cx).focus.is_focused(window)),
+                "{change} {repaint}"
+            );
+            editor.update(cx, |e, cx| {
+                assert!(e.link_input.is_none(), "{change}");
+                e.set_read_only_reason(super::pane::EditorReadOnlyReason::WritersPaused, false, cx);
+                let now = e.model.as_ref().unwrap().document.serialize().unwrap();
+                assert_eq!(now, changed, "{change} {repaint}");
+            });
+        }
+    }
 }
 
 #[gpui::test]
@@ -1550,6 +1859,7 @@ fn secondary_enter_toggles_only_the_task_at_the_caret(cx: &mut TestAppContext) {
         comment_id: "after".into(),
         from: selection(cx).head + 5,
         to: selection(cx).head + 7,
+        added: None,
     }];
     editor.update(cx, |editor, cx| {
         editor.set_comment_anchors(anchors.clone(), cx)
@@ -3641,6 +3951,7 @@ fn comment_anchor_highlight_click_and_selection_comment_action_emit_events(
                 comment_id: "c-beta".into(),
                 from: 7,
                 to: 11,
+                added: None,
             }],
             cx,
         );
@@ -4268,6 +4579,87 @@ fn unmark_text_on_clean_or_read_only_editor_does_not_publish_to_journal(cx: &mut
     block_on(flushed).unwrap().unwrap();
     settle(cx, |cx| editor.read_with(cx, |e, _| !e.is_dirty()));
     assert_eq!(texts(&editor, cx), ["Clean body 漢"]);
+}
+
+#[gpui::test]
+fn erasing_a_composing_letter_gives_the_keys_back_and_keeps_undo_steps(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+
+    let (fixture, cx) = fixture(cx, vec![paragraph("abc")]);
+    let editor = fixture.editor.clone();
+    let mark = |cx: &mut VisualTestContext, text: &str| {
+        editor.update_in(cx, |editor, window, cx| {
+            editor.replace_and_mark_text_in_range(None, text, None, window, cx);
+        });
+    };
+    cx.update(|window, cx| editor.focus_handle(cx).focus(window, cx));
+    frame(cx);
+    cx.simulate_keystrokes("secondary-end");
+
+    mark(cx, "ㅎ");
+    mark(cx, "");
+    block_on(editor.update(cx, |editor, _| editor.flush()))
+        .unwrap()
+        .unwrap();
+    cx.simulate_keystrokes("backspace left enter");
+    assert_eq!(texts(&editor, cx), ["a", "b"]);
+    cx.simulate_keystrokes("secondary-z secondary-z");
+    assert_eq!(texts(&editor, cx), ["abc"]);
+
+    cx.simulate_keystrokes("secondary-end shift-left shift-left");
+    for text in ["", "ㅎ", "", "ㅎ", "하", "한", ""] {
+        mark(cx, text);
+    }
+    editor.update_in(cx, |editor, window, cx| {
+        editor.replace_text_in_range(None, "한", window, cx);
+    });
+    assert_eq!(texts(&editor, cx), ["a한"]);
+    cx.simulate_keystrokes("secondary-z");
+    mark(cx, "");
+    assert_eq!(texts(&editor, cx), ["abc"]);
+
+    mark(cx, "ㅎ");
+    mark(cx, "");
+    cx.simulate_keystrokes("left right");
+    mark(cx, "ㅎ");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(texts(&editor, cx), ["a"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["abc"]);
+
+    mark(cx, "ㅎ");
+    mark(cx, "");
+    editor.update_in(cx, |editor, window, cx| editor.unmark_text(window, cx));
+    mark(cx, "ㅎ");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(texts(&editor, cx), ["a"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["abc"]);
+
+    mark(cx, "ㅎ");
+    mark(cx, "");
+    let refused = "x".repeat(1024 * 1024 + 1);
+    mark(cx, &refused);
+    editor.update_in(cx, |editor, window, cx| {
+        editor.replace_text_in_range(None, &refused, window, cx);
+    });
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["abc"]);
+
+    mark(cx, "ㅎ");
+    mark(cx, "");
+    assert_eq!(texts(&editor, cx), ["a"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["abc"]);
+
+    cx.simulate_keystrokes("secondary-end");
+    mark(cx, "ㅎ");
+    editor.update_in(cx, |editor, window, cx| {
+        editor.replace_and_mark_text_in_range(Some(2..5), "", None, window, cx);
+    });
+    assert_eq!(texts(&editor, cx), ["a"]);
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(texts(&editor, cx), ["abc"]);
 }
 
 #[gpui::test]
@@ -5395,6 +5787,53 @@ fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_sc
 }
 
 #[gpui::test]
+fn scrolling_after_a_heading_over_many_rows_moves_the_note_by_the_scrolled_distance(
+    cx: &mut TestAppContext,
+) {
+    let rows = (0..120).map(|i| paragraph(&format!("Line {i}"))).collect();
+    let (fixture, cx) = fixture(cx, rows);
+    let editor = fixture.editor.clone();
+    let scroll = |cx: &mut VisualTestContext, distance: f32| {
+        editor.update(cx, |editor, cx| {
+            editor.list.scroll_by(px(distance));
+            cx.notify();
+        });
+        frame(cx);
+    };
+    for _ in 0..40 {
+        scroll(cx, 200.);
+    }
+    let row_top = |cx: &mut VisualTestContext, index: usize| {
+        editor.read_with(cx, |editor, _| {
+            editor
+                .list
+                .bounds_for_item(index)
+                .expect("the row is visible")
+                .top()
+        })
+    };
+    for undo in [false, true] {
+        editor.update(cx, |editor, cx| {
+            let model = editor.model.as_mut().unwrap();
+            let before = model.revision;
+            let result = if undo {
+                model.undo()
+            } else {
+                let head = model.document.units() - 1;
+                model.select(super::model::Selection { anchor: 1, head });
+                model.set_block("heading", Some(1))
+            };
+            editor.edited(before, result, cx);
+        });
+        frame(cx);
+        let row = editor.read_with(cx, |editor, _| editor.list.logical_scroll_top().item_ix + 1);
+        let top = row_top(cx, row);
+        scroll(cx, -200.);
+        assert_eq!(row_top(cx, row) - top, px(200.), "undo: {undo}");
+    }
+}
+
+#[gpui::test]
 fn pasted_attachment_backs_up_on_its_own_only_with_pro_and_cloud_sync_on(cx: &mut TestAppContext) {
     const ONE_PX_PNG: &[u8] = &[
         0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
@@ -5782,6 +6221,49 @@ fn adding_and_removing_lines_in_a_scrolled_note_keeps_the_text_in_place(cx: &mut
         caret_in(36 + ((edge - line.bottom()) / row) as usize, cx);
         let (_, caret) = press("enter", cx);
         assert_eq!(caret.bottom(), viewport.bottom() - inset);
+    }
+}
+
+#[gpui::test]
+fn moving_down_a_long_note_keeps_the_caret_above_the_chat_bar(cx: &mut TestAppContext) {
+    let code = json!({"type": "codeBlock", "content": [
+        {"type": "text", "text": "Agenda\n".repeat(59)}]});
+    let inset = px(80.);
+    for content in [vec![paragraph("Agenda"); 60], vec![code]] {
+        let mut cx = cx.clone();
+        let (fixture, cx) = fixture(&mut cx, content);
+        let editor = fixture.editor.clone();
+        editor.update(cx, |editor, cx| editor.set_bottom_inset(inset, cx));
+        caret_to_start(&editor, cx);
+        for line in 1..60 {
+            cx.simulate_keystrokes("down");
+            settle(cx, |cx| caret_reports(cx) == 0);
+            let caret = reported_caret(&editor, cx);
+            let viewport = editor.read_with(cx, |editor, _| editor.viewport.unwrap());
+            assert!(caret.bottom() <= viewport.bottom() - inset, "line {line}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_pane_too_short_for_the_chat_bar_stops_scrolling_to_the_caret(cx: &mut TestAppContext) {
+    for (height, inset) in [(100., 80.), (24., 0.)] {
+        let mut cx = cx.clone();
+        let (fixture, cx) = fixture(&mut cx, vec![paragraph("Agenda"); 60]);
+        let editor = fixture.editor.clone();
+        editor.update(cx, |editor, cx| editor.set_bottom_inset(px(inset), cx));
+        cx.simulate_resize(gpui::size(px(500.), px(height)));
+        caret_to_start(&editor, cx);
+        for key in ["down", "enter", "a", "secondary-z"] {
+            cx.simulate_keystrokes(key);
+            settle(cx, |cx| caret_reports(cx) == 0);
+            let caret = reported_caret(&editor, cx);
+            let viewport = editor.read_with(cx, |editor, _| editor.viewport.unwrap());
+            assert!(
+                (caret.top() - viewport.top()).abs() < px(1.),
+                "{height} {key}"
+            );
+        }
     }
 }
 
@@ -6294,6 +6776,340 @@ fn saving_alone_does_not_say_updates_are_back(cx: &mut TestAppContext) {
     assert_eq!(notice(&editor, cx), stopped);
 }
 
+fn move_text_into(fixture: &Fixture, note: &SessionId, cx: &mut VisualTestContext) {
+    use crate::meeting::{
+        ai::{MeetingTool, ToolContext},
+        tools::{Approvals, executor},
+    };
+    run_sql(
+        fixture,
+        r#"INSERT INTO sessions (id, title) VALUES ('from', 'From');
+        INSERT INTO session_documents (id, session_id, kind, body) VALUES ('from', 'from', 'note',
+        '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Budget"}]}]}');"#
+            .into(),
+    );
+    let approvals = Approvals::default();
+    let call = executor(fixture._runtime.clone(), approvals.clone(), None)(
+        MeetingTool::MoveMeetingContents {
+            source_meeting_id: Some("from".into()),
+            target_meeting_id: note.0.to_string(),
+        },
+        ToolContext {
+            call_id: "move".into(),
+            review: Some(Arc::new(|_| true)),
+            ..Default::default()
+        },
+        Default::default(),
+    );
+    let moved = fixture._runtime.service(move |_| call).unwrap();
+    wait_until(cx.executor(), "the move wait for review", || {
+        approvals.is_pending("move")
+    });
+    approvals.resolve("move", true);
+    assert_eq!(block_on(moved.receive()).unwrap()["status"], "moved");
+}
+
+#[gpui::test]
+fn text_moved_into_an_open_note_keeps_the_cursor_and_undo(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Agenda"), paragraph("Owners")]);
+    let editor = fixture.editor.clone();
+    let runtime = fixture._runtime.clone();
+    let shown = |agenda: &str| json!([paragraph(agenda), paragraph("Owners"), paragraph("Budget")]);
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    let saved = |cx: &mut VisualTestContext| {
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| !editor.is_dirty())
+        });
+        let open = runtime
+            .open_session(note.clone(), Default::default())
+            .unwrap();
+        let document = block_on(open.receive()).unwrap().note.unwrap();
+        let body: Value = serde_json::from_str(&document.body).unwrap();
+        body["content"].clone()
+    };
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+        let model = editor.model.as_mut().unwrap();
+        model.select(super::model::Selection::caret(1));
+    });
+    type_x(&editor, cx);
+    saved(cx);
+    let selection = editor.read_with(cx, |editor, _| editor.model.as_ref().unwrap().selection);
+
+    move_text_into(&fixture, &note, cx);
+    settle(cx, |cx| body(&editor, cx)["content"] == shown("xAgenda"));
+    assert_eq!(saved(cx), shown("xAgenda"));
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(editor.model.as_ref().unwrap().selection, selection);
+        assert!(!editor.has_external());
+    });
+    type_x(&editor, cx);
+    assert_eq!(saved(cx), shown("xxAgenda"));
+    for text in ["xAgenda", "Agenda"] {
+        editor.update(cx, |editor, cx| editor.undo_for_test(cx));
+        assert_eq!(saved(cx), shown(text));
+    }
+}
+
+#[gpui::test]
+fn a_move_that_drops_blank_lines_still_asks_and_saves_nothing(cx: &mut TestAppContext) {
+    let blank = json!({"type": "paragraph"});
+    let (fixture, cx) = fixture(cx, vec![paragraph("Agenda"), blank, paragraph("Owners")]);
+    let editor = fixture.editor.clone();
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    block_on(editor.update(cx, |editor, _| editor.flush()))
+        .unwrap()
+        .unwrap();
+    move_text_into(&fixture, &note, cx);
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.has_external())
+    });
+    assert_eq!(texts(&editor, cx), ["Agenda", "", "Owners"]);
+    assert!(!editor.read_with(cx, |editor, _| editor.is_dirty()));
+}
+
+#[gpui::test]
+fn another_change_with_the_time_of_a_move_still_asks(cx: &mut TestAppContext) {
+    let (fixture, editor, cx) = followed_note(cx);
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    move_text_into(&fixture, &note, cx);
+    settle(cx, |cx| texts(&editor, cx) == ["First", "Budget"]);
+
+    let other = json!({"type": "doc", "content":
+        [paragraph("First"), paragraph("Budget"), paragraph("Other")]});
+    run_sql(
+        &fixture,
+        format!(
+            "UPDATE session_documents SET body = '{other}' WHERE id = '{}';",
+            note.0
+        ),
+    );
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.has_external())
+    });
+    assert_eq!(texts(&editor, cx), ["First", "Budget"]);
+}
+
+#[gpui::test]
+fn a_move_does_not_answer_for_an_earlier_outside_change(cx: &mut TestAppContext) {
+    let (fixture, editor, cx) = followed_note(cx);
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    let other = json!({"type": "doc", "content": [paragraph("First"), paragraph("Other")]});
+    run_sql(
+        &fixture,
+        format!(
+            "UPDATE session_documents SET body = '{other}' WHERE id = '{}';",
+            note.0
+        ),
+    );
+    let waiting = |text: &'static str| {
+        let editor = editor.clone();
+        move |cx: &mut VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                matches!(&editor.lifecycle,
+                    DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(external))
+                        if external.snapshot.body.contains(text))
+            })
+        }
+    };
+    settle(cx, waiting("Other"));
+    move_text_into(&fixture, &note, cx);
+    settle(cx, waiting("Budget"));
+    assert_eq!(texts(&editor, cx), ["First"]);
+}
+
+#[gpui::test]
+fn typing_over_a_fully_selected_note_leaves_the_text_moved_after_it(cx: &mut TestAppContext) {
+    let (fixture, editor, cx) = followed_note(cx);
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+        let model = editor.model.as_mut().unwrap();
+        model.select(super::model::Selection {
+            anchor: 0,
+            head: model.document.units(),
+        });
+    });
+    move_text_into(&fixture, &note, cx);
+    settle(cx, |cx| texts(&editor, cx) == ["First", "Budget"]);
+    for _ in 0..2 {
+        type_x(&editor, cx);
+        assert_eq!(texts(&editor, cx), ["x", "Budget"]);
+        editor.update(cx, |editor, cx| editor.undo_for_test(cx));
+        assert_eq!(texts(&editor, cx), ["First", "Budget"]);
+    }
+}
+
+#[gpui::test]
+fn undoing_a_replaced_composition_keeps_the_text_moved_after_it_was_erased(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, editor, cx) = followed_note(cx);
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    let compose = |text: &str, cx: &mut VisualTestContext| {
+        editor.update_in(cx, |editor, window, cx| {
+            gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                editor, None, text, None, window, cx,
+            )
+        });
+    };
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+        let model = editor.model.as_mut().unwrap();
+        model.select(super::model::Selection::caret(1));
+    });
+    compose("ㅎ", cx);
+    compose("", cx);
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| !editor.is_dirty())
+    });
+    move_text_into(&fixture, &note, cx);
+    settle(cx, |cx| texts(&editor, cx) == ["First", "Budget"]);
+
+    compose("ㅎ", cx);
+    editor.update(cx, |editor, cx| editor.undo_for_test(cx));
+    assert_eq!(texts(&editor, cx), ["First", "Budget"]);
+}
+
+#[gpui::test]
+fn a_move_that_matches_a_brief_preview_still_asks(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![]);
+    let editor = fixture.editor.clone();
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    let preview = json!({"type": "doc", "content": [paragraph("Budget")]}).to_string();
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+        editor.set_brief_preview(None, &preview, cx).unwrap();
+    });
+    move_text_into(&fixture, &note, cx);
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.has_external())
+    });
+}
+
+#[gpui::test]
+fn a_move_that_lands_while_a_link_is_entered_keeps_the_address(cx: &mut TestAppContext) {
+    let (fixture, editor, cx) = followed_note(cx);
+    cx.update(|window, _| window.activate_window());
+    let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+        let model = editor.model.as_mut().unwrap();
+        let start = model.document.edge_caret(false);
+        model.select(super::model::Selection {
+            anchor: start,
+            head: start + 5,
+        });
+        editor.open_link_editor(window, cx);
+    });
+    frame(cx);
+    let input = editor.read_with(cx, |editor, _| {
+        editor.link_input.as_ref().unwrap().input.clone()
+    });
+    input.update(cx, |input, cx| {
+        input.set_text("https://example.com".into(), cx)
+    });
+    move_text_into(&fixture, &note, cx);
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.has_external())
+            || texts(&editor, cx) == ["First", "Budget"]
+    });
+    cx.simulate_keystrokes("enter");
+    assert!(body(&editor, cx).to_string().contains("example.com"));
+}
+
+#[gpui::test]
+fn a_right_click_menu_still_cuts_when_text_is_moved_in_while_it_is_open(cx: &mut TestAppContext) {
+    use crate::platform::context_menu::NativeMenu;
+    for native in [false, true] {
+        let (fixture, cx) = fixture(&mut *cx, vec![paragraph("alpha beta")]);
+        let editor = fixture.editor.clone();
+        block_on(editor.update(cx, |editor, _| editor.flush()))
+            .unwrap()
+            .unwrap();
+        let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+        select_text(&editor, "alpha", cx);
+        right_click(&editor, "alpha", cx);
+        let target = editor.read_with(cx, |editor, _| {
+            editor.text_menu.as_ref().unwrap().target.clone()
+        });
+        let open = native.then(|| {
+            editor.update(cx, |editor, _| editor.close_text_menu());
+            cx.update(|_, cx| NativeMenu::begin(cx))
+        });
+        move_text_into(&fixture, &note, cx);
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| editor.has_external())
+                || texts(&editor, cx) == ["alpha beta", "Budget"]
+        });
+        drop(open);
+        editor.update_in(cx, |editor, window, cx| {
+            editor.choose_from_text_menu(&target, 0, window, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(texts(&editor, cx)[0], " beta", "native {native}");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("alpha".into())
+        );
+    }
+}
+
+#[gpui::test]
+fn a_cut_or_paste_over_the_whole_note_finishes_when_text_is_moved_in(cx: &mut TestAppContext) {
+    for cut in [true, false] {
+        let (fixture, cx) = fixture(&mut *cx, vec![paragraph("First")]);
+        let editor = fixture.editor.clone();
+        block_on(editor.update(cx, |editor, _| editor.flush()))
+            .unwrap()
+            .unwrap();
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| !editor.is_dirty())
+        });
+        let runtime = &fixture._runtime;
+        let note = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+        let open = runtime.open_session(note.clone(), Default::default());
+        let before = block_on(open.unwrap().receive()).unwrap().note.unwrap();
+        let mut moved = before.clone();
+        moved.observed_seq = None;
+        moved.updated_at = "2099-01-01T00:00:00.000Z".into();
+        moved.body = json!({"type": "doc", "content": [paragraph("First"), paragraph("Budget")]})
+            .to_string()
+            .into();
+        let after = moved.clone();
+        let expected = runtime.submit(move |services| async move {
+            services.expect_move(
+                &note.0,
+                (&before.updated_at, &before.body),
+                Some((&after.updated_at, &after.body)),
+            );
+            Ok(())
+        });
+        block_on(expected.unwrap().receive()).unwrap();
+        select_text(&editor, "First", cx);
+        frame(cx);
+        editor.update(cx, |editor, cx| {
+            let model = editor.model.as_mut().unwrap();
+            model.select(super::model::Selection {
+                anchor: 0,
+                head: model.document.units(),
+            });
+            if cut {
+                editor.copy(true, cx);
+            } else {
+                editor.paste("pasted".into(), None, false, cx);
+            }
+            editor.remote_revision(moved, cx);
+            assert!(editor.has_external(), "cut {cut}");
+        });
+        cx.run_until_parked();
+        assert_eq!(texts(&editor, cx), [if cut { "" } else { "pasted" }]);
+    }
+}
+
 type WatchResults =
     futures::channel::mpsc::Receiver<Result<desktop_runtime::DocumentWatchEvent, String>>;
 
@@ -6419,7 +7235,12 @@ fn unsaved_text_stays_the_warning_when_updates_also_stop(cx: &mut TestAppContext
     interrupt_reads(&fixture);
     type_x(&editor, cx);
     settle(cx, |cx| {
-        editor.read_with(cx, |editor, _| editor.has_failed_save())
+        editor.read_with(cx, |editor, _| {
+            matches!(
+                editor.lifecycle,
+                DocumentLifecycle::Loaded(SyncState::SaveError { .. })
+            )
+        })
     });
     let unsaved = notice(&editor, cx);
     editor.update_in(cx, |editor, window, cx| {
@@ -6608,6 +7429,54 @@ fn a_move_refuses_a_note_whose_text_is_not_saved_yet(cx: &mut TestAppContext) {
     assert_eq!(approve_move(cx), "moved", "saved");
 }
 
+#[gpui::test]
+fn slash_lists_convert_the_current_row_instead_of_failing_or_nesting(cx: &mut TestAppContext) {
+    let heading =
+        json!({"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Plan "}]});
+    let list = |kind: &str, content: Vec<Value>| json!({"type":kind,"content":[{"type":"listItem","content":content}]});
+    let nested = list("bulletList", vec![paragraph("nested")]);
+    let (fixture, cx) = fixture(
+        cx,
+        vec![
+            paragraph("above"),
+            heading,
+            list("bulletList", vec![paragraph("Row "), nested.clone()]),
+        ],
+    );
+    let editor = fixture.editor.clone();
+    let slash = |text: &str, path: &[usize], cx: &mut VisualTestContext| {
+        editor.update(cx, |editor, cx| {
+            let model = editor.model.as_mut().unwrap();
+            let end = model.document.position_at_path(path).unwrap()
+                + 1
+                + model.document.node(path).unwrap().children.units();
+            model.select(super::model::Selection::caret(end));
+            editor.replace_text(None, text, cx);
+            editor.slash_commit(cx);
+        });
+        body(&editor, cx)["content"].clone()
+    };
+    let converted = list("bulletList", vec![paragraph("Plan ")]);
+    assert_eq!(
+        slash("/bullet", &[1], cx),
+        json!([
+            paragraph("above"),
+            converted,
+            list("bulletList", vec![paragraph("Row "), nested.clone()])
+        ])
+    );
+    let after = json!([
+        paragraph("above"),
+        converted,
+        list("orderedList", vec![paragraph("Row "), nested])
+    ]);
+    assert_eq!(slash("/numbered", &[2, 0, 0], cx), after);
+    assert_eq!(slash("/numbered", &[2, 0, 0], cx), after);
+    block_on(editor.update(cx, |editor, _| editor.flush()))
+        .unwrap()
+        .unwrap();
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn note_menu_labels_are_not_cut_off_above_or_below() {
@@ -6652,7 +7521,7 @@ fn note_menu_labels_are_not_cut_off_above_or_below() {
     };
     let commands = cut_off(&|editor, cx| {
         editor.replace_text(None, "/heading", cx);
-        assert_eq!(editor.slash.as_ref().unwrap().items().len(), 3);
+        assert_eq!(editor.slash.as_ref().unwrap().items("en").len(), 3);
     });
     let mentions = cut_off(&|editor, cx| {
         editor.use_external_mention_provider(true);
@@ -6928,31 +7797,44 @@ fn a_summary_title_stays_first_when_blocks_move(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_comment_stays_on_its_block_through_a_move_undo_and_redo(cx: &mut TestAppContext) {
-    let (fixture, cx) = fixture(cx, vec![paragraph("Alpha"), paragraph("Bravo")]);
+    let (fixture, cx) = fixture(cx, ["ab", "cd", "ab", "cd"].map(paragraph).to_vec());
     let editor = fixture.editor.clone();
+    let still = ("still", 1, 3);
+    let across = ("across", 1, 7);
     editor.update(cx, |editor, cx| {
-        let anchor = super::comment_anchors::ResolvedCommentAnchor {
-            comment_id: "comment".into(),
-            from: 1,
-            to: 6,
-        };
-        editor.set_comment_anchors(vec![anchor], cx);
+        let anchors = [still, across, ("moved", 5, 7)].map(|(id, from, to)| {
+            super::comment_anchors::ResolvedCommentAnchor {
+                comment_id: id.into(),
+                from,
+                to,
+                added: None,
+            }
+        });
+        editor.set_comments(anchors.iter().map(|anchor| anchor.comment_id.clone()));
+        editor.set_comment_anchors(anchors.into(), cx);
         let model = editor.model.as_mut().unwrap();
-        model.select(super::model::Selection::caret(1));
+        model.select(super::model::Selection::caret(5));
     });
     frame(cx);
-    for (keys, order) in [
-        ("alt-down", ["Bravo", "Alpha"]),
-        ("secondary-z", ["Alpha", "Bravo"]),
-        ("secondary-shift-z", ["Bravo", "Alpha"]),
+    let start = (
+        ["ab", "cd", "ab", "cd"],
+        vec![still, across, ("moved", 5, 7)],
+    );
+    let moved = (["ab", "ab", "cd", "cd"], vec![still, ("moved", 9, 11)]);
+    for (keys, (order, expected)) in [
+        ("alt-down", &moved),
+        ("secondary-z", &start),
+        ("secondary-shift-z", &moved),
     ] {
         cx.simulate_keystrokes(keys);
         assert_eq!(texts(&editor, cx), order);
         editor.read_with(cx, |editor, _| {
-            let anchor = &editor.comment_anchors()[0];
-            let start = editor.document().unwrap().resolve(anchor.from).unwrap();
-            assert_eq!(inline_text(&start.node.children), "Alpha", "{keys}");
-            assert_eq!((start.offset, anchor.to - anchor.from), (0, 5));
+            let shown: Vec<_> = editor
+                .comment_anchors()
+                .iter()
+                .map(|anchor| (anchor.comment_id.as_ref(), anchor.from, anchor.to))
+                .collect();
+            assert_eq!(&shown, expected, "{keys}");
         });
     }
 }
@@ -6969,6 +7851,7 @@ fn a_comment_that_cannot_follow_its_text_is_hidden_instead_of_marking_other_text
                 comment_id: "comment".into(),
                 from,
                 to,
+                added: None,
             };
             editor.set_comment_anchors(vec![anchor], cx);
             let model = editor.model.as_mut().unwrap();
@@ -6977,17 +7860,41 @@ fn a_comment_that_cannot_follow_its_text_is_hidden_instead_of_marking_other_text
         frame(cx);
     };
 
-    comment_on(7, 9, cx);
-    type_x(&editor, cx);
-    assert_eq!(texts(&editor, cx), ["xAlpha beta", "Bravo"]);
-    cx.simulate_keystrokes("secondary-z");
-    assert_eq!(texts(&editor, cx), ["Alpha beta", "Bravo"]);
-    assert!(editor.read_with(cx, |editor, _| editor.comment_anchors().is_empty()));
-
     comment_on(7, 15, cx);
     cx.simulate_keystrokes("alt-down");
     assert_eq!(texts(&editor, cx), ["Bravo", "Alpha beta"]);
     assert!(editor.read_with(cx, |editor, _| editor.comment_anchors().is_empty()));
+}
+
+#[gpui::test]
+fn a_comment_across_blocks_never_marks_a_block_moved_into_it(cx: &mut TestAppContext) {
+    let content = ["Alpha beta", "Bravo", "Charlie", "Delta"].map(paragraph);
+    let (fixture, cx) = fixture(cx, content.to_vec());
+    let editor = fixture.editor.clone();
+    let mut highlights_after = |from: usize, to: usize| {
+        editor.update(cx, |editor, cx| {
+            let anchor = super::comment_anchors::ResolvedCommentAnchor {
+                comment_id: "comment".into(),
+                from: 7,
+                to: 18,
+                added: None,
+            };
+            editor.set_comment_anchors(vec![anchor], cx);
+            let blocks = &editor.model.as_ref().unwrap().document.root.children;
+            let (start, id, target) = (
+                blocks.prefix(from),
+                blocks.get(from).unwrap().id,
+                blocks.prefix(to),
+            );
+            editor.reorder(Some(id), |model| model.move_block(start, id, target), cx);
+            let kept = editor.comment_anchors().len();
+            assert!(editor.undo_for_test(cx));
+            kept
+        })
+    };
+    assert_eq!(highlights_after(2, 1), 0);
+    assert_eq!(highlights_after(3, 2), 1);
+    assert_eq!(highlights_after(3, 0), 1);
 }
 
 #[gpui::test]
@@ -7090,4 +7997,313 @@ fn a_refusal_outlives_an_earlier_save_and_a_language_change(cx: &mut TestAppCont
         );
         assert_eq!(editor.message, refusal);
     });
+}
+
+#[gpui::test]
+fn a_locked_note_offers_no_slash_commands(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Plan /list")]);
+    let editor = fixture.editor.clone();
+    let mut open = |locked| {
+        editor.update(cx, |editor, cx| {
+            editor.set_read_only_reason(EditorReadOnlyReason::WritersPaused, locked, cx)
+        });
+        caret_to_start(&editor, cx);
+        cx.simulate_keystrokes("end");
+        editor.read_with(cx, |editor, _| editor.slash.is_some())
+    };
+    assert_eq!((open(false), open(true)), (true, false));
+}
+
+#[gpui::test]
+fn a_refused_slash_command_still_saves_the_composed_text(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+
+    let list = |text| {
+        json!({"type": "bulletList", "content": [
+            {"type": "listItem", "content": [paragraph(text)]}
+        ]})
+    };
+    let (fixture, cx) = fixture(cx, vec![list("Plan /")]);
+    let editor = fixture.editor.clone();
+    block_on(editor.update(cx, |editor, _| editor.flush()))
+        .unwrap()
+        .unwrap();
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.journal.as_ref().unwrap().is_clean())
+    });
+    caret_to_start(&editor, cx);
+    cx.simulate_keystrokes("end");
+    editor.update_in(cx, |editor, window, cx| {
+        editor.replace_and_mark_text_in_range(None, "head", None, window, cx)
+    });
+    frame(cx);
+    editor.update(cx, |editor, cx| {
+        assert!(editor.journal.as_ref().unwrap().is_clean());
+        editor.slash_commit(cx);
+        assert!(!editor.journal.as_ref().unwrap().is_clean());
+    });
+    assert_eq!(body(&editor, cx)["content"], json!([list("Plan /head")]));
+}
+
+#[gpui::test]
+fn markdown_shortcuts_are_not_offered_inside_inline_code(cx: &mut TestAppContext) {
+    let slash = |marks: Value| json!({"type": "paragraph", "content": [{"type": "text", "text": "/", "marks": marks}]});
+    let (fixture, cx) = fixture(cx, vec![slash(json!([])), slash(json!([{"type": "code"}]))]);
+    let shortcuts = fixture.editor.read_with(cx, |editor, _| {
+        [1, 4].map(|start| editor.slash_shortcut(start, BlockCommand::Heading(1)))
+    });
+    assert_eq!(shortcuts, [Some("#"), None]);
+}
+
+#[gpui::test]
+fn composing_after_returning_to_a_slash_shows_its_menu(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+
+    let (fixture, cx) = fixture(cx, vec![paragraph("Plan /")]);
+    let editor = fixture.editor.clone();
+    for (dismissed, shown) in [(false, true), (true, false)] {
+        caret_to_start(&editor, cx);
+        cx.simulate_keystrokes("end");
+        if dismissed {
+            cx.simulate_keystrokes("escape");
+        } else {
+            cx.update(|window, cx| window.blur(cx));
+            frame(cx);
+            cx.update(|window, cx| editor.focus_handle(cx).focus(window, cx));
+        }
+        frame(cx);
+        assert!(editor.read_with(cx, |editor, _| editor.slash.is_none()));
+        for selected in [Some(0..3), None] {
+            editor.update_in(cx, |editor, window, cx| {
+                editor.replace_and_mark_text_in_range(None, "bul", selected, window, cx)
+            });
+            frame(cx);
+        }
+        assert_eq!(
+            editor.read_with(cx, |editor, _| editor.slash.is_some()),
+            shown,
+            "dismissed: {dismissed}"
+        );
+        editor.update_in(cx, |editor, window, cx| {
+            editor.replace_and_mark_text_in_range(None, "", None, window, cx);
+            editor.unmark_text(window, cx);
+        });
+    }
+}
+
+fn slash_wrapped_out_of_view(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
+    let (prefix, query) = ("ok ".repeat(12), "/head");
+    let mut content = vec![paragraph(&format!("{prefix}{query}"))];
+    content.extend((0..40).map(|_| paragraph("After")));
+    let (fixture, cx) = fixture(cx, content);
+    let editor = fixture.editor.clone();
+    let slash = 1 + prefix.len();
+    let tops = |cx: &mut VisualTestContext| {
+        frame(cx);
+        editor.read_with(cx, |editor, _| {
+            let viewport = editor.viewport.unwrap();
+            [slash, slash + query.len()].map(|position| {
+                editor
+                    .layouts
+                    .values()
+                    .find_map(|layout| layout.caret_bounds(position, false))
+                    .map(|caret| caret.top() - viewport.top())
+            })
+        })
+    };
+    caret_to_start(&editor, cx);
+    cx.simulate_keystrokes("end");
+    let caret_row = (30..300)
+        .rev()
+        .find_map(|width| {
+            cx.simulate_resize(gpui::size(px(width as f32 * 2.), px(400.)));
+            match tops(cx) {
+                [Some(slash), Some(caret)] if slash < caret => Some(caret),
+                _ => None,
+            }
+        })
+        .expect("a width that splits the query");
+    editor.update(cx, |editor, cx| {
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(slash + query.len()));
+        editor.list.scroll_by(caret_row);
+        cx.notify();
+    });
+    let _ = tops(cx);
+    (fixture, cx)
+}
+
+#[gpui::test]
+fn enter_leaves_a_slash_that_scrolled_out_of_view_alone(cx: &mut TestAppContext) {
+    let (fixture, cx) = slash_wrapped_out_of_view(cx);
+    cx.simulate_keystrokes("left enter");
+    assert!(
+        texts(&fixture.editor, cx)
+            .iter()
+            .any(|text| text.contains("/hea")),
+        "Enter ran a command whose menu was not shown"
+    );
+}
+
+#[gpui::test]
+fn enter_runs_no_command_before_its_menu_is_drawn(cx: &mut TestAppContext) {
+    let (fixture, cx) = slash_wrapped_out_of_view(cx);
+    cx.update(|window, cx| {
+        for key in ["left", "enter"] {
+            window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+        }
+    });
+    assert!(texts(&fixture.editor, cx)[0].ends_with("/hea"));
+}
+
+#[gpui::test]
+fn composing_a_slash_does_not_open_a_second_menu(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Ask ")]);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |editor, _| {
+        editor.enable_mentions(true);
+        editor.use_external_mention_provider(true);
+    });
+    caret_to_start(&editor, cx);
+    cx.simulate_keystrokes("end");
+    cx.simulate_input("@a");
+    editor.update_in(cx, |editor, window, cx| {
+        gpui::EntityInputHandler::replace_and_mark_text_in_range(
+            editor, None, " /h", None, window, cx,
+        );
+        assert!(editor.mention.is_some() && editor.slash.is_none());
+    });
+}
+
+#[gpui::test]
+fn a_divider_at_the_start_of_a_numbered_item_opens(cx: &mut TestAppContext) {
+    let list = json!({"type": "orderedList", "attrs": {"start": 10}, "content": [
+        {"type": "listItem", "content": [{"type": "horizontalRule"}, paragraph("Below")]}
+    ]});
+    let (fixture, cx) = fixture(cx, vec![list]);
+    let editor = fixture.editor.clone();
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.layouts.len() == 2)
+    });
+}
+
+#[gpui::test]
+fn clicking_after_another_slash_leaves_its_text_alone(cx: &mut TestAppContext) {
+    let content = ["See /code", "Next", "Last "].map(paragraph).to_vec();
+    let (fixture, cx) = fixture(cx, content);
+    let editor = fixture.editor.clone();
+    let slash = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| editor.slash.as_ref().map(|menu| menu.start))
+    };
+    caret_to_start(&editor, cx);
+    editor.update(cx, |editor, _| {
+        let model = editor.model.as_mut().unwrap();
+        model.move_document_boundary(true, false);
+    });
+    cx.simulate_input("/");
+    assert!(slash(cx).is_some());
+    let after_code = editor.read_with(cx, |editor, _| {
+        let mut layouts = editor.layouts.values();
+        layouts.find_map(|layout| layout.caret_bounds(10, false))
+    });
+    cx.simulate_click(after_code.unwrap().center(), Modifiers::none());
+    assert_eq!(slash(cx), None);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(texts(&editor, cx), ["See /code", "", "Next", "Last /"]);
+    cx.simulate_keystrokes("left");
+    assert_eq!(slash(cx), Some(5));
+}
+
+#[gpui::test]
+fn selecting_part_of_a_composed_query_keeps_its_matches(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+
+    let (fixture, cx) = fixture(cx, vec![paragraph("Plan  tail")]);
+    let editor = fixture.editor.clone();
+    caret_to_start(&editor, cx);
+    editor.update(cx, |editor, _| {
+        let model = editor.model.as_mut().unwrap();
+        model.select(super::model::Selection::caret(6));
+    });
+    cx.simulate_input("/");
+    editor.update_in(cx, |editor, window, cx| {
+        editor.replace_and_mark_text_in_range(None, "head", Some(0..2), window, cx)
+    });
+    let matches = |cx: &mut VisualTestContext| {
+        frame(cx);
+        editor.read_with(cx, |editor, _| {
+            editor.slash.as_ref().map(|menu| menu.items("en").len())
+        })
+    };
+    assert_eq!(matches(cx), Some(3));
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    assert_eq!(matches(cx), Some(3));
+    assert_eq!(texts(&editor, cx), ["Plan /head tail"]);
+    editor.update(cx, |editor, cx| editor.slash_commit(cx));
+    assert_eq!(texts(&editor, cx), ["Plan  tail"]);
+    assert_eq!(body(&editor, cx)["content"][0]["type"], "heading");
+}
+
+fn slash_menu_scrolled_away(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
+    let mut content = vec![paragraph("/head")];
+    content.extend((0..60).map(|_| paragraph("After")));
+    let (fixture, cx) = fixture(cx, content);
+    let editor = fixture.editor.clone();
+    caret_to_start(&editor, cx);
+    cx.simulate_keystrokes("end left right");
+    assert!(editor.read_with(cx, |editor, _| editor.slash.as_ref().unwrap().drawn()));
+    let position = editor.read_with(cx, |editor, _| editor.viewport.unwrap().center());
+    cx.update(|window, cx| {
+        let wheel = gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-900.))),
+            ..Default::default()
+        };
+        window.dispatch_event(gpui::PlatformInput::Scroll(wheel), cx);
+        editor.update(cx, |editor, cx| {
+            editor.reveal_caret();
+            cx.notify();
+        });
+    });
+    (fixture, cx)
+}
+
+#[gpui::test]
+fn enter_runs_no_command_after_its_menu_scrolled_away(cx: &mut TestAppContext) {
+    let (fixture, cx) = slash_menu_scrolled_away(cx);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(texts(&fixture.editor, cx)[..2], ["/head", ""]);
+}
+
+#[gpui::test]
+fn down_moves_the_caret_after_the_slash_menu_scrolled_away(cx: &mut TestAppContext) {
+    let (fixture, cx) = slash_menu_scrolled_away(cx);
+    cx.simulate_keystrokes("down");
+    cx.simulate_input("x");
+    assert_eq!(texts(&fixture.editor, cx)[..2], ["/head", "Afterx"]);
+}
+
+#[gpui::test]
+fn redoing_a_composed_query_leaves_none_of_it_selected(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+
+    let (fixture, cx) = fixture(cx, vec![paragraph("Plan ")]);
+    let editor = fixture.editor.clone();
+    caret_to_start(&editor, cx);
+    cx.simulate_keystrokes("end");
+    cx.simulate_input("/");
+    editor.update_in(cx, |editor, window, cx| {
+        editor.replace_and_mark_text_in_range(None, "bul", Some(0..2), window, cx);
+        editor.slash_commit(cx);
+    });
+    cx.simulate_keystrokes("secondary-z secondary-z secondary-shift-z");
+    cx.simulate_input("x");
+    assert_eq!(texts(&editor, cx), ["Plan /bulx"]);
 }

@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Võti on salvestatud"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Võtmed jäävad süsteemi võtmehoidlasse ja saadetakse otse teenusepakkujale. Salvestatud võtme mudelid ilmuvad mudelivalijasse."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Mudeleid ei leitud."
 
@@ -136,10 +132,6 @@ msgstr "Logige sisse paketiga, mille eest juba maksate. Päringud lähevad arves
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Osa helist võib olla juba teie transkribeerimisteenusele saadetud, seega ei saada Anarlog seda uuesti, kui te just uuesti ei proovi."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Laiendab märkmete sisu kogu akna laiusele, selle asemel et järgida riba „Küsige ükskõik mida” laiust."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1179,6 +1171,15 @@ msgstr "Muuda fotot"
 msgid "Change speaker"
 msgstr "Muuda kõnelejat"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Kõneleja: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Kõneleja {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Muudatused jäävad sellesse seadmesse, kuni sünkroonimist jätkate."
@@ -1446,10 +1447,6 @@ msgid "Company"
 msgstr "Ettevõte"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Võrrelge pakette Free, Pro, Team ja Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Võrdle pakette"
 
@@ -1514,10 +1511,6 @@ msgstr "Kontaktide täiendamiseks ühendage CRM jaotises Seaded › Integratsioo
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Ühendage CRM, et otsida oma kontakte Anarlogist. Ühendusi hallatakse teie Anarlogi konto kaudu."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -1696,6 +1689,10 @@ msgstr "Koosoleku märkmeid ei saanud e-postiga saata."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Eksportida ei saanud. Kontrollige seadetes ekspordi asukohta ja proovige uuesti."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF-i ei saanud luua. Valige Markdown ja proovige uuesti."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -2331,10 +2328,6 @@ msgstr "Kui teine heakskiidetud seade pole saadaval, sisestage oma salvestatud t
 msgid "Event notifications"
 msgstr "Sündmuste märguanded"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Iga vestlus täiendab teie lugu."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Iga märge, millest tehakse kokkuvõte pärast selle automatiseeringu lubamist, salvestatakse siia ühe failina koos kokkuvõtte ja transkriptsiooniga valitud vormingus. Anarlog peab olema avatud."
@@ -2781,10 +2774,6 @@ msgstr "Kaasa"
 msgid "Include meeting ID"
 msgstr "Kaasa koosoleku ID"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Sisaldab imporditud transkriptsioone. Kustutatud vestlusi ei arvestata."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Reasisene kood"
@@ -2926,10 +2915,6 @@ msgstr "Jäta töölauarakenduse muudatused alles"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Säilita igavesti"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Hoidke märkmed automaatselt ajakohased."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3081,10 +3066,6 @@ msgstr "Loetle tegevuspunktid."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Kuulamine…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Väikesed sammud, mida tasub hoida. Koguge neid omas tempos."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4223,10 +4204,6 @@ msgstr "saabunud"
 msgid "Recent"
 msgstr "Hiljutised"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Hiljutised CloudSynci kirjed rakenduse logist."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -5269,6 +5246,17 @@ msgstr "Lõpeta automaatne lisamine"
 msgid "Stop listening"
 msgstr "Lõpeta kuulamine"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Lõpeta salvestamine"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Jätka salvestamist"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Lõpeta salvestamine, kui koosolek lõpeb"
@@ -5457,10 +5445,6 @@ msgstr "Võtke täiustatud märge koos otsuste ja järeltegevustega."
 msgid "Talk to sales"
 msgstr "Võta ühendust müügiga"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Õpetage programmeerimisagentidele, millal ja kuidas Anarlogi CLI-d ja MCP-d kasutada"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Meeskond"
@@ -5592,10 +5576,6 @@ msgstr "Pilet"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Ajavöönd"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Nipp: lisage kolleegide nimesid, lühendeid, ettevõtte erialakeelt ja tootetermineid."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5934,10 +5914,6 @@ msgstr "Kasutage koosoleku tegevuspunkte ja kokkuvõtte ülesandeid."
 msgid "Use the other version"
 msgstr "Kasuta teist versiooni"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Kasutage seda domeeni sellest tööruumist jagatud linkide jaoks."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Kasuta seda pealkirja"
@@ -5953,14 +5929,6 @@ msgstr "Vaatamiseks kasutage Windows Hello näotuvastust, PIN-koodi või parooli
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Kasuta töö e-posti"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Kasutatakse dikteerimiseks ja koosolekuteks."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Kasutatakse kokkuvõteteks ja vestluseks."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6392,8 +6360,8 @@ msgid "A note you left was not saved; reopen it to retry."
 msgstr "Märget, mille juurest lahkusite, ei salvestatud. Uuesti proovimiseks avage see uuesti."
 
 #: src/meeting/schedule/capture.rs
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Üks osaleja keeldus salvestamisest. Anarlog lõpetas kuulamise."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Üks osaleja keeldus salvestamisest. Anarlog lõpetas salvestamise."
 
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
@@ -6446,10 +6414,6 @@ msgstr "Tegelik suurus"
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "Lisa domeen"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Lisage kõik oma meeskonna kasutatavad e-posti domeenid ja kinnitage need DNS-i TXT-kirjega."
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
@@ -7516,8 +7480,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Midagi läks valesti. Kopeerige salvestamata tekst ja taaskäivitage siis Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Selle märkme uuendamine katkes. Kopeerige salvestamata tekst ja taaskäivitage siis Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Selle märkme uuendamine katkes. Kopeerige kogu tekst teise rakendusse, enne kui märkmest lahkute."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7993,8 +7957,8 @@ msgid "Enable Screen Recording for Anarlog in System Settings"
 msgstr "Lubage süsteemiseadetes Anarlogile ekraani salvestamine"
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Enne dikteerimist lubage mikrofoni kasutamine jaotises Seaded > Privaatsus ja andmed > Süsteemiload."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Enne dikteerimist lubage mikrofoni kasutamine jaotises Seaded > Õigused."
 
 #: src/product/local/developers_view.rs
 msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
@@ -8739,10 +8703,6 @@ msgstr "Tööriista argumendid on vigased."
 #: src/meeting/model.rs
 msgid "Invalid transcript word; original data preserved."
 msgstr "Transkriptsioonis on vigane sõna; algandmed säilitati."
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "See installitakse, kui järgmine kord Anarlogi avate."
 
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
@@ -11554,8 +11514,8 @@ msgstr "{0} minutit enne algust"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog lõpetab kuulamise {seconds} sekundi pärast."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog lõpetab salvestamise {seconds} sekundi pärast."
 
 msgid "{agent} was not found on this machine."
 msgstr "Sellest arvutist ei leitud: {agent}."
@@ -11639,3 +11599,11 @@ msgstr "Hääl kasutab jaotise Tehisaru OpenRouteri võtit ainult aadressidega o
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Teie IT-administraator on Google Antigravity välja lülitanud."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Kuva vähem"

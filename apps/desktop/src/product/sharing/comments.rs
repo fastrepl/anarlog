@@ -1,4 +1,4 @@
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, ops::Range, sync::Arc};
 
 use desktop_runtime::CancellationToken;
 use gpui::{
@@ -14,6 +14,7 @@ use crate::{
         EditorPane,
         comment_anchors::{
             CommentAnchor, EditorCommentEvent, ResolvedCommentAnchor, resolve_comment_anchors,
+            restore_comment_anchors,
         },
     },
     ui::{
@@ -296,6 +297,12 @@ impl CommentsController {
                     cx.emit(CommentsEvent::OpenRequested);
                     cx.notify();
                 }
+                EditorCommentEvent::TextInserted(range) => {
+                    this.restore_editor_anchors(range.clone(), false, cx)
+                }
+                EditorCommentEvent::AnchorsRecalled(range) => {
+                    this.restore_editor_anchors(range.clone(), true, cx)
+                }
             },
         );
         self.editor = Some(editor.downgrade());
@@ -307,6 +314,7 @@ impl CommentsController {
         if let Some(editor) = self.editor.take().and_then(|weak| weak.upgrade()) {
             editor.update(cx, |editor, cx| {
                 editor.set_can_comment(false, cx);
+                editor.set_comments(std::iter::empty());
                 editor.set_comment_anchors(Vec::new(), cx);
                 editor.set_active_comment_id(None, cx);
             });
@@ -321,31 +329,71 @@ impl CommentsController {
         };
         let can_comment = self.can_comment;
         let active = self.active_comment_id.clone();
-        let resolved: Vec<ResolvedCommentAnchor> =
-            editor.read(cx).document().map_or_else(Vec::new, |doc| {
-                resolve_comment_anchors(
-                    doc,
-                    self.content_revision,
-                    self.comments.iter().filter_map(|comment| {
-                        comment.anchor.as_ref().map(|anchor| {
-                            (
-                                comment.comment_id.clone(),
-                                anchor,
-                                Some(comment.snapshot_content_revision),
-                            )
-                        })
-                    }),
-                )
-            });
+        let pane = editor.read(cx);
+        let resolved: Vec<ResolvedCommentAnchor> = pane.document().map_or_else(Vec::new, |doc| {
+            resolve_comment_anchors(
+                doc,
+                self.content_revision,
+                self.anchored_comments(),
+                pane.tracked_comment_anchors(),
+            )
+        });
         self.resolved_ids = resolved
             .iter()
             .map(|anchor| anchor.comment_id.clone())
             .collect();
         editor.update(cx, |editor, cx| {
             editor.set_can_comment(can_comment, cx);
+            editor.set_comments(self.anchored_comments().map(|(id, ..)| id));
             editor.set_comment_anchors(resolved, cx);
             editor.set_active_comment_id(active, cx);
         });
+    }
+
+    fn anchored_comments(&self) -> impl Iterator<Item = (Arc<str>, &CommentAnchor, Option<u64>)> {
+        self.comments.iter().filter_map(|comment| {
+            Some((
+                comment.comment_id.clone(),
+                comment.anchor.as_ref()?,
+                Some(comment.snapshot_content_revision),
+            ))
+        })
+    }
+
+    fn restore_editor_anchors(
+        &mut self,
+        inserted: Range<usize>,
+        recalled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = self.editor.as_ref().and_then(WeakEntity::upgrade) else {
+            return;
+        };
+        let pane = editor.read(cx);
+        let Some(document) = pane.document() else {
+            return;
+        };
+        if recalled && inserted.is_empty() {
+            self.resolved_ids = pane
+                .comment_anchors()
+                .iter()
+                .map(|anchor| anchor.comment_id.clone())
+                .collect();
+            return;
+        }
+        let restored = restore_comment_anchors(
+            document,
+            self.content_revision,
+            self.anchored_comments(),
+            pane.comment_anchors(),
+            inserted,
+            recalled,
+        );
+        self.resolved_ids = restored
+            .iter()
+            .map(|anchor| anchor.comment_id.clone())
+            .collect();
+        editor.update(cx, |editor, cx| editor.set_comment_anchors(restored, cx));
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -997,8 +1045,10 @@ mod tests {
     use zeroize::Zeroizing;
 
     use super::*;
-    use crate::product::cloud::{
-        CloudConfig, CloudHost, CloudServices, SecretNames, auth::SecureStore,
+    use crate::{
+        contracts::LaneContext,
+        editor::{comment_anchors::capture_comment_anchor, document::Document},
+        product::cloud::{CloudConfig, CloudHost, CloudServices, SecretNames, auth::SecureStore},
     };
 
     const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
@@ -1088,6 +1138,840 @@ mod tests {
             "anchor_to_hint": null,
             "created_at": "2026-07-21T10:00:00Z"
         })
+    }
+
+    #[gpui::test]
+    fn comment_highlights_stay_on_repeated_words_after_undo_paste_and_formatting(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("comment_highlight.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let document = Document::parse(
+            json!({"type": "doc", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "beta and beta"}]}
+            ]})
+            .to_string()
+            .into(),
+        )
+        .unwrap();
+        let comments =
+            [(COMMENT_1, 1, 5), (COMMENT_2, 10, 14)].map(|(id, from, to)| ShareComment {
+                comment_id: id.into(),
+                is_author: true,
+                snapshot_content_revision: 1,
+                body: "Why beta?".into(),
+                anchor: capture_comment_anchor(&document, from, to),
+                created_at: "2026-07-21T10:00:00Z".into(),
+            });
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            let return_focus = cx.focus_handle();
+            EditorPane::external(context, document, false, return_focus, window, cx)
+        });
+        let controller =
+            cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(1), cx));
+        controller.update(cx, |controller, cx| {
+            controller.comments = comments.into();
+            controller.attach_editor(&editor, cx);
+        });
+        editor.update_in(cx, |editor, window, cx| editor.focus_at_start(window, cx));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("beta ".into()));
+        cx.run_until_parked();
+
+        let highlighted = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                editor
+                    .comment_anchors()
+                    .iter()
+                    .map(|anchor| (anchor.comment_id.to_string(), anchor.from, anchor.to))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let both = |first: usize| {
+            vec![
+                (COMMENT_1.to_owned(), first, first + 4),
+                (COMMENT_2.to_owned(), first + 9, first + 13),
+            ]
+        };
+        assert_eq!(highlighted(cx), both(1));
+        for (keys, expected) in [
+            ("secondary-a secondary-backspace", vec![]),
+            ("secondary-z", both(1)),
+            ("home secondary-v", both(6)),
+            ("secondary-shift-8", both(8)),
+            ("secondary-z", both(6)),
+            ("shift-home secondary-b", both(6)),
+            ("secondary-z secondary-z", both(1)),
+            ("secondary-shift-z", both(6)),
+            ("secondary-z", both(1)),
+            (
+                "home right right backspace",
+                vec![(COMMENT_1.to_owned(), 1, 4), (COMMENT_2.to_owned(), 9, 13)],
+            ),
+            ("secondary-z", both(1)),
+        ] {
+            cx.simulate_keystrokes(keys);
+            assert_eq!(highlighted(cx), expected, "after {keys}");
+        }
+
+        drop(controller);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn replace_all_keeps_highlights_on_repeated_words_between_replacements(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("comment_replace.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let document = Document::parse(
+            json!({"type": "doc", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "x beta x beta x"}]}
+            ]})
+            .to_string()
+            .into(),
+        )
+        .unwrap();
+        let comments =
+            [(COMMENT_1, 3, 7), (COMMENT_2, 10, 14)].map(|(id, from, to)| ShareComment {
+                comment_id: id.into(),
+                is_author: true,
+                snapshot_content_revision: 1,
+                body: "Why beta?".into(),
+                anchor: capture_comment_anchor(&document, from, to),
+                created_at: "2026-07-21T10:00:00Z".into(),
+            });
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            let return_focus = cx.focus_handle();
+            EditorPane::external(context, document, false, return_focus, window, cx)
+        });
+        let controller =
+            cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(2), cx));
+        controller.update(cx, |controller, cx| {
+            controller.comments = comments.into();
+            controller.attach_editor(&editor, cx);
+        });
+        editor.update_in(cx, |editor, window, cx| editor.focus_at_start(window, cx));
+        cx.run_until_parked();
+
+        let highlighted = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                editor
+                    .comment_anchors()
+                    .iter()
+                    .map(|anchor| (anchor.from, anchor.to))
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(highlighted(cx), [(3, 7), (10, 14)]);
+        for (replacement, replaced) in [("y", [(3, 7), (10, 14)]), ("long", [(6, 10), (16, 20)])] {
+            editor.update(cx, |editor, cx| {
+                editor.find("x", Default::default(), cx);
+                editor.replace_found(replacement, true, cx);
+            });
+            cx.run_until_parked();
+            assert_eq!(highlighted(cx), replaced, "replaced with {replacement}");
+            cx.simulate_keystrokes("secondary-z");
+            assert_eq!(highlighted(cx), [(3, 7), (10, 14)], "undo {replacement}");
+        }
+
+        drop(controller);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn replace_all_at_the_edge_of_a_highlight_keeps_its_words(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("comment_replace_edge.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let document = Document::parse(
+            json!({"type": "doc", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "a budget then a tent"}]}
+            ]})
+            .to_string()
+            .into(),
+        )
+        .unwrap();
+        let comments =
+            [(COMMENT_1, 3, 9), (COMMENT_2, 17, 21)].map(|(id, from, to)| ShareComment {
+                comment_id: id.into(),
+                is_author: true,
+                snapshot_content_revision: 1,
+                body: "Why?".into(),
+                anchor: capture_comment_anchor(&document, from, to),
+                created_at: "2026-07-21T10:00:00Z".into(),
+            });
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            let return_focus = cx.focus_handle();
+            EditorPane::external(context, document, false, return_focus, window, cx)
+        });
+        let controller =
+            cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(2), cx));
+        controller.update(cx, |controller, cx| {
+            controller.comments = comments.into();
+            controller.attach_editor(&editor, cx);
+        });
+        editor.update_in(cx, |editor, window, cx| editor.focus_at_start(window, cx));
+        cx.run_until_parked();
+
+        let highlighted = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                editor
+                    .comment_anchors()
+                    .iter()
+                    .map(|anchor| (anchor.from, anchor.to))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let original = [(3, 9), (17, 21)];
+        assert_eq!(highlighted(cx), original);
+        for (found, replacement, replaced) in [
+            ("t", "tt", [(3, 9), (20, 24)]),
+            ("b", "bb", [(4, 10), (18, 22)]),
+            ("budget", "budgets", [(3, 9), (18, 22)]),
+        ] {
+            editor.update(cx, |editor, cx| {
+                editor.find(found, Default::default(), cx);
+                editor.replace_found(replacement, true, cx);
+            });
+            cx.run_until_parked();
+            assert_eq!(highlighted(cx), replaced, "{found} by {replacement}");
+            for (keys, expected) in [
+                ("secondary-z", original),
+                ("secondary-shift-z", replaced),
+                ("secondary-z", original),
+            ] {
+                cx.simulate_keystrokes(keys);
+                assert_eq!(highlighted(cx), expected, "{keys} of {found}");
+            }
+        }
+
+        drop(controller);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn undo_and_redo_return_highlights_to_where_they_were(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("comment_undo.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let document = Document::parse(
+            json!({"type": "doc", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "x beta x"}]},
+                {"type": "paragraph", "content": [{"type": "text", "text": "x beta x"}]}
+            ]})
+            .to_string()
+            .into(),
+        )
+        .unwrap();
+        let comments =
+            [(COMMENT_1, 3, 7), (COMMENT_2, 13, 17)].map(|(id, from, to)| ShareComment {
+                comment_id: id.into(),
+                is_author: true,
+                snapshot_content_revision: 1,
+                body: "Why beta?".into(),
+                anchor: capture_comment_anchor(&document, from, to),
+                created_at: "2026-07-21T10:00:00Z".into(),
+            });
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            let return_focus = cx.focus_handle();
+            EditorPane::external(context, document, false, return_focus, window, cx)
+        });
+        let controller =
+            cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(2), cx));
+        controller.update(cx, |controller, cx| {
+            controller.comments = comments.into();
+            controller.attach_editor(&editor, cx);
+        });
+        editor.update_in(cx, |editor, window, cx| editor.focus_at_start(window, cx));
+        cx.run_until_parked();
+
+        let highlighted = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                editor
+                    .comment_anchors()
+                    .iter()
+                    .map(|anchor| (anchor.from, anchor.to))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let original = [(3, 7), (13, 17)];
+        for (replacement, replaced) in [("y", original), ("long", [(6, 10), (22, 26)])] {
+            editor.update(cx, |editor, cx| {
+                editor.find("x", Default::default(), cx);
+                editor.replace_found(replacement, true, cx);
+            });
+            cx.run_until_parked();
+            assert_eq!(highlighted(cx), replaced, "replaced with {replacement}");
+            for (keys, expected) in [
+                ("secondary-z", original),
+                ("secondary-shift-z", replaced),
+                ("secondary-z", original),
+            ] {
+                cx.simulate_keystrokes(keys);
+                assert_eq!(highlighted(cx), expected, "{keys} of {replacement}");
+            }
+        }
+
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("x beta x\n".into()));
+        cx.simulate_keystrokes("secondary-home secondary-v");
+        assert_eq!(highlighted(cx), [(13, 17), (23, 27)]);
+        cx.simulate_keystrokes("right right right backspace");
+        assert_eq!(highlighted(cx), [(13, 16), (22, 26)]);
+        cx.simulate_keystrokes("secondary-z");
+        assert_eq!(highlighted(cx), [(13, 17), (23, 27)]);
+
+        drop(controller);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn undo_and_redo_recall_every_comment_that_is_still_there(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("comment_recall.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let paragraph =
+            |text| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]});
+        let document = Document::parse(
+            json!({"type": "doc", "content": [
+                paragraph("a hemmo b"), paragraph("a ollo b"), paragraph("a olo b mm")
+            ]})
+            .to_string()
+            .into(),
+        )
+        .unwrap();
+        let comment = |id: &str, from, to| ShareComment {
+            comment_id: id.into(),
+            is_author: true,
+            snapshot_content_revision: 1,
+            body: "Why?".into(),
+            anchor: capture_comment_anchor(&document, from, to),
+            created_at: "2026-07-21T10:00:00Z".into(),
+        };
+        let first = vec![comment("word", 3, 8), comment("letters", 14, 18)];
+        let later = vec![
+            comment("start", 1, 4),
+            comment("again", 14, 18),
+            comment("letters", 14, 18),
+        ];
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let opened = document.clone();
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            let return_focus = cx.focus_handle();
+            EditorPane::external(context, opened, false, return_focus, window, cx)
+        });
+        let controller =
+            cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(2), cx));
+        controller.update(cx, |controller, cx| {
+            controller.comments = first;
+            controller.attach_editor(&editor, cx);
+        });
+        editor.update_in(cx, |editor, window, cx| editor.focus_at_start(window, cx));
+        cx.run_until_parked();
+
+        let highlighted = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                editor
+                    .comment_anchors()
+                    .iter()
+                    .map(|anchor| (anchor.comment_id.to_string(), anchor.from, anchor.to))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let at = |id: &str, from, to| (id.to_owned(), from, to);
+        let original = [at("word", 3, 8), at("letters", 14, 18)];
+        let replace_all = |from, to, cx: &mut gpui::VisualTestContext| {
+            editor.update(cx, |editor, cx| {
+                editor.find(from, Default::default(), cx);
+                editor.replace_found(to, true, cx);
+            });
+            cx.run_until_parked();
+        };
+
+        replace_all("mm", "MM", cx);
+        controller.update(cx, |controller, cx| controller.sync_editor_anchors(cx));
+        assert_eq!(highlighted(cx), original[1..]);
+        for keys in ["secondary-z", "secondary-shift-z", "secondary-z"] {
+            cx.simulate_keystrokes(keys);
+            assert_eq!(highlighted(cx), original, "{keys} after a save");
+        }
+
+        replace_all("l", "ll", cx);
+        let doubled = [at("word", 3, 8), at("letters", 14, 20)];
+        assert_eq!(highlighted(cx), doubled);
+        cx.simulate_keystrokes("secondary-z");
+        assert_eq!(highlighted(cx), original);
+        cx.simulate_keystrokes("secondary-shift-z");
+        assert_eq!(highlighted(cx), doubled);
+        cx.simulate_keystrokes("secondary-z");
+
+        cx.simulate_keystrokes("secondary-home right right right right right X");
+        cx.simulate_keystrokes("secondary-home shift-end backspace");
+        assert_eq!(highlighted(cx), [at("letters", 5, 9)]);
+        cx.simulate_keystrokes("secondary-z");
+        assert_eq!(highlighted(cx), [at("word", 3, 9), at("letters", 15, 19)]);
+        cx.simulate_keystrokes("secondary-shift-z");
+        assert_eq!(highlighted(cx), [at("letters", 5, 9)]);
+
+        controller.update(cx, |controller, cx| {
+            controller.comments = later;
+            controller.sync_editor_anchors(cx);
+        });
+        assert_eq!(highlighted(cx), [at("again", 5, 9), at("letters", 5, 9)]);
+        cx.simulate_keystrokes("secondary-z");
+        cx.run_until_parked();
+        assert_eq!(
+            highlighted(cx),
+            [
+                at("start", 1, 4),
+                at("again", 15, 19),
+                at("letters", 15, 19)
+            ]
+        );
+        assert_eq!(
+            controller.read_with(cx, |controller, _| controller.resolved_ids.len()),
+            3
+        );
+
+        drop(controller);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_copy_pasted_beside_edited_words_does_not_take_their_highlight(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory
+                .path()
+                .join("a_copy_pasted_beside_edited_words_does_not_take_their_highlight.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let note = |text| {
+            let content =
+                json!([{"type": "paragraph", "content": [{"type": "text", "text": text}]}]);
+            Document::parse(
+                json!({"type": "doc", "content": content})
+                    .to_string()
+                    .into(),
+            )
+            .unwrap()
+        };
+        let comment = ShareComment {
+            comment_id: COMMENT_1.into(),
+            is_author: true,
+            snapshot_content_revision: 1,
+            body: "Why beta?".into(),
+            anchor: capture_comment_anchor(&note("beta"), 1, 5),
+            created_at: "2026-07-21T10:00:00Z".into(),
+        };
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let opened = note("beta");
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            let return_focus = cx.focus_handle();
+            EditorPane::external(context, opened, false, return_focus, window, cx)
+        });
+        let controller =
+            cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(2), cx));
+        controller.update(cx, |controller, cx| {
+            controller.comments = vec![comment];
+            controller.attach_editor(&editor, cx);
+        });
+        editor.update_in(cx, |editor, window, cx| editor.focus_at_start(window, cx));
+        cx.run_until_parked();
+        let highlighted = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                let anchors = editor.comment_anchors().iter();
+                anchors
+                    .map(|anchor| (anchor.from, anchor.to))
+                    .collect::<Vec<_>>()
+            })
+        };
+
+        for (keys, pasted, expected) in [
+            ("right right X right right", " beta", (1, 6)),
+            ("secondary-home", "beta ", (6, 11)),
+        ] {
+            cx.simulate_keystrokes(keys);
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(pasted.into()));
+            cx.simulate_keystrokes("secondary-v");
+            cx.run_until_parked();
+            assert_eq!(highlighted(cx), [expected], "{pasted:?}");
+            cx.simulate_keystrokes("secondary-z");
+            assert_eq!(highlighted(cx), [(1, 6)]);
+        }
+
+        drop(controller);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn undo_restores_an_unmatched_comment_only_on_its_own_words(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("comment_unmatched.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let note = |lines: &[&str]| {
+            let line =
+                |text| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]});
+            let content = lines.iter().map(line).collect::<Vec<_>>();
+            Document::parse(
+                json!({"type": "doc", "content": content})
+                    .to_string()
+                    .into(),
+            )
+            .unwrap()
+        };
+        let cases = [
+            (
+                vec!["be"],
+                vec!["beta"],
+                (1, 5),
+                "right right",
+                Some("ta"),
+                vec![(1, 5)],
+                vec![],
+            ),
+            (
+                vec!["bXXa"],
+                vec!["beta"],
+                (1, 5),
+                "right shift-right shift-right",
+                Some("et"),
+                vec![(1, 5)],
+                vec![],
+            ),
+            (
+                vec!["aa", "bb", "end", "aa", "bb"],
+                vec!["aa", "bb"],
+                (1, 7),
+                "down down down shift-down shift-end backspace secondary-home shift-down shift-end secondary-shift-8",
+                None,
+                vec![(1, 9)],
+                vec![(1, 7)],
+            ),
+        ];
+        for (opened, commented, (from, to), keys, pasted, shown, after_undo) in cases {
+            let context = LaneContext {
+                runtime: runtime.clone(),
+            };
+            let document = note(&opened);
+            let (editor, cx) = cx.add_window_view(|window, cx| {
+                let return_focus = cx.focus_handle();
+                EditorPane::external(context, document, false, return_focus, window, cx)
+            });
+            let controller =
+                cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(2), cx));
+            controller.update(cx, |controller, cx| {
+                controller.comments = vec![ShareComment {
+                    comment_id: COMMENT_1.into(),
+                    is_author: true,
+                    snapshot_content_revision: 1,
+                    body: "Why?".into(),
+                    anchor: capture_comment_anchor(&note(&commented), from, to),
+                    created_at: "2026-07-21T10:00:00Z".into(),
+                }];
+                controller.attach_editor(&editor, cx);
+            });
+            editor.update_in(cx, |editor, window, cx| editor.focus_at_start(window, cx));
+            cx.run_until_parked();
+            let highlighted = |cx: &mut gpui::VisualTestContext| {
+                editor.read_with(cx, |editor, _| {
+                    let anchors = editor.comment_anchors().iter();
+                    anchors
+                        .map(|anchor| (anchor.from, anchor.to))
+                        .collect::<Vec<_>>()
+                })
+            };
+
+            cx.simulate_keystrokes(keys);
+            if let Some(pasted) = pasted {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(pasted.into()));
+                cx.simulate_keystrokes("secondary-v");
+            }
+            cx.run_until_parked();
+            controller.update(cx, |controller, cx| controller.sync_editor_anchors(cx));
+            assert_eq!(highlighted(cx), shown, "{opened:?}");
+            for (keys, expected) in [
+                ("secondary-z", &after_undo),
+                ("secondary-shift-z", &shown),
+                ("secondary-z", &after_undo),
+            ] {
+                cx.simulate_keystrokes(keys);
+                assert_eq!(&highlighted(cx), expected, "{keys} in {opened:?}");
+            }
+        }
+
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_save_keeps_highlights_on_repeated_words_until_the_text_is_replaced(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("comment_highlight_save.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let document = |text: &str| {
+            Document::parse(
+                json!({"type": "doc", "content": [
+                    {"type": "paragraph", "content": [{"type": "text", "text": text}]}
+                ]})
+                .to_string()
+                .into(),
+            )
+            .unwrap()
+        };
+        let published = document("beta and beta");
+        let comments =
+            [(COMMENT_1, 1, 5), (COMMENT_2, 10, 14)].map(|(id, from, to)| ShareComment {
+                comment_id: id.into(),
+                is_author: true,
+                snapshot_content_revision: 1,
+                body: "Why beta?".into(),
+                anchor: capture_comment_anchor(&published, from, to),
+                created_at: "2026-07-21T10:00:00Z".into(),
+            });
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            let return_focus = cx.focus_handle();
+            EditorPane::external(context, published, false, return_focus, window, cx)
+        });
+        let controller =
+            cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(1), cx));
+        controller.update(cx, |controller, cx| {
+            controller.comments = comments.into();
+            controller.attach_editor(&editor, cx);
+        });
+        editor.update_in(cx, |editor, window, cx| editor.focus_at_start(window, cx));
+        cx.run_until_parked();
+
+        let highlighted = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                editor
+                    .comment_anchors()
+                    .iter()
+                    .map(|anchor| (anchor.comment_id.to_string(), anchor.from, anchor.to))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let at = |first: (usize, usize), second: (usize, usize)| {
+            vec![
+                (COMMENT_1.to_owned(), first.0, first.1),
+                (COMMENT_2.to_owned(), second.0, second.1),
+            ]
+        };
+        cx.simulate_keystrokes("end backspace");
+        cx.simulate_input("a");
+        controller.update(cx, |controller, cx| controller.sync_editor_anchors(cx));
+        assert_eq!(
+            highlighted(cx),
+            at((1, 5), (10, 14)),
+            "after retyping a letter"
+        );
+        cx.simulate_keystrokes("home");
+        for (typed, expected) in [
+            ("beta ", at((6, 10), (15, 19))),
+            ("x", at((6, 10), (15, 20))),
+        ] {
+            if typed == "x" {
+                cx.simulate_keystrokes("end left left");
+            }
+            cx.simulate_input(typed);
+            assert_eq!(highlighted(cx), expected, "after typing {typed}");
+            controller.update(cx, |controller, cx| controller.sync_editor_anchors(cx));
+            assert_eq!(highlighted(cx), expected, "after saving {typed}");
+        }
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("aa".into()));
+        cx.simulate_keystrokes("home");
+        for _ in 0..8 {
+            cx.simulate_keystrokes("right");
+        }
+        cx.simulate_keystrokes("shift-right secondary-v");
+        controller.update(cx, |controller, cx| {
+            controller.update_access(true, true, Some(2), cx)
+        });
+        assert_eq!(highlighted(cx), at((6, 10), (16, 21)), "after publishing");
+
+        editor.update(cx, |editor, cx| {
+            editor.replace_external_document(document("new beta and beta"), false, cx)
+        });
+        controller.update(cx, |controller, cx| {
+            controller.update_access(true, true, Some(3), cx)
+        });
+        assert_eq!(
+            highlighted(cx),
+            at((5, 9), (14, 18)),
+            "after a new revision"
+        );
+
+        for (revision, text) in [(4, "beta and beta"), (5, "beta beta and")] {
+            editor.update(cx, |editor, cx| {
+                editor.replace_external_document(document(text), false, cx)
+            });
+            if revision == 5 {
+                cx.simulate_keystrokes("end");
+                cx.simulate_input("x");
+            }
+            controller.update(cx, |controller, cx| {
+                controller.update_access(true, true, Some(revision), cx)
+            });
+        }
+        assert!(
+            highlighted(cx).contains(&(COMMENT_2.to_owned(), 6, 10)),
+            "after typing in a new revision: {:?}",
+            highlighted(cx)
+        );
+
+        editor.update(cx, |editor, cx| {
+            editor.replace_external_document(document("beta and beta"), false, cx)
+        });
+        controller.update(cx, |controller, cx| {
+            controller.update_access(true, true, Some(6), cx)
+        });
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+            "one beta and beta two beta".into(),
+        ));
+        cx.simulate_keystrokes("secondary-a secondary-v");
+        controller.update(cx, |controller, cx| controller.sync_editor_anchors(cx));
+        assert_eq!(
+            highlighted(cx),
+            at((5, 9), (14, 18)),
+            "after replacing all text"
+        );
+
+        editor.update(cx, |editor, cx| {
+            editor.replace_external_document(document("beta and beta"), false, cx)
+        });
+        controller.update(cx, |controller, cx| {
+            controller.update_access(true, true, Some(7), cx)
+        });
+        cx.simulate_keystrokes("end left left enter");
+        for (step, expected) in [
+            ("enter", at((1, 5), (10, 16))),
+            ("secondary-z", at((1, 5), (10, 14))),
+            ("secondary-shift-z", at((1, 5), (10, 16))),
+        ] {
+            if step != "enter" {
+                cx.simulate_keystrokes(step);
+            }
+            controller.update(cx, |controller, cx| controller.sync_editor_anchors(cx));
+            assert_eq!(highlighted(cx), expected, "after saving {step}");
+        }
+
+        drop(controller);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_save_after_a_move_keeps_a_comment_on_its_own_words(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("comment_move_save.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let rows = ["beta one", "alpha", "beta one"]
+            .map(|text| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]}));
+        let document =
+            Document::parse(json!({"type": "doc", "content": rows}).to_string().into()).unwrap();
+        let comment = ShareComment {
+            comment_id: COMMENT_1.into(),
+            is_author: true,
+            snapshot_content_revision: 1,
+            body: "Why beta?".into(),
+            anchor: capture_comment_anchor(&document, 18, 22),
+            created_at: "2026-07-21T10:00:00Z".into(),
+        };
+        let context = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            let return_focus = cx.focus_handle();
+            EditorPane::external(context, document, false, return_focus, window, cx)
+        });
+        let controller =
+            cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(1), cx));
+        controller.update(cx, |controller, cx| {
+            controller.comments = vec![comment];
+            controller.attach_editor(&editor, cx);
+        });
+        editor.update_in(cx, |editor, window, cx| editor.focus_at_start(window, cx));
+        cx.run_until_parked();
+
+        let highlighted = |cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                let anchors = editor.comment_anchors().iter();
+                anchors
+                    .map(|anchor| (anchor.from, anchor.to))
+                    .collect::<Vec<_>>()
+            })
+        };
+        for (revision, keys, expected) in [
+            (2, "down down alt-up alt-up", (1, 5)),
+            (3, "secondary-z secondary-z", (18, 22)),
+            (4, "secondary-shift-z secondary-shift-z", (1, 5)),
+        ] {
+            cx.simulate_keystrokes(keys);
+            assert_eq!(highlighted(cx), [expected], "after {keys}");
+            controller.update(cx, |controller, cx| {
+                controller.update_access(true, true, Some(revision), cx)
+            });
+            assert_eq!(highlighted(cx), [expected], "after saving {keys}");
+        }
+
+        drop(controller);
+        block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]

@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use serde_json::{Value, json};
 
 use super::{
@@ -215,6 +217,18 @@ pub fn web_address(text: &str) -> Option<String> {
     (real_host && url.username().is_empty() && url.password().is_none()).then(|| address.to_owned())
 }
 
+pub fn address_run(text: &str) -> Option<Range<usize>> {
+    let lower = text.to_ascii_lowercase();
+    let start = ["http://", "https://"]
+        .iter()
+        .filter_map(|scheme| lower.find(scheme))
+        .min()?;
+    let len = text[start..]
+        .find(|c: char| !c.is_ascii_alphanumeric() && !"-._~:/?#[]@!$&'()*+,;=%".contains(c))
+        .unwrap_or(text.len() - start);
+    Some(start..start + len)
+}
+
 pub fn is_address(text: &str) -> bool {
     const FILE_TYPES: [&str; 15] = [
         "css", "csv", "doc", "docx", "html", "jpg", "js", "json", "pdf", "png", "ppt", "pptx",
@@ -280,6 +294,14 @@ pub fn shows_only_address(fragment: &Document, address: &str) -> bool {
     let mut shown = String::new();
     url::Url::parse(address).is_ok_and(|url| collect(&fragment.root, &url, &mut shown))
         && shown.trim() == address
+}
+
+pub fn system_address(href: &str) -> Option<String> {
+    if href.starts_with("mailto:") {
+        return Some(href.to_owned());
+    }
+    let (scheme, rest) = href.split_once(':')?;
+    openable_link(href).then(|| format!("{}:{rest}", scheme.to_ascii_lowercase()))
 }
 
 pub fn openable_link(href: &str) -> bool {

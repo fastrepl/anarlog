@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Кілт сақталды"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Кілттер жүйенің кілттер қоймасында сақталады және тікелей провайдерге жіберіледі. Сақталған кілттің модельдері модель таңдау тізімінде көрінеді."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Модельдер табылмады."
 
@@ -136,10 +132,6 @@ msgstr "Төлеп жүрген тарифіңізбен кіріңіз. Сұр�
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Аудионың бір бөлігі транскрипция провайдеріңізге жіберіліп қойған болуы мүмкін, сондықтан өзіңіз қайталап көрмесеңіз, Anarlog оны қайта жібермейді."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Жазбалардың мазмұнын «Кез келген нәрсені сұраңыз» панелінің еніне сәйкестендірудің орнына терезенің бүкіл еніне жаяды."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1179,6 +1171,15 @@ msgstr "Фотосуретті өзгерту"
 msgid "Change speaker"
 msgstr "Сөйлеушіні өзгерту"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Сөйлеуші: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "{number}-сөйлеуші"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Синхрондауды жалғастырғанша, өзгерістер осы құрылғыда қалады."
@@ -1446,10 +1447,6 @@ msgid "Company"
 msgstr "Компания"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Free, Pro, Team және Enterprise тарифтерін салыстырыңыз."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Тарифтерді салыстыру"
 
@@ -1514,10 +1511,6 @@ msgstr "Контактілерді толықтыру үшін «Парамет�
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Контактілеріңізді Anarlog ішінен іздеу үшін CRM байланыстырыңыз. Байланыстар Anarlog аккаунтыңыз арқылы басқарылады."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -1696,6 +1689,10 @@ msgstr "Кездесу жазбаларын электрондық поштам�
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Экспорттау мүмкін болмады. «Параметрлер» бөлімінде экспорт орнын тексеріп, қайталап көріңіз."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF жасау мүмкін болмады. Markdown пішімін таңдап, қайталап көріңіз."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -2331,10 +2328,6 @@ msgstr "Басқа мақұлданған құрылғы қолжетімсіз 
 msgid "Event notifications"
 msgstr "Оқиға хабарландырулары"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Әр әңгіме сіздің тарихыңызды толықтырады."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Осы автоматтандыру қосылғаннан кейін қорытындыланған әр жазба мұнда қорытындысы мен транскрипті бар бір файл ретінде таңдалған пішімде сақталады. Anarlog ашық болуы керек."
@@ -2781,10 +2774,6 @@ msgstr "Қосылатындар"
 msgid "Include meeting ID"
 msgstr "Кездесу ID нөмірі"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Импортталған транскрипттер қамтылған. Жойылған әңгімелер есептелмейді."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Жол ішіндегі код"
@@ -2926,10 +2915,6 @@ msgstr "Компьютердегі өзгерістерді қалдыру"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Мерзімсіз сақтау"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Жазбалар автоматты түрде жаңартылып отырады."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3081,10 +3066,6 @@ msgstr "Тапсырмаларды тізіп бер."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Тыңдауда…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Есте сақтауға тұрарлық кішкентай қадамдар. Оларды өз қарқыныңызбен жинаңыз."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4271,10 +4252,6 @@ msgstr "алынды"
 msgid "Recent"
 msgstr "Соңғылар"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Қолданба журналындағы соңғы CloudSync жазбалары."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -5317,6 +5294,17 @@ msgstr "Автоматты түрде қосуды тоқтату"
 msgid "Stop listening"
 msgstr "Жазуды тоқтату"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Жазуды тоқтату"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Жазуды жалғастыру"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Кездесу аяқталғанда жазуды тоқтату"
@@ -5505,10 +5493,6 @@ msgstr "Шешімдер мен кейінгі қадамдар қамтылға
 msgid "Talk to sales"
 msgstr "Сату бөлімімен сөйлесу"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Код жазатын агенттерге Anarlog CLI мен MCP құралдарын қашан және қалай пайдалану керегін үйретіңіз"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Команда"
@@ -5640,10 +5624,6 @@ msgstr "Тапсырма"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Уақыт белдеуі"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Кеңес: командаластардың аттарын, қысқартуларды, компания жаргонын және өнім терминдерін қосыңыз."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5982,10 +5962,6 @@ msgstr "Кездесудегі тапсырмалар мен қорытынды�
 msgid "Use the other version"
 msgstr "Басқа нұсқаны пайдалану"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Осы жұмыс кеңістігінен бөлісілген сілтемелер үшін осы доменді пайдалану."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Осы атауды пайдалану"
@@ -6001,14 +5977,6 @@ msgstr "Көру үшін Windows Hello бет тануын, PIN кодын не
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Жұмыс поштасын пайдалану"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Дауыспен теру және кездесулер үшін пайдаланылады."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Қорытындылар және чат үшін пайдаланылады."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6544,8 +6512,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog қолданбасын жаңарту керек"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Бұл жазбаның жаңартылуы тоқтады. Сақталмаған мәтінді көшіріп алып, Anarlog қолданбасын қайта іске қосыңыз."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Бұл жазбаның жаңартылуы тоқтады. Жазбадан шықпас бұрын бүкіл мәтінін басқа қолданбаға көшіріп алыңыз."
 
 #: src/application/startup.rs
 #: src/main.rs
@@ -6822,8 +6790,8 @@ msgid "The focused field changed. Copy your last dictation from Settings > Dicta
 msgstr "Таңдалған өріс өзгерді. Соңғы терілген мәтінді «Параметрлер» > «Дауыспен теру» бөлімінен көшіріңіз."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Дауыспен терместен бұрын «Параметрлер» > «Құпиялылық пен дерек» > «Жүйе рұқсаттары» бөлімінде микрофон рұқсатын қосыңыз."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Дауыспен терместен бұрын «Параметрлер» > «Рұқсаттар» бөлімінде микрофон рұқсатын қосыңыз."
 
 #: src/dictation/overlay.rs
 msgid "Press {key} to finish"
@@ -8352,10 +8320,6 @@ msgid "Domains"
 msgstr "Домендер"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Командаңыз пайдаланатын әр пошта доменін қосып, оны DNS TXT жазбасы арқылы растаңыз."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Командаңыз пайдаланатын әр пошта доменін қосып, оны DNS TXT жазбасы арқылы растаңыз. Enterprise тарифінде расталған доменде жаңадан тіркелгендер де осы командаға қосылады және оларға «SSO талап ету» қолданылады."
 
@@ -8933,10 +8897,6 @@ msgid "Languages"
 msgstr "Тілдер"
 
 #: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Ол Anarlog қолданбасын келесі рет ашқанда орнатылады."
-
-#: src/product/pages.rs
 msgid "Select sound"
 msgstr "Дыбысты таңдаңыз"
 
@@ -9368,7 +9328,7 @@ msgstr "Басталуына {0} мин"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog {seconds} секундтан кейін жазуды тоқтатады."
 
 #: src/workspace/automations/view.rs
@@ -9670,7 +9630,7 @@ msgstr "Жұлдызша қою"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Сіз жауып кеткен жазба сақталмады; қайталау үшін оны қайта ашыңыз."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Бір қатысушы жазуға келіспеді. Anarlog жазуды тоқтатты."
 
 msgid "Account refresh: {error}"
@@ -11522,3 +11482,11 @@ msgstr "«Дауыс» бөлімі «Интеллект» бөлімінің Op
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT әкімшіңіз Google Antigravity агентін өшірген."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Сілтеме"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Азырақ көрсету"

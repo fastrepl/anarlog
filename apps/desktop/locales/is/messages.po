@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Lykill vistaður"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Lyklar eru geymdir í lyklakippu kerfisins og fara beint til þjónustuveitunnar. Líkön sem fylgja vistuðum lykli birtast í líkanavalinu."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Engin líkön fundust."
 
@@ -136,10 +132,6 @@ msgstr "Skráðu þig inn með áskrift sem þú greiðir nú þegar fyrir. Bei�
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Hluti hljóðsins gæti þegar hafa verið sendur til uppskriftarþjónustunnar þinnar, svo Anarlog sendir hann ekki aftur nema þú reynir aftur."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Teygir efni glósa yfir alla breidd gluggans í stað þess að fylgja breidd stikunnar „Spurðu um hvað sem er“."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1187,6 +1179,15 @@ msgstr "Skipta um mynd"
 msgid "Change speaker"
 msgstr "Skipta um mælanda"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Mælandi: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Mælandi {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Breytingar verða aðeins á þessu tæki þar til þú heldur samstillingu áfram."
@@ -1454,10 +1455,6 @@ msgid "Company"
 msgstr "Fyrirtæki"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Berðu saman Free, Pro, Team og Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Bera saman áskriftarleiðir"
 
@@ -1522,10 +1519,6 @@ msgstr "Tengdu CRM-kerfi í Stillingar › Samþættingar › CRM til að bæta 
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Tengdu CRM-kerfi til að fletta tengiliðunum þínum upp í Anarlog. Tengingum er stjórnað í Anarlog-reikningnum þínum."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -1704,6 +1697,10 @@ msgstr "Ekki tókst að senda fundarglósurnar í tölvupósti."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Ekki tókst að flytja út. Athugaðu staðsetningu útflutnings í stillingum og reyndu aftur."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Ekki tókst að búa til PDF-skjalið. Veldu Markdown og reyndu aftur."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -2339,10 +2336,6 @@ msgstr "Sláðu inn vistaða endurheimtarlykilinn þegar annað samþykkt tæki 
 msgid "Event notifications"
 msgstr "Tilkynningar um viðburði"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Hvert samtal bætist við söguna þína."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Hver glósa sem fær samantekt eftir að kveikt er á þessari sjálfvirku aðgerð er vistuð hér sem ein skrá með samantekt og uppskrift á völdu sniði. Anarlog þarf að vera opið."
@@ -2789,10 +2782,6 @@ msgstr "Hafa með"
 msgid "Include meeting ID"
 msgstr "Hafa auðkenni fundar með"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Innfluttar uppskriftir eru taldar með. Eydd samtöl eru ekki talin með."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Kóði í línu"
@@ -2934,10 +2923,6 @@ msgstr "Halda breytingum úr tölvu"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Geyma að eilífu"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Haltu glósum sjálfkrafa uppfærðum."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3089,10 +3074,6 @@ msgstr "Telja upp aðgerðaratriði."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Hlusta…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Lítil skref sem vert er að geyma. Safnaðu þeim á þínum hraða."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4231,10 +4212,6 @@ msgstr "móttekið"
 msgid "Recent"
 msgstr "Nýlegt"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Nýlegar CloudSync-færslur úr skráningu forritsins."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -5277,6 +5254,17 @@ msgstr "Hætta að bæta sjálfkrafa við"
 msgid "Stop listening"
 msgstr "Hætta að hlusta"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Stöðva upptöku"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Halda upptöku áfram"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Stöðva upptöku þegar fundi lýkur"
@@ -5465,10 +5453,6 @@ msgstr "Taka endurbættu glósuna með ákvörðunum og eftirfylgni."
 msgid "Talk to sales"
 msgstr "Tala við söludeild"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Kenndu kóðunarfulltrúum hvenær og hvernig á að nota Anarlog CLI og MCP"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Teymi"
@@ -5600,10 +5584,6 @@ msgstr "Mál"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Tímabelti"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Ábending: Bættu við nöfnum samstarfsfólks, skammstöfunum, fagmáli fyrirtækisins og vöruheitum."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5942,10 +5922,6 @@ msgstr "Nota aðgerðaratriði fundarins og verkefni úr samantektinni."
 msgid "Use the other version"
 msgstr "Nota hina útgáfuna"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Notaðu þetta lén fyrir tengla sem deilt er úr þessu vinnusvæði."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Nota þennan titil"
@@ -5961,14 +5937,6 @@ msgstr "Notaðu andlit, PIN-númer eða aðgangsorð í Windows Hello til að sk
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Nota vinnunetfang"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Notað fyrir raddinnslátt og fundi."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Notað fyrir samantektir og spjall."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6401,8 +6369,8 @@ msgstr "Glósa í þessari sameiginlegu möppu er of djúpt í undirmöppum til 
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Glósa sem þú fórst úr var ekki vistuð; opnaðu hana aftur til að reyna á ný."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Þátttakandi hafnaði upptöku. Anarlog hætti að hlusta."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Þátttakandi hafnaði upptöku. Anarlog stöðvaði upptökuna."
 
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
@@ -6456,10 +6424,6 @@ msgstr "Raunstærð"
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "Bæta við léni"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Bættu við hverju tölvupóstléni sem teymið þitt notar og staðfestu það svo með DNS TXT-færslu."
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
@@ -7571,8 +7535,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Eitthvað fór úrskeiðis. Afritaðu óvistaðan texta og endurræstu svo Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Þessi glósa er hætt að uppfærast. Afritaðu óvistaðan texta og endurræstu svo Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Þessi glósa er hætt að uppfærast. Afritaðu allan textann í annað forrit áður en þú ferð úr glósunni."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -7923,8 +7887,8 @@ msgstr "Er fundinum lokið?"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Eftir {seconds} sek. hættir Anarlog að hlusta."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Eftir {seconds} sek. stöðvar Anarlog upptökuna."
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Disabled or removed calendar"
@@ -8068,8 +8032,8 @@ msgid "Enable Screen Recording for Anarlog in System Settings"
 msgstr "Kveiktu á skjáupptöku fyrir Anarlog í kerfisstillingum"
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Veittu heimild fyrir hljóðnema í Stillingar > Persónuvernd og gögn > Kerfisheimildir áður en þú notar raddinnslátt."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Veittu heimild fyrir hljóðnema í Stillingar > Heimildir áður en þú notar raddinnslátt."
 
 #: src/product/local/developers_view.rs
 msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
@@ -8820,10 +8784,6 @@ msgstr "Ógildar færibreytur verkfæris."
 #: src/meeting/model.rs
 msgid "Invalid transcript word; original data preserved."
 msgstr "Ógilt orð í uppskrift; upprunaleg gögn eru varðveitt."
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Hún er sett upp næst þegar þú opnar Anarlog."
 
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
@@ -11761,3 +11721,11 @@ msgstr "Rödd deilir OpenRouter-lyklinum úr Gervigreind aðeins með openrouter
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Kerfisstjórinn þinn slökkti á Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Sýna minna"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Tengill"

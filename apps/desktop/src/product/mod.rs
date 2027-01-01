@@ -80,7 +80,6 @@ pub struct ProductPane {
     content_scroll: gpui::ScrollHandle,
     _model_focus_subscriptions: Vec<gpui::Subscription>,
     service: Option<Entity<SurfaceView>>,
-    permissions: Option<(Entity<SurfaceView>, Subscription)>,
     local_models: Option<(Entity<local::view::LocalSettingsView>, [Subscription; 2])>,
     add_model: bool,
     active: navigation::Page,
@@ -231,7 +230,6 @@ impl ProductPane {
             preferences_root: None,
             providers,
             service: None,
-            permissions: None,
             local_models: None,
             add_model: false,
             active: navigation::page("app"),
@@ -319,7 +317,7 @@ impl ProductPane {
             ProductRoute::Account => ("profile", None),
             ProductRoute::Billing => ("plan", None),
             ProductRoute::CloudSync => ("sync", Some(Surface::CloudSync)),
-            ProductRoute::Permissions => ("privacy", None),
+            ProductRoute::Permissions => ("permissions", Some(Surface::Permissions)),
             ProductRoute::Share(_) => ("profile", Some(Surface::Sharing)),
             ProductRoute::Export(_) => ("app", Some(Surface::Exports)),
             ProductRoute::Import => ("imports", None),
@@ -403,9 +401,6 @@ impl ProductPane {
         if let Some(previous) = self.service.take() {
             previous.update(cx, |view, cx| view.suspend(cx));
         }
-        if let Some((previous, _)) = self.permissions.take() {
-            previous.update(cx, |view, cx| view.suspend(cx));
-        }
         self.service_subscription = None;
         self.scope_subscription = None;
         if let Some(surface) = surface {
@@ -487,21 +482,6 @@ impl ProductPane {
             }
             if let Some(view) = &self.preferences {
                 view.update(cx, |view, cx| view.select(self.active.id, cx));
-            }
-            if self.active.id == "privacy" {
-                let view = cx.new(|cx| {
-                    SurfaceView::new(
-                        self.services.clone(),
-                        self.cloud.clone(),
-                        Surface::Permissions,
-                        self.scope.clone(),
-                        cx,
-                    )
-                });
-                let subscription = cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
-                    cx.emit(event.clone())
-                });
-                self.permissions = Some((view, subscription));
             }
         }
         self.show_local_models(cx);
@@ -661,9 +641,8 @@ impl ProductPane {
 
     fn surface_busy(&self, cx: &gpui::App) -> bool {
         self.service
-            .iter()
-            .chain(self.permissions.as_ref().map(|(view, _)| view))
-            .any(|view| view.read(cx).has_unsaved(cx))
+            .as_ref()
+            .is_some_and(|view| view.read(cx).has_unsaved(cx))
             || self
                 .local_models
                 .as_ref()
@@ -710,6 +689,7 @@ impl ProductPane {
         self.referrals = None;
         self.referral_copied = false;
         let surface = match page.id {
+            "permissions" => Some(Surface::Permissions),
             "team" => Some(Surface::Teams),
             "sync" => Some(Surface::CloudSync),
             "developers" => Some(Surface::Developers),
@@ -794,12 +774,11 @@ impl EventEmitter<OpenWorkspaceSection> for ProductPane {}
 impl EventEmitter<OpenContact> for ProductPane {}
 impl EventEmitter<RestartToUpdate> for ProductPane {}
 
-const SIDEBAR_WIDTH: Pixels = px(224.);
 const DIVIDER_WIDTH: Pixels = px(1.);
 const CONTENT_TOP: Pixels = px(18.);
 
-pub(crate) fn navigation_width() -> Pixels {
-    SIDEBAR_WIDTH + DIVIDER_WIDTH
+pub(crate) fn navigation_width(cx: &gpui::App) -> Pixels {
+    px(crate::workspace::sidebar_column_width(cx))
 }
 
 fn search_settings(cx: &gpui::App) -> crate::i18n::LocalizedText {
@@ -820,7 +799,7 @@ fn nav_item(
         .id(id)
         .h(px(34.))
         .flex_shrink_0()
-        .px_2()
+        .px_1()
         .flex()
         .items_center()
         .gap_2()
@@ -883,7 +862,7 @@ impl ProductPane {
             .h(inset + px(31.))
             .flex_shrink_0()
             .pt(inset)
-            .pl(crate::zoom::window_controls_gutter(cx) - px(8.))
+            .pl(crate::zoom::window_controls_gutter(cx) - px(4.))
             .flex()
             .items_start()
             .child(
@@ -919,7 +898,7 @@ impl ProductPane {
                 .when(!focused, |view| view.bg(gpui::transparent_black()))
                 .w_full()
                 .h(px(32.))
-                .px(px(9.))
+                .px(px(5.))
                 .text_size(px(14.))
                 .when(searching, |view| {
                     view.child(
@@ -951,7 +930,7 @@ impl ProductPane {
             .when(groups.is_empty(), |view| {
                 view.child(
                     div()
-                        .px_3()
+                        .px_2()
                         .py_8()
                         .flex()
                         .flex_col()
@@ -982,7 +961,7 @@ impl ProductPane {
                     .when(identity.is_none(), |view| {
                         view.child(
                             div()
-                                .px_2()
+                                .px_1()
                                 .pb_1()
                                 .text_size(px(11.))
                                 .line_height(px(16.5))
@@ -1028,10 +1007,10 @@ impl ProductPane {
                     }))
             }));
         div()
-            .w(SIDEBAR_WIDTH)
+            .w(navigation_width(cx) - DIVIDER_WIDTH)
             .h_full()
             .flex_shrink_0()
-            .px_2()
+            .px_1()
             .flex()
             .flex_col()
             .child(header)
@@ -1095,7 +1074,7 @@ impl ProductPane {
             .id("settings-identity")
             .debug_selector(|| "settings-identity".into())
             .a11y_row(label, active)
-            .px_2()
+            .px_1()
             .py(px(6.))
             .flex()
             .flex_shrink_0()
@@ -1394,13 +1373,12 @@ impl ProductPane {
                     | "todo"
             );
         if preferences && let Some(view) = self.preferences.clone() {
-            let permissions = self.permissions.as_ref().map(|(view, _)| view.clone());
             let notice = self.notice(colors);
             let page = div().flex().flex_col().gap_8();
             if let Some(localized) = self.preferences_root.clone() {
-                return page.child(localized).children(notice).children(permissions);
+                return page.child(localized).children(notice);
             }
-            return page.child(view).children(notice).children(permissions);
+            return page.child(view).children(notice);
         }
         let surface = self.service.as_ref().map(|view| view.read(cx).surface);
         if matches!(
@@ -1419,7 +1397,6 @@ impl ProductPane {
             .when_some(
                 navigation::AiPage::of(self.active).filter(|_| self.service.is_none()),
                 |view, page| {
-                    let subtitle = crate::i18n::t_resolved(page.subtitle(), cx);
                     let local_models = self
                         .local_models
                         .as_ref()
@@ -1449,10 +1426,7 @@ impl ProductPane {
                             .children(self.providers.get(1).cloned())
                             .children(local_models),
                     };
-                    view.child(
-                        controls::description(subtitle.text, colors).a11y_language(subtitle.locale),
-                    )
-                    .child(content)
+                    view.child(content)
                 },
             )
     }
@@ -1465,15 +1439,13 @@ impl ProductPane {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let page = navigation::AiPage::of(self.active)
-            .filter(|_| self.add_model && self.service.is_none())?;
+        navigation::AiPage::of(self.active).filter(|_| self.add_model && self.service.is_none())?;
         let models = self
             .local_models
             .as_ref()
             .map(|(view, _)| view.read(cx).addable_models())
             .unwrap_or_default();
         let title = crate::i18n::t_resolved("Add model", cx);
-        let subtitle = crate::i18n::t_resolved(page.subtitle(), cx);
         let cancel = crate::i18n::t_resolved("Cancel", cx);
         let group = |label: &'static str, cx: &mut Context<Self>| {
             div()
@@ -1530,19 +1502,10 @@ impl ProductPane {
             .a11y_dialog_language(title.text, title.locale)
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .line_height(px(20.))
-                            .font(crate::ui::theme::heading_font())
-                            .child(title.text),
-                    )
-                    .child(
-                        controls::description(subtitle.text, colors).a11y_language(subtitle.locale),
-                    ),
+                    .text_size(px(13.))
+                    .line_height(px(20.))
+                    .font(crate::ui::theme::heading_font())
+                    .child(title.text),
             )
             .child(
                 div()
@@ -1822,10 +1785,13 @@ mod tests {
                 LaneContext {
                     runtime: runtime.clone(),
                 },
-                ProductRoute::Permissions,
+                ProductRoute::Settings,
                 window,
                 cx,
             )
+        });
+        pane.update(cx, |pane, cx| {
+            pane.select_page(navigation::page("privacy"), cx)
         });
         cx.simulate_resize(gpui::size(px(900.), px(1600.)));
         cx.update(|window, cx| window.draw(cx).clear(cx));

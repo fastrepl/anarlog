@@ -999,6 +999,15 @@ msgstr "Imaginem mutare"
 msgid "Change speaker"
 msgstr "Locutorem mutare"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Locutor: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Locutor {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Mutationes in hoc instrumento manent donec synchronizationem iterum incipias."
@@ -1266,10 +1275,6 @@ msgid "Company"
 msgstr "Societas"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Compara Free, Pro, Team et Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Ordines comparare"
 
@@ -1330,10 +1335,6 @@ msgstr "CRM conectere"
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Conecte CRM ut contactus tuos ex Anarlog quaeras. Conexiones per rationem Anarlog tuam administrantur."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -1512,6 +1513,10 @@ msgstr "Notae conventus epistula mitti non potuerunt."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Exportari non potuit. Inspice locum exportationis in praeferentiis et iterum conare."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF creari non potuit. Elige Markdown et iterum conare."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -2139,10 +2144,6 @@ msgstr "Scribe clavem recuperationis servatam cum aliud instrumentum approbatum 
 msgid "Event notifications"
 msgstr "Notificationes eventuum"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Omne colloquium fabulam tuam auget."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Omnis nota post hanc automationem activatam summatim descripta hic servatur ut unus fasciculus cum summario et transcripto in forma electa. Anarlog apertum esse debet."
@@ -2589,10 +2590,6 @@ msgstr "Includere"
 msgid "Include meeting ID"
 msgstr "ID conventus includere"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Transcripta importata includuntur. Colloquia deleta excluduntur."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Codex intra lineam"
@@ -2732,10 +2729,6 @@ msgid "Keep forever"
 msgstr "In perpetuum servare"
 
 #: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Notas automatice recentes serva."
-
-#: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
 msgstr "Serva notas cryptatas et in instrumentis tuis synchronizatas."
 
@@ -2863,10 +2856,6 @@ msgstr "Enumera agenda."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Auscultatur…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Parvi gradus servatu digni. Collige eos tuo tempore."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4004,10 +3993,6 @@ msgstr "acceptum"
 msgid "Recent"
 msgstr "Recentia"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Recentes notationes CloudSync ex actis app."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -4998,6 +4983,17 @@ msgstr "Additionem automaticam sistere"
 msgid "Stop listening"
 msgstr "Auscultare desinere"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Registrare desinere"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Registrationem resumere"
+
 #: src/chat/components/input/index.tsx
 msgid "Stop response"
 msgstr "Responsum sistere"
@@ -5170,10 +5166,6 @@ msgstr "Notam auctam cum decretis et rebus postea agendis sumere."
 msgid "Talk to sales"
 msgstr "Cum venditoribus loqui"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Doce agentes programmandi quando et quomodo CLI et MCP Anarlog utantur"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Turma"
@@ -5305,10 +5297,6 @@ msgstr "Quaestio"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Zona temporalis"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Consilium: Adde nomina collegarum, compendia litterarum, verba societatis propria et nomina productorum."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5638,10 +5626,6 @@ msgstr "Agendis conventus et pensis summarii uti."
 #: src/session/components/note-conflict-banner.tsx
 msgid "Use the other version"
 msgstr "Altera versione uti"
-
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Utere hoc dominio ad nexus ex hoc spatio operandi communicatos."
 
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
@@ -5994,8 +5978,8 @@ msgstr "Minuere"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Nota quam reliquisti servata non est; iterum eam aperi ut denuo coneris."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Particeps registrationem recusavit. Anarlog auscultare desiit."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Particeps registrationem recusavit. Anarlog registrare desiit."
 
 msgid "Account refresh: {error}"
 msgstr "Renovatio rationis: {error}"
@@ -6104,8 +6088,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Aliquid male evenit. Exscribe textum nondum servatum, deinde Anarlog iterum incipe."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Haec nota renovari desiit. Exscribe textum nondum servatum, deinde Anarlog iterum incipe."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Haec nota renovari desiit. Exscribe totum textum in aliam app antequam notam relinquas."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -6915,8 +6899,8 @@ msgid "The focused field changed. Copy your last dictation from Settings > Dicta
 msgstr "Campus electus mutatus est. Exscribe ultimam dictationem ex Praeferentiis > Dictatio."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Activa permissionem microphoni in Praeferentiis > Vita privata et data > Permissiones systematis antequam dictes."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Activa permissionem microphoni in Praeferentiis > Permissiones antequam dictes."
 
 #: src/dictation/overlay.rs
 msgid "Press {key} to finish"
@@ -8431,10 +8415,6 @@ msgid "Domains"
 msgstr "Dominia"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Adde omne dominium inscriptionum electronicarum quo turma tua utitur, deinde comproba id notatione TXT in DNS."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Adde omne dominium inscriptionum electronicarum quo turma tua utitur, deinde comproba id notatione TXT in DNS. In Enterprise, novae rationes in dominio comprobato huic turmae quoque accedunt, et optio SSO requirere ad eas pertinet."
 
@@ -8883,14 +8863,6 @@ msgid "Todo"
 msgstr "Agenda"
 
 #: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Ad dictationem et conventus adhibetur."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Ad summaria et colloquium adhibetur."
-
-#: src/product/navigation.rs
 msgid "Voice"
 msgstr "Vox"
 
@@ -9025,10 +8997,6 @@ msgstr "Linguae"
 #: src/product/pages.rs
 msgid "Other languages in your meetings"
 msgstr "Aliae linguae in conventibus tuis"
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Installatur cum proxime Anarlog aperies."
 
 #: src/product/pages.rs
 msgid "Allow notifications"
@@ -9423,10 +9391,6 @@ msgid "API keys"
 msgstr "Claves API"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Claves in repositorio clavium systematis manent et recta ad praebitorem mittuntur. Exemplaria e clave servata in indice exemplarium apparent."
-
-#: src/product/providers.rs
 msgid "Subscriptions"
 msgstr "Subscriptiones"
 
@@ -9441,10 +9405,6 @@ msgstr "Intra cum ordine pro quo iam solvis. Petitiones in limitibus illius ordi
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Pars soni fortasse iam ad praebitorem transcriptionis tuum missa est; itaque Anarlog eam iterum non mittet nisi iterum conaberis."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Contenta notarum per totam fenestrae latitudinem extendit, neque ea ad latitudinem tabellae “Quidlibet roga” accommodat."
 
 #: src/product/settings.rs
 msgid "This device preference also has a synced row. Resolve its ownership before saving."
@@ -9644,7 +9604,7 @@ msgstr "{0} minutis ante initium"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog post {seconds} s registrare desinet."
 
 #: src/workspace/automations/view.rs
@@ -11355,3 +11315,11 @@ msgstr "Vox clavem OpenRouter Intellegentiae solum cum openrouter.ai, eu.openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Administrator technologiae informationis Google Antigravity exstinxit."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Nexus"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Pauciora ostendere"

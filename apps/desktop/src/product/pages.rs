@@ -306,10 +306,7 @@ impl PreferencesView {
             self.grouped_switch_row(
                 "note_full_width",
                 i18n::t_resolved("Full width", cx),
-                Some(i18n::t(
-                    "Stretch note content across the window instead of matching the Ask anything bar.",
-                    cx,
-                )),
+                None,
                 true,
                 &colors,
                 cx,
@@ -412,7 +409,7 @@ impl PreferencesView {
         &self,
         colors: &Theme,
         cx: &Context<Self>,
-    ) -> Vec<(AnyElement, Option<controls::Handler>)> {
+    ) -> Vec<(AnyElement, Option<controls::RowToggle>)> {
         let open = i18n::t_resolved("Open", cx);
         let quit = i18n::t_resolved("Quit", cx);
         [
@@ -435,6 +432,7 @@ impl PreferencesView {
                 .a11y_language(open.locale),
                 colors,
             )
+            .id(SharedString::from(format!("setting:help:{label}")))
         })
         .into_iter()
         .chain([setting_row(
@@ -452,7 +450,8 @@ impl PreferencesView {
             )
             .a11y_language(quit.locale),
             colors,
-        )])
+        )
+        .id("setting:quit")])
         .map(|row| (row.into_any_element(), None))
         .collect()
     }
@@ -856,14 +855,11 @@ impl PreferencesView {
             &[("0", version.as_ref())],
             cx,
         );
-        let detail = (self.flag("automatic_updates")
-            && crate::platform::updater::installs_automatically())
-        .then(|| i18n::t_shared("It installs the next time you open Anarlog.", cx));
         let restart = i18n::t_resolved("Restart to Apply Update", cx);
         Some(
             controls::setting_row(
                 title,
-                detail,
+                None,
                 false,
                 i18n::locale_scope(
                     "locale:restart-to-update",
@@ -1709,7 +1705,7 @@ impl PreferencesView {
                 cx,
             ));
         }
-        let gated = |(row, toggle): (AnyElement, Option<controls::Handler>),
+        let gated = |(row, toggle): (AnyElement, Option<controls::RowToggle>),
                      cx: &mut Context<Self>| {
             (
                 plan_gate(pro, div().w_full().child(row), cx)
@@ -2834,10 +2830,6 @@ impl PreferencesView {
                     )
                     .when(terms.is_empty(), |view| {
                         let empty_title = i18n::t_resolved("Your dictionary is empty", cx);
-                        let empty_tip = i18n::t_resolved(
-                            "Tip: Add teammate names, acronyms, company jargon, and product terms.",
-                            cx,
-                        );
                         view.child(
                             div()
                                 .min_h(px(160.))
@@ -2863,17 +2855,6 @@ impl PreferencesView {
                                         .text_sm()
                                         .font(crate::ui::theme::heading_font())
                                         .child(empty_title.text),
-                                )
-                                .child(
-                                    div()
-                                        .id("dictionary-empty-tip")
-                                        .a11y_text(empty_tip.text)
-                                        .a11y_language(empty_tip.locale)
-                                        .mt_1()
-                                        .w_full()
-                                        .text_xs()
-                                        .text_color(colors.muted_foreground)
-                                        .child(empty_tip.text),
                                 ),
                         )
                     })

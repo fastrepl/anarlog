@@ -68,7 +68,7 @@ msgid "{0} minutes before start"
 msgstr "За {0} хв до початку"
 
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog припинить запис через {seconds} с."
 
 #. placeholder {0}: transferTarget?.email
@@ -348,7 +348,7 @@ msgstr "Нотатка в цій спільній папці вкладена н
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Нотатку, яку ви залишили, не збережено; відкрийте її знову, щоб повторити спробу."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "Учасник відмовився від запису. Anarlog припинив запис."
 
 #: src/application/lifecycle.rs
@@ -561,10 +561,6 @@ msgstr "Додати пристрій"
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "Додати домен"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Додайте кожен домен ел. пошти, який використовує ваша команда, а потім підтвердьте його TXT-записом DNS."
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
@@ -1758,6 +1754,15 @@ msgstr "Змінити фото"
 msgid "Change speaker"
 msgstr "Змінити мовця"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Мовець: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Мовець {number}"
+
 #: src/workspace/edit_review.rs
 msgid "Changes from chat"
 msgstr "Зміни з чату"
@@ -2292,10 +2297,6 @@ msgid "Company"
 msgstr "Компанія"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Порівняйте плани Free, Pro, Team та Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Порівняти плани"
 
@@ -2375,10 +2376,6 @@ msgstr ""
 #: src/workspace/contacts/person.rs
 msgid "Connect a CRM in Settings › Integrations › CRM to enrich contacts."
 msgstr "Підключіть CRM у розділі «Налаштування» › «Інтеграції» › «CRM», щоб доповнювати контакти."
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Підключіть CRM, щоб шукати свої контакти з Anarlog. Підключеннями можна керувати через обліковий запис Anarlog."
 
 #: src/product/onboarding/view/sections.rs
 msgid "Connect a meeting app"
@@ -2649,6 +2646,10 @@ msgstr "Не вдалося надіслати нотатки зустрічі �
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Не вдалося експортувати. Перевірте місце експорту в налаштуваннях і спробуйте ще раз."
 
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Не вдалося створити PDF. Виберіть Markdown і спробуйте ще раз."
+
 #: src/workspace/open_note/brief.rs
 msgid "Could not format the pre-meeting brief"
 msgstr "Не вдалося відформатувати довідку перед зустріччю"
@@ -2899,8 +2900,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Щось пішло не так. Скопіюйте незбережений текст, а потім перезапустіть Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Ця нотатка перестала оновлюватися. Скопіюйте незбережений текст, а потім перезапустіть Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Ця нотатка перестала оновлюватися. Перш ніж вийти з неї, скопіюйте весь її текст в іншу програму."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -3912,8 +3913,8 @@ msgid "Enable dictation"
 msgstr "Увімкнути диктування"
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Перш ніж диктувати, увімкніть дозвіл на мікрофон у розділі «Налаштування» > «Приватність і дані» > «Системні дозволи»."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Перш ніж диктувати, увімкніть дозвіл на мікрофон у розділі «Налаштування» > «Дозволи»."
 
 #: src/platform/permissions.rs
 #: src/product/local/view.rs
@@ -4053,10 +4054,6 @@ msgstr "Enterprise"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Event notifications"
 msgstr "Сповіщення про події"
-
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Кожна розмова доповнює вашу історію."
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
@@ -4999,10 +4996,6 @@ msgstr "Що додати"
 msgid "Include meeting ID"
 msgstr "Додати ідентифікатор зустрічі"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Враховано імпортовані транскрипції. Видалені розмови не враховано."
-
 #: src/meeting/provider.rs
 msgid "Incomplete provider tool call."
 msgstr "Неповний виклик інструмента від постачальника."
@@ -5249,10 +5242,6 @@ msgstr "Запрошення приєднатися"
 msgid "Invites remaining"
 msgstr "Залишилося запрошень"
 
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Оновлення встановиться під час наступного запуску Anarlog."
-
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
 msgstr "Нотатка перестане синхронізуватися, і її буде видалено з інших ваших пристроїв. Попередні зашифровані копії можуть деякий час залишатися в історії синхронізації. Увімкнені вами ШІ, транскрибування та інтеграції й далі її використовуватимуть."
@@ -5354,10 +5343,6 @@ msgid "Keep in Personal"
 msgstr "Залишити в розділі «Особисте»"
 
 #: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Автоматично підтримуйте нотатки в актуальному стані."
-
-#: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
 msgstr "Зберігайте нотатки зашифрованими та синхронізованими на всіх своїх пристроях."
 
@@ -5396,10 +5381,6 @@ msgstr "У вашому робочому середовищі не призна�
 #: src/product/navigation.rs
 msgid "Keyboard shortcuts"
 msgstr "Комбінації клавіш"
-
-#: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Ключі залишаються в системній в’язці ключів і надсилаються безпосередньо постачальнику. Моделі, доступні за збереженим ключем, з’являються у списку вибору моделей."
 
 #: src/product/locale.rs
 #: src/product/pages.rs
@@ -5602,10 +5583,6 @@ msgstr "LiteLLM відхилив запит на транскрибування.
 #: src/product/pages.rs
 msgid "Lithuanian"
 msgstr "Литовська"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Маленькі кроки, які варто зберегти. Збирайте їх у власному темпі."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -7628,10 +7605,6 @@ msgstr "отримано"
 msgid "Recent"
 msgstr "Нещодавні"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Останні записи CloudSync із журналу програми."
-
 #: src/product/provider_catalog.rs
 msgid "Recommended"
 msgstr "Рекомендовано"
@@ -8981,10 +8954,6 @@ msgstr "Увійдіть із планом, за який уже платите.
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Частину аудіо, можливо, уже надіслано вашому постачальнику транскрибування, тому Anarlog не надсилатиме її знову, доки ви не повторите спробу."
 
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Розтягує вміст нотаток на всю ширину вікна, а не підганяє його під ширину панелі «Запитайте про що завгодно»."
-
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Sign out"
@@ -9387,6 +9356,17 @@ msgstr "Припинити автододавання"
 msgid "Stop listening"
 msgstr "Зупинити запис"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Зупинити запис"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Продовжити запис"
+
 msgid "Stop recording and finish saving before closing the window."
 msgstr "Зупиніть запис і дочекайтеся завершення збереження, перш ніж закривати вікно."
 
@@ -9705,10 +9685,6 @@ msgstr "Завдання"
 #: src/editor/menu.rs
 msgid "Task List"
 msgstr "Список завдань"
-
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Навчіть агентів для програмування, коли і як користуватися Anarlog CLI та MCP"
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
@@ -10319,10 +10295,6 @@ msgstr "Минув час очікування підписки на закри�
 msgid "Timezone"
 msgstr "Часовий пояс"
 
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Порада: додайте імена колег, абревіатури, корпоративний жаргон і назви продуктів."
-
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
 msgstr "Порада: команда Anarlog любить своїх користувачів!"
@@ -10899,10 +10871,6 @@ msgstr "Використати завдання із зустрічі та її 
 msgid "Use the other version"
 msgstr "Використати іншу версію"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Використовуйте цей домен для посилань, якими діляться з цього робочого простору."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Використати цю назву"
@@ -10918,14 +10886,6 @@ msgstr "Скористайтеся розпізнаванням обличчя W
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Використати робочу ел. пошту"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Використовується для диктування та зустрічей."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Використовується для підсумків і чату."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -11529,3 +11489,11 @@ msgstr "Розділ «Голос» використовує ключ OpenRouter
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Ваш ІТ-адміністратор вимкнув Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Посилання"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Показати менше"

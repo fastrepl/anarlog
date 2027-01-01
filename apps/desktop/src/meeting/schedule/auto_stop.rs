@@ -376,7 +376,7 @@ pub fn prompt(key: String, pending: &Pending) -> Notification {
         ))
         .message(crate::i18n::tf_for(
             crate::i18n::active_locale(),
-            "Anarlog will stop listening in {seconds} seconds.",
+            "Anarlog will stop recording in {seconds} seconds.",
             &[("seconds", &PROMPT_SECONDS.to_string())],
         ))
         .timeout(Duration::from_secs(PROMPT_SECONDS))

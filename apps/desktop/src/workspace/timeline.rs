@@ -1,4 +1,8 @@
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use anlg_fs_sync_core::normalize_folder_path;
 use chrono::{
@@ -52,8 +56,7 @@ const EVENT_QUERY: &str = concat!(
         e.* FROM (SELECT 1) LEFT JOIN (
     SELECT e.id, CAST(substr(e.title,1,4096) AS BLOB) AS title, e.started_at, e.ended_at, e.is_all_day,
         e.tracking_id_event AS tracking, e.recurrence_series_id AS series,
-        COALESCE(c.color,'') AS color, trim(e.meeting_link) <> '' AS has_link,
-        e.participants_json AS participants
+        COALESCE(c.color,'') AS color, trim(e.meeting_link) <> '' AS has_link
     FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id AND c.deleted_at IS NULL WHERE ",
     event_filter!(),
     " AND NOT ",
@@ -116,19 +119,45 @@ pub fn load_events(
             )
             .await
             .map_err(failure)?;
+        let mut events: Vec<_> = rows.iter().filter_map(event_row).collect();
+        let unknown = events.iter().filter(|event| !event.meeting);
+        let unknown = unknown.map(|event| &*event.id).collect();
+        let meetings = with_attendees(services.db.pool(), unknown).await?;
+        for event in &mut events {
+            event.meeting |= meetings.contains(&*event.id);
+        }
         Ok(EventWindow {
             connected: rows
                 .first()
                 .and_then(|row| row.get("connected"))
                 .and_then(Value::as_i64)
                 == Some(1),
-            events: rows.iter().filter_map(event_row).collect(),
+            events: events.into(),
         })
     })
 }
 
-pub fn watch_events(runtime: &RuntimeHandle, today: NaiveDate) -> Result<Reply<QueryWatch>> {
-    runtime.watch_query(EVENT_QUERY.into(), vec![Value::from(today.to_string())])
+async fn with_attendees(pool: &sqlx::SqlitePool, ids: Vec<&str>) -> Result<HashSet<String>> {
+    let mut people = sqlx::query_as::<_, (String, Vec<u8>)>(
+        "SELECT id, CAST(participants_json AS BLOB) FROM events
+         WHERE typeof(participants_json) = 'text' AND id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(Value::from(ids).to_string())
+    .fetch(pool);
+    let mut meetings = HashSet::new();
+    while let Some((id, people)) = people.try_next().await.map_err(failure)? {
+        if std::str::from_utf8(&people).map_or(
+            true,
+            crate::meeting::schedule::brief_schedule::has_other_attendees,
+        ) {
+            meetings.insert(id);
+        }
+    }
+    Ok(meetings)
+}
+
+pub fn watch_events(runtime: &RuntimeHandle) -> Result<Reply<QueryWatch>> {
+    runtime.watch_changes(super::calendar::ITEM_CHANGES.into(), vec![])
 }
 
 fn event_row(row: &Value) -> Option<TimelineEvent> {
@@ -152,15 +181,8 @@ fn event_row(row: &Value) -> Option<TimelineEvent> {
         tracking: text("tracking").into(),
         series: text("series").into(),
         color: text("color").into(),
-        meeting: is_meeting(row),
+        meeting: row["has_link"].as_i64() == Some(1),
     })
-}
-
-fn is_meeting(row: &Value) -> bool {
-    row["has_link"].as_i64() == Some(1)
-        || crate::meeting::schedule::brief_schedule::has_other_attendees(
-            row["participants"].as_str().unwrap_or_default(),
-        )
 }
 
 pub(crate) async fn read_links_and_people(

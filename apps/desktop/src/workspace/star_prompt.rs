@@ -6,7 +6,7 @@ use gpui::{
 };
 use serde_json::json;
 
-use super::shell::WorkspaceView;
+use super::{navigation::Route, shell::WorkspaceView};
 use crate::product::controls::wrapping_label;
 use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant, raised_shadow};
@@ -192,16 +192,35 @@ impl WorkspaceView {
             }
             return true;
         };
-        if stops.len() == 1 {
-            return false;
+        let edge = if back { 0 } else { stops.len() - 1 };
+        if index == edge && (back || !sidebar) && self.tab_to_note_text(window, cx) {
+            return true;
         }
-        if sidebar && !back && index == stops.len() - 1 {
+        if stops.len() == 1 {
+            return !self.page_covered(window, cx)
+                && self
+                    .library
+                    .update(cx, |library, cx| library.focus_header(window, cx));
+        }
+        if sidebar && !back && index == edge {
             window.focus_next(cx);
+            if self.note.read(cx).text_is_focused(window, cx) {
+                self.tab_to_note_text(window, cx);
+            }
         } else {
             let step = if back { stops.len() - 1 } else { 1 };
             stops[(index + step) % stops.len()].focus(window, cx);
         }
         true
+    }
+
+    fn tab_to_note_text(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        matches!(self.current_route(), Route::Session(_))
+            && self.pending.is_none()
+            && self.pending_create.is_none()
+            && self
+                .note
+                .update(cx, |note, cx| note.tab_to_text(window, cx))
     }
 
     pub(super) fn shows_star_prompt(&self) -> bool {

@@ -3375,7 +3375,7 @@ mod tests {
         let _ = futures::executor::block_on(runtime.shutdown());
     }
 
-    fn open_update_app(
+    fn open_app_with_settings(
         settings: &'static [(&'static str, &'static str)],
         cx: &mut gpui::TestAppContext,
     ) -> (
@@ -3437,11 +3437,61 @@ mod tests {
         let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
         gpui::VisualTestContext::from_window(window.into(), cx)
             .update(|window, _| window.activate_window());
+        (profile, runtime, window, app)
+    }
+
+    fn open_update_app(
+        settings: &'static [(&'static str, &'static str)],
+        cx: &mut gpui::TestAppContext,
+    ) -> (
+        tempfile::TempDir,
+        desktop_runtime::RuntimeHandle,
+        gpui::WindowHandle<ApplicationView>,
+        gpui::Entity<ApplicationView>,
+    ) {
+        let opened = open_app_with_settings(settings, cx);
         wait_until(cx, |cx| {
             cx.executor().advance_clock(Duration::from_millis(5));
             cx.read(|cx| crate::application::toasts::is_showing("missing-stt", cx))
         });
-        (profile, runtime, window, app)
+        opened
+    }
+
+    #[gpui::test]
+    fn a_setup_prompt_does_not_cover_the_pinned_tabs_warning(cx: &mut gpui::TestAppContext) {
+        use crate::application::{
+            PINS_FAILED_TOAST,
+            toasts::{dismiss, is_showing},
+        };
+
+        let _quit_guard = QUIT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let (_profile, runtime, window, app) =
+            open_app_with_settings(&[("gpui_pinned_tabs", "{synthetic")], cx);
+        let main_window: gpui::AnyWindowHandle = window.into();
+        wait_until(cx, |cx| cx.read(|cx| is_showing(PINS_FAILED_TOAST, cx)));
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| app.read(cx).notifications.automatic_updates().is_some())
+        });
+        cx.update_window(main_window, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert!(
+            cx.read(|cx| !(is_showing(PINS_FAILED_TOAST, cx) && is_showing("missing-stt", cx))),
+            "one at a time"
+        );
+
+        cx.update(|cx| dismiss(PINS_FAILED_TOAST, cx));
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.read(|cx| is_showing("missing-stt", cx))
+        });
+
+        let _ =
+            cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+        let _ = futures::executor::block_on(runtime.shutdown());
     }
 
     #[gpui::test]
@@ -5325,7 +5375,14 @@ mod tests {
         });
         wait_until(cx, |cx| {
             fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
-            cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx))
+            cx.read(|cx| {
+                crate::application::toasts::is_showing("capture-setup", cx)
+                    && crate::meeting::live::LiveState::global(cx)
+                        .unwrap()
+                        .read(cx)
+                        .session(&session)
+                        .is_some()
+            })
         });
         cx.read(|cx| {
             let live = crate::meeting::live::LiveState::global(cx).unwrap();
@@ -11602,6 +11659,40 @@ mod tests {
         shows(&["Team"], cx);
 
         close(fixture, cx);
+    }
+
+    #[gpui::test]
+    fn a_link_with_a_capital_scheme_opens_from_either_window(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        for (editor, link, opened) in [
+            (
+                &fixture.main_memo,
+                "HTTPS://Example.test/Memo?Page=Two#Top",
+                "https://Example.test/Memo?Page=Two#Top",
+            ),
+            (
+                &fixture.main_summary,
+                "Http://Example.test/Summary?Page=Two#Top",
+                "http://Example.test/Summary?Page=Two#Top",
+            ),
+            (
+                &fixture.detached_memo,
+                "HTTPS://Example.test/Window?Page=Two#Top",
+                "https://Example.test/Window?Page=Two#Top",
+            ),
+        ] {
+            editor.update(cx, |_, cx| {
+                cx.emit(crate::contracts::EditorEvent::OpenLink(link.into()))
+            });
+            cx.run_until_parked();
+            assert_eq!(cx.opened_url().as_deref(), Some(opened));
+        }
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
     #[gpui::test]

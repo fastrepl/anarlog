@@ -10,7 +10,8 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
     document::{
-        Document, EditResult, Node, NodeId, NodeRef, concat_inline, inline_text, split_inline, utf8,
+        Document, EditResult, Node, NodeId, NodeRef, Resolved, concat_inline, inline_text,
+        split_inline, utf8,
     },
     sequence::{Measured, Sequence},
 };
@@ -58,6 +59,12 @@ struct Composition {
     before: Checkpoint,
     range: Range<usize>,
     bytes: usize,
+    replaced: bool,
+}
+
+struct ErasedComposition {
+    composition: Composition,
+    revision: u64,
 }
 
 #[derive(Clone)]
@@ -65,6 +72,8 @@ struct InputRuleUndo {
     before: Checkpoint,
     trigger_range: Range<usize>,
     trigger_text: String,
+    stored_marks: Option<Vec<Value>>,
+    marks_chosen: bool,
     revision: u64,
 }
 
@@ -109,6 +118,7 @@ pub struct EditorModel {
     redo: Vec<HistoryEntry>,
     history_bytes: usize,
     composition: Option<Composition>,
+    erased_composition: Option<ErasedComposition>,
     batch_cost: Option<usize>,
     last_input_rule: Option<InputRuleUndo>,
     typing: Option<Typing>,
@@ -130,6 +140,7 @@ impl EditorModel {
             redo: Vec::new(),
             history_bytes: 0,
             composition: None,
+            erased_composition: None,
             batch_cost: None,
             last_input_rule: None,
             typing: None,
@@ -236,11 +247,46 @@ impl EditorModel {
         }
     }
 
+    pub fn blocks_appended_in(&self, document: &Document) -> Option<Sequence<NodeRef>> {
+        let (shown, stored) = (&self.document.root.children, &document.root.children);
+        let (before, appended) = stored.split(shown.len());
+        (0..shown.len())
+            .all(|index| {
+                matches!((shown.get(index), before.get(index)),
+                    (Some(shown), Some(stored)) if shown.value() == stored.value())
+            })
+            .then_some(appended)
+    }
+
+    pub fn append_to_every_version(&mut self, blocks: &Sequence<NodeRef>) {
+        let mut document = self.document.clone();
+        let mut append = |root: &mut NodeRef, selection: &mut Selection| {
+            document.root = root.clone();
+            let units = document.units();
+            for end in [&mut selection.anchor, &mut selection.head] {
+                if *end >= units {
+                    *end = document.normalize_caret(*end, true);
+                }
+            }
+            *root = root.with_children(root.children.concat(blocks));
+        };
+        append(&mut self.document.root, &mut self.selection);
+        for entry in self.undo.iter_mut().chain(&mut self.redo) {
+            append(&mut entry.before.root, &mut entry.before.selection);
+            append(&mut entry.after.root, &mut entry.after.selection);
+        }
+        self.last_mapping = None;
+        self.last_input_rule = None;
+        self.typing = None;
+        self.erased_composition = None;
+    }
+
     pub fn select(&mut self, selection: Selection) {
         self.selection = selection;
         self.stored_marks = None;
         self.last_input_rule = None;
         self.typing = None;
+        self.erased_composition = None;
     }
 
     pub fn edit_at(
@@ -485,10 +531,12 @@ impl EditorModel {
 
     pub fn type_text(&mut self, range: Range<usize>, text: &str) -> EditResult<()> {
         self.ensure_editable()?;
+        self.resume_erased_composition(&range);
         if self.apply_input_rule(&range, text) {
             return Ok(());
         }
         self.replace(range, text)
+            .inspect_err(|_| self.end_erased_composition())
     }
 
     pub fn type_text_at(
@@ -498,6 +546,7 @@ impl EditorModel {
         now: Instant,
     ) -> EditResult<()> {
         self.ensure_editable()?;
+        self.resume_erased_composition(&range);
         let previous = self.typing.take();
         if self.apply_input_rule(&range, text) {
             return Ok(());
@@ -511,7 +560,9 @@ impl EditorModel {
                 typing.revision == self.revision && now.duration_since(typing.at) < TYPING_PAUSE
             });
         self.joining_bytes = joins.then_some(text.len());
-        let result = self.replace(range, text);
+        let result = self
+            .replace(range, text)
+            .inspect_err(|_| self.end_erased_composition());
         self.joining_bytes = None;
         if typed && result.is_ok() {
             self.typing = Some(Typing {
@@ -527,12 +578,15 @@ impl EditorModel {
             return false;
         }
         let before = self.checkpoint();
+        let stored_marks = self.stored_marks.clone();
         let applied = matches!(self.try_input_rule(range.clone(), text), Some(Ok(())));
         if applied {
             self.last_input_rule = Some(InputRuleUndo {
                 before,
                 trigger_range: range.clone(),
                 trigger_text: text.to_owned(),
+                stored_marks,
+                marks_chosen: false,
                 revision: self.revision,
             });
         }
@@ -551,8 +605,12 @@ impl EditorModel {
             let before = model.checkpoint();
             model.document.root = rule.before.root;
             model.selection = rule.before.selection;
-            model.stored_marks = None;
+            let chosen = model.stored_marks.take();
+            model.stored_marks = rule.stored_marks;
             model.replace(rule.trigger_range, &rule.trigger_text)?;
+            if rule.marks_chosen {
+                model.stored_marks = chosen;
+            }
             model.record(before, 4096);
             Ok(())
         })?;
@@ -597,21 +655,16 @@ impl EditorModel {
             }
         }
 
-        let mut offset = resolved.offset.saturating_sub(128);
-        let left = loop {
-            match split_inline(&resolved.node.children, offset) {
-                Ok((_, right)) => {
-                    let Ok((left, _)) = split_inline(&right, resolved.offset - offset) else {
-                        return None;
-                    };
-                    break left;
-                }
-                Err(_) if offset < resolved.offset => offset += 1,
-                Err(_) => return None,
+        let (left, tail_at_block_start) =
+            inline_before(&resolved.node.children, resolved.offset, 128)?;
+        let (mut masked_tail, mut unlinked_units) = mask_links_and_code(&left, typed_link);
+        if !text.starts_with(char::is_alphanumeric) {
+            let start = resolved.offset - left.units();
+            let before = word_before(&resolved.node.children, start, typed_link);
+            if mask_addresses(&mut masked_tail, &before.unwrap_or_default()) {
+                unlinked_units = 0;
             }
-        };
-        let tail_at_block_start = offset == 0;
-        let (masked_tail, unlinked_units) = mask_links_and_code(&left, typed_link);
+        }
         self.try_inline_input_rule(
             &range,
             &left,
@@ -803,9 +856,9 @@ impl EditorModel {
         let start = resolved.start;
         if resolved.path.len() >= 3 {
             let item_path = resolved.path[..resolved.path.len() - 1].to_vec();
-            let list_path = item_path[..item_path.len() - 1].to_vec();
+            let list_path = &item_path[..item_path.len() - 1];
             let item_node = self.document.node(&item_path)?;
-            let list_node = self.document.node(&list_path)?;
+            let list_node = self.document.node(list_path)?;
             if item_node.kind() == "listItem"
                 && matches!(list_node.kind(), "bulletList" | "orderedList")
                 && *resolved.path.last()? == 0
@@ -818,88 +871,12 @@ impl EditorModel {
                         Sequence::one(new_first_para).concat(&rest_children),
                         checked,
                     );
-                    let item_index = *item_path.last().expect("item index");
-                    let (items_before, tail) = list_node.children.split(item_index);
-                    let items_after = tail.split(1).1;
-
-                    let gp_path = &list_path[..list_path.len() - 1];
-                    let list_index = *list_path.last().expect("list index");
-                    let gp = model.document.node(gp_path).expect("grandparent");
-                    let prev_sibling = (list_index > 0)
-                        .then(|| gp.children.get(list_index - 1).cloned())
-                        .flatten();
-                    let next_sibling = gp.children.get(list_index + 1).cloned();
-                    let merge_prev = items_before.len() == 0
-                        && prev_sibling
-                            .as_ref()
-                            .is_some_and(|n| n.kind() == "taskList");
-                    let merge_next = items_after.len() == 0
-                        && next_sibling
-                            .as_ref()
-                            .is_some_and(|n| n.kind() == "taskList");
-
-                    let replace_start_idx = if merge_prev {
-                        list_index - 1
-                    } else {
-                        list_index
-                    };
-                    let replace_end_idx = if merge_next {
-                        list_index + 2
-                    } else {
-                        list_index + 1
-                    };
-                    let mut new_nodes = Vec::new();
-                    let mut leading_units = 0usize;
-                    if items_before.len() > 0 {
-                        let before_list = list_node.with_children(items_before);
-                        leading_units += before_list.units();
-                        new_nodes.push(before_list);
-                    }
-                    let mut task_children = Sequence::default();
-                    let mut prev_task_units = 0usize;
-                    if merge_prev && let Some(prev) = &prev_sibling {
-                        prev_task_units = prev.children.units();
-                        task_children = task_children.concat(&prev.children);
-                    }
-                    task_children = task_children.concat(&Sequence::one(new_task_item));
-                    if merge_next && let Some(next) = &next_sibling {
-                        task_children = task_children.concat(&next.children);
-                    }
-                    new_nodes.push(Node::fresh("taskList", task_children));
-                    if items_after.len() > 0 {
-                        let mut after_list = list_node.with_children(items_after);
-                        if list_node.kind() == "orderedList" {
-                            let old_start =
-                                list_node.attr("start").and_then(Value::as_u64).unwrap_or(1);
-                            let mut fields = (*after_list.fields).clone();
-                            let mut attrs = after_list.attrs().cloned().unwrap_or_default();
-                            attrs.insert(
-                                "start".into(),
-                                json!(
-                                    old_start
-                                        .saturating_add(item_index as u64)
-                                        .saturating_add(1)
-                                ),
-                            );
-                            fields.insert("attrs".into(), attrs.into());
-                            after_list = after_list.with_fields(fields);
-                        }
-                        new_nodes.push(after_list);
-                    }
-                    let replace_pos = model.document.position_at_path(gp_path).expect("gp")
-                        + usize::from(gp.kind() != "doc")
-                        + gp.children.prefix(replace_start_idx);
-                    let before = model.checkpoint();
-                    model.document.replace_node(
-                        gp_path,
-                        gp.with_children(gp.children.splice(
-                            replace_start_idx..replace_end_idx,
-                            &Sequence::from_items(new_nodes),
-                        )),
+                    model.move_item_to_list(
+                        &item_path,
+                        new_task_item,
+                        list_as(&list_node, "taskList").with_children(Sequence::default()),
+                        0,
                     );
-                    let caret = replace_pos + leading_units + 1 + prev_task_units + 1 + 1;
-                    model.selection = Selection::caret(caret);
-                    model.record(before, 16384);
                     Ok(())
                 }));
             }
@@ -924,6 +901,77 @@ impl EditorModel {
             model.record(before, 8192);
             Ok(())
         }))
+    }
+
+    fn move_item_to_list(
+        &mut self,
+        item_path: &[usize],
+        item: NodeRef,
+        empty_list: NodeRef,
+        caret_offset: usize,
+    ) {
+        let (&item_index, list_path) = item_path.split_last().expect("item");
+        let (&list_index, container_path) = list_path.split_last().expect("list");
+        let list = self.document.node(list_path).expect("list");
+        let container = self.document.node(container_path).expect("container");
+        let leading = list.children.split(item_index).0;
+        let has_trailing = item_index + 1 < list.children.len();
+        let kind = empty_list.kind();
+        let same_indent = |other: &NodeRef| other.attr("indent") == list.attr("indent");
+        let above = (leading.len() == 0 && list_index > 0)
+            .then(|| container.children.get(list_index - 1).cloned())
+            .flatten()
+            .filter(|above| above.kind() == kind);
+        let number = above.as_ref().and_then(number_after);
+        let previous =
+            above.filter(|above| same_indent(above) && (kind != "orderedList" || number.is_some()));
+        let target = match (&previous, number) {
+            (Some(previous), _) => previous.clone(),
+            (None, Some(number)) if kind == "orderedList" => starting_at(&empty_list, number),
+            _ => empty_list.clone(),
+        };
+        let next = (!has_trailing)
+            .then(|| container.children.get(list_index + 1).cloned())
+            .flatten()
+            .filter(|next| {
+                next.kind() == kind
+                    && same_indent(next)
+                    && (kind != "orderedList"
+                        || number_after(&target).and_then(|number| number.checked_add(1))
+                            == Some(first_number(next)))
+            });
+        let start = list_index - usize::from(previous.is_some());
+        let end = list_index + 1 + usize::from(next.is_some());
+        let mut lists = Sequence::default();
+        if leading.len() > 0 {
+            lists = Sequence::one(list.with_children(leading));
+        }
+        let caret = self
+            .document
+            .position_at_path(container_path)
+            .expect("container position")
+            + usize::from(container.kind() != "doc")
+            + container.children.prefix(start)
+            + lists.units()
+            + 1
+            + target.children.units()
+            + 2
+            + caret_offset;
+        let mut items = target.children.concat(&Sequence::one(item));
+        if let Some(next) = next {
+            items = items.concat(&next.children);
+        }
+        lists = lists.concat(&Sequence::one(target.with_children(items)));
+        if has_trailing {
+            lists = lists.concat(&Sequence::one(rows_after(&list, item_index)));
+        }
+        let before = self.checkpoint();
+        self.document.replace_node(
+            container_path,
+            container.with_children(container.children.splice(start..end, &lists)),
+        );
+        self.selection = Selection::caret(caret);
+        self.record(before, 16384);
     }
 
     fn try_inline_input_rule(
@@ -955,7 +1003,9 @@ impl EditorModel {
             if candidate.ends_with(pat) {
                 let remove_before = pat.encode_utf16().count().saturating_sub(trigger_units);
                 if unlinked_units >= remove_before {
-                    return Some(self.replace(range.start - remove_before..range.end, replacement));
+                    return Some(
+                        self.replace_shortcut(range.start - remove_before..range.end, replacement),
+                    );
                 }
             }
         }
@@ -965,7 +1015,7 @@ impl EditorModel {
             && tail.ends_with('-')
             && tail.chars().rev().nth(1).is_some_and(|c| c != '-')
         {
-            return Some(self.replace(range.start - 1..range.end, "—"));
+            return Some(self.replace_shortcut(range.start - 1..range.end, "—"));
         }
 
         if text == ")" {
@@ -985,9 +1035,10 @@ impl EditorModel {
                         let remove_before =
                             pat.encode_utf16().count().saturating_sub(trigger_units);
                         if unlinked_units >= remove_before {
-                            return Some(
-                                self.replace(range.start - remove_before..range.end, replacement),
-                            );
+                            return Some(self.replace_shortcut(
+                                range.start - remove_before..range.end,
+                                replacement,
+                            ));
                         }
                     }
                 }
@@ -1034,7 +1085,7 @@ impl EditorModel {
                             let mut out = String::from(replacement);
                             out.push_str(text);
                             return Some(
-                                self.replace(range.start - remove_before..range.end, &out),
+                                self.replace_shortcut(range.start - remove_before..range.end, &out),
                             );
                         }
                     }
@@ -1043,7 +1094,7 @@ impl EditorModel {
         }
 
         if text == "." && unlinked_units >= 2 && tail.ends_with("..") {
-            return Some(self.replace(range.start - 2..range.end, "…"));
+            return Some(self.replace_shortcut(range.start - 2..range.end, "…"));
         }
 
         if matches!(text, "\"" | "'") {
@@ -1363,6 +1414,21 @@ impl EditorModel {
         Ok(())
     }
 
+    fn replace_shortcut(&mut self, range: Range<usize>, replacement: &str) -> EditResult<()> {
+        let marks = self.insertion_marks(range.end)?;
+        let stored_marks = self.stored_marks.replace(marks);
+        let result = self.replace(range, replacement);
+        self.stored_marks = stored_marks;
+        result
+    }
+
+    fn insertion_marks(&self, position: usize) -> EditResult<Vec<Value>> {
+        let resolved = self.document.resolve(position)?;
+        let fields = self.insertion_fields(&resolved.node, resolved.offset);
+        let marks = fields.get("marks").and_then(Value::as_array);
+        Ok(marks.cloned().unwrap_or_default())
+    }
+
     fn insertion_fields(&self, block: &NodeRef, offset: usize) -> Arc<Map<String, Value>> {
         let previous = block.children.locate(offset.saturating_sub(1));
         let next = block.children.locate(offset);
@@ -1412,16 +1478,22 @@ impl EditorModel {
         }
         utf8(text, selected.start)?;
         utf8(text, selected.end)?;
-        let new_composition = self.composition.is_none();
-        if new_composition && text.is_empty() && !replaces {
+        self.ensure_editable()?;
+        if self.composition.is_none() && text.is_empty() && !replaces {
             return Ok(());
         }
+        self.resume_erased_composition(&replacement);
+        let new_composition = self.composition.is_none();
         if new_composition {
             self.composition = Some(Composition {
                 before: self.checkpoint(),
                 range: replacement.clone(),
                 bytes: 0,
+                replaced: !replacement.is_empty(),
             });
+        } else if let Some(composition) = &mut self.composition {
+            composition.replaced |= replacement.start < composition.range.start
+                || replacement.end > composition.range.end;
         }
         let mut start = 0;
         if let Err(error) = self.transaction(|model| {
@@ -1430,6 +1502,8 @@ impl EditorModel {
         }) {
             if new_composition {
                 self.composition = None;
+            } else {
+                self.end_erased_composition();
             }
             return Err(error);
         }
@@ -1442,10 +1516,41 @@ impl EditorModel {
             anchor: start + selected.start,
             head: start + selected.end,
         };
+        self.end_erased_composition();
         Ok(())
     }
 
+    fn end_erased_composition(&mut self) {
+        if let Some(composition) = self
+            .composition
+            .take_if(|composition| composition.range.is_empty())
+        {
+            if composition.replaced {
+                self.push_history(composition.before.clone(), composition.bytes.max(2048));
+            }
+            self.erased_composition = Some(ErasedComposition {
+                composition,
+                revision: self.revision,
+            });
+        }
+    }
+
+    fn resume_erased_composition(&mut self, range: &Range<usize>) {
+        if let Some(erased) = self.erased_composition.take()
+            && erased.revision == self.revision
+            && erased.composition.range == *range
+        {
+            if erased.composition.replaced
+                && let Some(entry) = self.undo.pop_back()
+            {
+                self.history_bytes -= entry.bytes;
+            }
+            self.composition = Some(erased.composition);
+        }
+    }
+
     pub fn commit_composition(&mut self) {
+        self.erased_composition = None;
         if let Some(composition) = self.composition.take() {
             self.push_history(composition.before, composition.bytes.max(2048));
         }
@@ -1600,6 +1705,9 @@ impl EditorModel {
                 .unwrap_or_default();
             toggle_marks(&mut marks, kind, None);
             self.stored_marks = Some(marks);
+            if let Some(rule) = &mut self.last_input_rule {
+                rule.marks_chosen = true;
+            }
             self.typing = None;
             return Ok(());
         }
@@ -1896,10 +2004,144 @@ impl EditorModel {
         self.transaction(|model| model.set_block_inner(kind, level))
     }
 
+    pub fn set_text(&mut self) -> EditResult<()> {
+        let quoted = match self.rows_to_set("paragraph")?.as_slice() {
+            [row] => {
+                row.node.kind() != "paragraph"
+                    && self
+                        .document
+                        .node(&row.path[..row.path.len() - 1])
+                        .is_some_and(|parent| parent.kind() == "blockquote")
+            }
+            _ => false,
+        };
+        self.transaction(|model| {
+            model.set_block("paragraph", None)?;
+            if quoted {
+                model.set_block("paragraph", None)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn rows_to_set(&self, kind: &str) -> EditResult<Vec<Resolved>> {
+        let range = self.selection.range();
+        if kind == "codeBlock" || !self.spans_blocks(range.clone()) {
+            let head = self.normalize_endpoint(self.selection.head, false);
+            return Ok(vec![self.document.resolve(head)?]);
+        }
+        let mut rows = super::transform::selected_blocks(&self.document, range.clone())?;
+        rows.retain(|row| {
+            let end = row.start + row.node.children.units();
+            range.end > row.start && range.start < end
+        });
+        Ok(rows)
+    }
+
     fn set_block_inner(&mut self, kind: &str, level: Option<u8>) -> EditResult<()> {
         self.ensure_editable()?;
-        let head = self.normalize_endpoint(self.selection.head, false);
-        let resolved = self.document.resolve(head)?;
+        let mut rows = self.rows_to_set(kind)?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        if kind == "heading" {
+            rows.retain(|row| !self.leads_list_item(&row.path));
+            if rows.is_empty() {
+                return Err("Lists require a paragraph".into());
+            }
+        }
+        self.transaction(|model| {
+            if kind == "paragraph"
+                && !model.composing()
+                && let [row] = rows.as_slice()
+                && model.lift_row(row)
+            {
+                return Ok(());
+            }
+            rows.iter()
+                .try_for_each(|row| model.set_block_at(row, kind, level))
+        })
+    }
+
+    fn lift_row(&mut self, row: &Resolved) -> bool {
+        let Some((&index, parent_path)) = row.path.split_last() else {
+            return false;
+        };
+        let parent = self.document.node(parent_path).expect("parent");
+        let (wrapper_path, index) = match parent.kind() {
+            "blockquote" => (parent_path, index),
+            "listItem" if parent.children.len() == 1 => {
+                let (&item, list_path) = parent_path.split_last().expect("item");
+                (list_path, item)
+            }
+            _ => return false,
+        };
+        let (&wrapper_index, container_path) = wrapper_path.split_last().expect("wrapper");
+        let wrapper = self.document.node(wrapper_path).expect("wrapper");
+        let container = self.document.node(container_path).expect("container");
+        if row.node.kind() != "paragraph"
+            || (parent.kind() == "listItem" && matches!(container.kind(), "listItem" | "taskItem"))
+        {
+            return false;
+        }
+        let mut lifted = Sequence::default();
+        if index > 0 {
+            lifted = Sequence::one(wrapper.with_children(wrapper.children.split(index).0));
+        }
+        let start = self
+            .document
+            .position_at_path(wrapper_path)
+            .expect("wrapper position")
+            + lifted.units()
+            + 1;
+        lifted = lifted.concat(&Sequence::one(row.node.clone()));
+        if index + 1 < wrapper.children.len() {
+            lifted = lifted.concat(&Sequence::one(rows_after(&wrapper, index)));
+        }
+        let before = self.checkpoint();
+        let units = self.document.units();
+        self.document.replace_node(
+            container_path,
+            container.with_children(
+                container
+                    .children
+                    .splice(wrapper_index..wrapper_index + 1, &lifted),
+            ),
+        );
+        let row_end = row.start + row.node.children.units();
+        let remap = |position: usize| {
+            if position < row.start {
+                position
+            } else if position <= row_end {
+                position - row.start + start
+            } else {
+                position + self.document.units() - units
+            }
+        };
+        self.selection = Selection {
+            anchor: remap(before.selection.anchor),
+            head: remap(before.selection.head),
+        };
+        self.record(before, 8192);
+        true
+    }
+
+    fn leads_list_item(&self, path: &[usize]) -> bool {
+        path.split_last().is_some_and(|(&index, parent)| {
+            index == 0
+                && self
+                    .document
+                    .node(parent)
+                    .is_some_and(|node| matches!(node.kind(), "listItem" | "taskItem"))
+        })
+    }
+
+    fn set_block_at(
+        &mut self,
+        resolved: &Resolved,
+        kind: &str,
+        level: Option<u8>,
+    ) -> EditResult<()> {
         let mut fields = (*resolved.node.fields).clone();
         fields.insert("type".into(), json!(kind));
         if let Some(level) = level {
@@ -2450,34 +2692,55 @@ impl EditorModel {
                     && matches!(list.kind(), "bulletList" | "orderedList")
                     && matches!(kind, "bulletList" | "orderedList")
                 {
-                    let mut fields = (*list.fields).clone();
-                    fields.insert("type".into(), json!(kind));
-                    if kind == "bulletList"
-                        && let Some(mut attrs) = list.attrs().cloned()
-                    {
-                        attrs.remove("start");
-                        if attrs.is_empty() {
-                            fields.remove("attrs");
-                        } else {
-                            fields.insert("attrs".into(), attrs.into());
-                        }
-                    }
                     let before = self.checkpoint();
-                    self.document
-                        .replace_node(list_path, list.with_fields(fields));
+                    self.document.replace_node(list_path, list_as(&list, kind));
                     self.record(before, 4096);
                     return Ok(());
                 }
             }
         }
-        if resolved.node.kind() != "paragraph" {
-            self.transaction(|model| {
-                model.set_block("paragraph", None)?;
-                model.wrap_block(kind)
-            })
-        } else {
-            self.wrap_block(kind)
+        self.wrap_row_in_list(&resolved, kind)
+    }
+
+    pub fn set_list(&mut self, kind: &str) -> EditResult<()> {
+        self.ensure_editable()?;
+        let head = self.normalize_endpoint(self.selection.head, false);
+        let resolved = self.document.resolve(head)?;
+        if self.leads_list_item(&resolved.path) {
+            let item_path = &resolved.path[..resolved.path.len() - 1];
+            let list = self
+                .document
+                .node(&item_path[..item_path.len() - 1])
+                .expect("list");
+            if list.kind() == kind || list.kind() != "taskList" {
+                return self.transaction(|model| {
+                    if resolved.node.kind() != "paragraph" {
+                        model.set_block_at(&resolved, "paragraph", None)?;
+                    }
+                    if list.kind() != kind {
+                        let item = model.document.node(item_path).expect("item");
+                        let item = if kind == "taskList" {
+                            fresh_task(item.children.clone())
+                        } else {
+                            item
+                        };
+                        let empty_list = list_as(&list, kind).with_children(Sequence::default());
+                        model.move_item_to_list(item_path, item, empty_list, resolved.offset);
+                    }
+                    Ok(())
+                });
+            }
         }
+        self.wrap_row_in_list(&resolved, kind)
+    }
+
+    fn wrap_row_in_list(&mut self, row: &Resolved, kind: &str) -> EditResult<()> {
+        self.transaction(|model| {
+            if row.node.kind() != "paragraph" {
+                model.set_block_at(row, "paragraph", None)?;
+            }
+            model.wrap_block(kind)
+        })
     }
 
     pub fn move_list_item(&mut self, up: bool) -> EditResult<bool> {
@@ -2819,19 +3082,27 @@ impl EditorModel {
                     .children
                     .splice(nested_index..nested_index + 1, &nested),
             );
+            let emptied = parent_item.children.len() == 0
+                && parent_item.kind() == "listItem"
+                && parent_item.fields.len() == 1;
+            let kept_parent = if emptied {
+                Sequence::default()
+            } else {
+                Sequence::one(parent_item)
+            };
             caret = self
                 .document
                 .position_at_path(outer_path)
                 .expect("outer list")
                 + 1
                 + outer.children.prefix(parent_index)
-                + super::sequence::Measured::units(&parent_item)
+                + kept_parent.units()
                 + paragraph_offset;
             self.document.replace_node(
                 outer_path,
                 outer.with_children(outer.children.splice(
                     parent_index..parent_index + 1,
-                    &Sequence::from_items([parent_item, item]),
+                    &kept_parent.concat(&Sequence::one(item)),
                 )),
             );
         }
@@ -3552,6 +3823,65 @@ fn mask_links_and_code(
     (masked.concat(), unlinked_units.unwrap_or(units))
 }
 
+fn inline_before(
+    children: &Sequence<NodeRef>,
+    offset: usize,
+    units: usize,
+) -> Option<(Sequence<NodeRef>, bool)> {
+    let through = split_inline(children, offset).ok()?.0;
+    (offset.saturating_sub(units)..=offset)
+        .find_map(|start| Some((split_inline(&through, start).ok()?.1, start == 0)))
+}
+
+fn word_before(
+    children: &Sequence<NodeRef>,
+    offset: usize,
+    typed_link: Option<&Value>,
+) -> Option<String> {
+    [128, 2048].into_iter().find_map(|units| {
+        let (left, at_block_start) = inline_before(children, offset, units)?;
+        let (text, _) = mask_links_and_code(&left, typed_link);
+        match text.rsplit_once(char::is_whitespace) {
+            Some((_, word)) => Some(word.to_owned()),
+            None => at_block_start.then_some(text),
+        }
+    })
+}
+
+fn mask_addresses(tail: &mut String, before: &str) -> bool {
+    const DELIMITERS: [char; 5] = ['*', '_', '~', '=', '`'];
+    let text = format!("{before}{tail}");
+    let mut rest = text.as_str();
+    let mut masked = String::with_capacity(text.len());
+    let mut after_address = false;
+    while let Some(address) = super::clipboard::address_run(rest) {
+        masked.push_str(&rest[..address.start]);
+        after_address = address.end == rest.len();
+        let mut kept = &rest[address.clone()];
+        if after_address {
+            kept = kept.trim_end_matches(DELIMITERS);
+            let mut in_word = false;
+            masked = masked
+                .chars()
+                .map(|c| {
+                    in_word = c.is_alphanumeric() || (in_word && c == '_');
+                    let in_address = DELIMITERS.contains(&c) && kept.contains(c);
+                    if in_address || (in_word && c == '_') {
+                        '\u{fffc}'
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+        }
+        masked.push_str(&"\u{fffc}".repeat(kept.len()));
+        rest = &rest[address.start + kept.len()..];
+    }
+    masked.push_str(rest);
+    *tail = masked.chars().skip(before.chars().count()).collect();
+    after_address
+}
+
 fn has_marks(children: &Sequence<NodeRef>, units: usize) -> bool {
     let Ok((_, span)) = split_inline(children, children.units().saturating_sub(units)) else {
         return true;
@@ -3596,6 +3926,49 @@ fn fresh_task_with_status(content: Sequence<NodeRef>, checked: bool) -> NodeRef 
         }),
     );
     node.with_fields(fields)
+}
+
+fn list_as(list: &NodeRef, kind: &str) -> NodeRef {
+    let mut fields = (*list.fields).clone();
+    fields.insert("type".into(), json!(kind));
+    if kind != "orderedList"
+        && let Some(mut attrs) = list.attrs().cloned()
+    {
+        attrs.remove("start");
+        if attrs.is_empty() {
+            fields.remove("attrs");
+        } else {
+            fields.insert("attrs".into(), attrs.into());
+        }
+    }
+    list.with_fields(fields)
+}
+
+fn first_number(list: &NodeRef) -> u64 {
+    list.attr("start").and_then(Value::as_u64).unwrap_or(1)
+}
+
+fn number_after(list: &NodeRef) -> Option<u64> {
+    first_number(list).checked_add(list.children.len() as u64)
+}
+
+fn rows_after(list: &NodeRef, index: usize) -> NodeRef {
+    let rows = list.with_children(list.children.split(index + 1).1);
+    if list.kind() != "orderedList" {
+        return rows;
+    }
+    let start = first_number(list)
+        .saturating_add(index as u64)
+        .saturating_add(1);
+    starting_at(&rows, start)
+}
+
+fn starting_at(list: &NodeRef, start: u64) -> NodeRef {
+    let mut attrs = list.attrs().cloned().unwrap_or_default();
+    attrs.insert("start".into(), json!(start));
+    let mut fields = (*list.fields).clone();
+    fields.insert("attrs".into(), attrs.into());
+    list.with_fields(fields)
 }
 
 fn task_nodes(node: &NodeRef, tasks: &mut HashSet<NodeId>) {

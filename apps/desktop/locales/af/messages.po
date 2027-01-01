@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Sleutel gestoor"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Sleutels bly in die stelsel se sleutelhouer en gaan direk na die verskaffer. Modelle van 'n gestoorde sleutel verskyn in die modelkieser."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Geen modelle gevind nie."
 
@@ -136,10 +132,6 @@ msgstr "Meld aan met 'n plan waarvoor jy reeds betaal. Versoeke tel mee vir daar
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Van die klank is dalk reeds na jou transkripsieverskaffer gestuur, so Anarlog sal dit nie weer stuur nie, tensy jy weer probeer."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Rek nota-inhoud oor die hele breedte van die venster uit in plaas daarvan om by die breedte van die “Vra enigiets”-balk te pas."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1179,6 +1171,15 @@ msgstr "Verander foto"
 msgid "Change speaker"
 msgstr "Verander spreker"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Spreker: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Spreker {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Veranderinge bly op hierdie toestel totdat jy sinkronisering hervat."
@@ -1446,10 +1447,6 @@ msgid "Company"
 msgstr "Maatskappy"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Vergelyk Free, Pro, Team en Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Vergelyk planne"
 
@@ -1514,10 +1511,6 @@ msgstr "Koppel 'n CRM by Instellings › Integrasies › CRM om kontakte te verr
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Koppel 'n CRM om jou kontakte vanuit Anarlog op te soek. Verbindings word deur jou Anarlog-rekening bestuur."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -1696,6 +1689,10 @@ msgstr "Kon nie die vergaderingnotas per e-pos stuur nie."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Kon nie uitvoer nie. Kontroleer die uitvoerligging in Instellings en probeer weer."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Kon nie die PDF skep nie. Kies Markdown en probeer weer."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -2331,10 +2328,6 @@ msgstr "Voer jou gestoorde herstelsleutel in wanneer 'n ander goedgekeurde toest
 msgid "Event notifications"
 msgstr "Gebeurteniskennisgewings"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Elke gesprek dra by tot jou storie."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Elke nota wat opgesom word nadat jy hierdie outomatisering geaktiveer het, word hier as een lêer met die opsomming en transkripsie in die gekose formaat gestoor. Anarlog moet oop wees."
@@ -2781,10 +2774,6 @@ msgstr "Sluit in"
 msgid "Include meeting ID"
 msgstr "Sluit vergadering-ID in"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Sluit ingevoerde transkripsies in. Gesprekke wat uitgevee is, word uitgesluit."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Inlynkode"
@@ -2926,10 +2915,6 @@ msgstr "Hou rekenaarwysigings"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Hou vir altyd"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Hou notas outomaties op datum."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3081,10 +3066,6 @@ msgstr "Lys aksiepunte."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Luister tans…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Klein treetjies wat die moeite werd is om te bewaar. Versamel hulle teen jou eie pas."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4271,10 +4252,6 @@ msgstr "ontvang"
 msgid "Recent"
 msgstr "Onlangs"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Onlangse CloudSync-inskrywings uit die toepassing se logboek."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -5317,6 +5294,17 @@ msgstr "Stop outomatiese byvoeging"
 msgid "Stop listening"
 msgstr "Hou op luister"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Stop opname"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Gaan voort met opneem"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Stop opname wanneer die vergadering eindig"
@@ -5505,10 +5493,6 @@ msgstr "Neem die verbeterde nota met besluite en opvolgtake."
 msgid "Talk to sales"
 msgstr "Praat met verkope"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Leer kodeeragente wanneer en hoe om die Anarlog CLI en MCP te gebruik"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Span"
@@ -5640,10 +5624,6 @@ msgstr "Kaartjie"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Tydsone"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Wenk: Voeg spanlede se name, akronieme, maatskappyjargon en produkterme by."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5982,10 +5962,6 @@ msgstr "Gebruik die vergadering se aksiepunte en take uit die opsomming."
 msgid "Use the other version"
 msgstr "Gebruik die ander weergawe"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Gebruik hierdie domein vir skakels wat vanuit hierdie werkruimte gedeel word."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Gebruik hierdie titel"
@@ -6001,14 +5977,6 @@ msgstr "Gebruik Windows Hello-gesigherkenning, 'n PIN of jou wagwoord om dit te 
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Gebruik werk-e-pos"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Word vir diktering en vergaderings gebruik."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Word vir opsommings en klets gebruik."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6818,8 +6786,8 @@ msgid "The focused field changed. Copy your last dictation from Settings > Dicta
 msgstr "Die gefokusde veld het verander. Kopieer jou jongste diktering vanaf Instellings > Diktering."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Skakel mikrofoontoestemming aan in Instellings > Privaatheid en data > Stelseltoestemmings voordat jy dikteer."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Skakel mikrofoontoestemming aan in Instellings > Toestemmings voordat jy dikteer."
 
 #: src/dictation/overlay.rs
 msgid "Press {key} to finish"
@@ -8348,10 +8316,6 @@ msgid "Domains"
 msgstr "Domeine"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Voeg elke e-posdomein by wat jou span gebruik en verifieer dit dan met 'n DNS TXT-rekord."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Voeg elke e-posdomein by wat jou span gebruik en verifieer dit dan met 'n DNS TXT-rekord. Op Enterprise sluit nuwe gebruikers op 'n geverifieerde domein ook by hierdie span aan en geld “Vereis SSO” vir hulle."
 
@@ -8929,10 +8893,6 @@ msgid "Languages"
 msgstr "Tale"
 
 #: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Dit word geïnstalleer wanneer jy Anarlog weer oopmaak."
-
-#: src/product/pages.rs
 msgid "Select sound"
 msgstr "Kies klank"
 
@@ -9364,7 +9324,7 @@ msgstr "{0} minute voor begin"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog hou oor {seconds} s op met opneem."
 
 #: src/workspace/automations/view.rs
@@ -9666,8 +9626,8 @@ msgstr "Gee 'n ster op GitHub"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "'n Nota waarvan jy weggegaan het, is nie gestoor nie; maak dit weer oop om weer te probeer."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "'n Deelnemer het opname geweier. Anarlog het opgehou luister."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "'n Deelnemer het opname geweier. Anarlog het die opname gestop."
 
 msgid "Account refresh: {error}"
 msgstr "Rekeningverfrissing: {error}"
@@ -9776,8 +9736,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Iets het verkeerd geloop. Kopieer enige ongestoorde teks en herbegin dan Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Hierdie nota word nie meer bygewerk nie. Kopieer enige ongestoorde teks en herbegin dan Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Hierdie nota word nie meer bygewerk nie. Kopieer al die teks na 'n ander toepassing voordat jy die nota verlaat."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11522,3 +11482,11 @@ msgstr "Stem deel die OpenRouter-sleutel van Intelligensie slegs met openrouter.
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Jou IT-administrateur het Google Antigravity afgeskakel."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Skakel"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Wys minder"

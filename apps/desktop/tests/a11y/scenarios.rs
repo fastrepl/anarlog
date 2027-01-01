@@ -430,7 +430,7 @@ fn a_sidebar_slide_cut_short_leaves_the_window_as_it_would_have_ended() {
     toggle_sidebar(&app);
     slide(&app, 4);
     app.keys(&["secondary-,"]);
-    assert_eq!(window_size(&app).0, 725.);
+    assert_eq!(window_size(&app).0, 709.);
     app.press(app.tree().find(Role::Button, "Go home").id);
     assert_eq!(window_size(&app).0, 500.);
 
@@ -641,7 +641,13 @@ fn settings_makes_room_for_its_page_and_returning_restores_the_window() {
         assert!(page >= 500., "{page} from {width}");
     };
     let back = || app.press(app.tree().find(Role::Button, "Go home").id);
-    for (before, during) in [(500., 725.), (600., 725.), (725., 725.), (910., 910.)] {
+    for (before, during) in [
+        (500., 709.),
+        (600., 709.),
+        (709., 709.),
+        (725., 725.),
+        (910., 910.),
+    ] {
         resize(&app, before, 606.);
         settings(before);
         assert_eq!(window_size(&app), (during, 606.), "opened at {before}");
@@ -662,9 +668,50 @@ fn settings_makes_room_for_its_page_and_returning_restores_the_window() {
     resize(&app, 500., 900.);
     settings(500.);
     app.press(app.tree().find(Role::Button, "Calendar").id);
-    assert_eq!(window_size(&app).0, 725., "it already has room");
+    assert_eq!(window_size(&app).0, 709., "it already has room");
     app.open(Route::Home);
     assert_eq!(window_size(&app).0, 500.);
+}
+
+#[test]
+fn settings_takes_the_place_of_the_home_sidebar() {
+    let app = Harness::start();
+    let bounds = |role, name| app.tree().find(role, name).raw().bounds().unwrap();
+    let layout = || {
+        let size = window_size(&app);
+        let quads = app.app.update(|cx| {
+            app.window
+                .update(cx, |_, window, _| window.painted_quads())
+                .unwrap()
+        });
+        let dividers = quads
+            .iter()
+            .map(|quad| quad.content_mask.bounds)
+            .filter(|line| (line.size.width.0, line.size.height.0) == (1., size.1))
+            .map(|line| line.origin.x.0)
+            .collect::<Vec<_>>();
+        (size, dividers)
+    };
+    for width in [500., 725., 910., 1280.] {
+        resize(&app, width, 606.);
+        show_sidebar(&app);
+        let toggle = bounds(Role::Button, "Hide sidebar");
+        let home = layout();
+        assert_eq!(home.1, [208.], "{width}");
+        for _ in 0..2 {
+            app.keys(&["secondary-,"]);
+            assert_eq!(bounds(Role::Button, "Go home"), toggle, "{width}");
+            assert_eq!(layout(), home, "{width}");
+            app.click(center(toggle));
+            assert_eq!(bounds(Role::Button, "Hide sidebar"), toggle, "{width}");
+            assert_eq!(layout(), home, "{width}");
+        }
+        app.open(Route::Calendar);
+        assert_eq!(layout(), home, "{width}");
+        app.open(Route::Home);
+        app.click(center(toggle));
+        assert_eq!(window_size(&app).0, width, "closed again");
+    }
 }
 
 #[test]
@@ -693,7 +740,7 @@ fn pages_with_a_list_make_room_for_their_content_and_returning_restores_the_wind
         assert_eq!(window_size(&app).0, 709., "moved on to {page:?}");
     }
     app.keys(&["secondary-,"]);
-    assert_eq!(window_size(&app).0, 725.);
+    assert_eq!(window_size(&app).0, 709.);
     app.press(app.tree().find(Role::Button, "Go home").id);
     app.open(Route::Session(SessionId("s-sync".into())));
     assert_eq!(window_size(&app).0, 500., "a note has no list");
@@ -749,7 +796,7 @@ fn settings_opened_from_a_notice_makes_room_for_its_page() {
     resize(&app, 500., 606.);
     app.press(add);
     app.tree().find(Role::Navigation, "Settings");
-    assert_eq!(window_size(&app).0, 725.);
+    assert_eq!(window_size(&app).0, 709.);
     app.press(app.tree().find(Role::Button, "Go home").id);
     assert_eq!(window_size(&app).0, 500.);
 }
@@ -760,7 +807,7 @@ fn returning_from_settings_keeps_the_room_made_for_the_home_sidebar() {
     resize(&app, 500., 606.);
     show_sidebar(&app);
     app.press(app.tree().find(Role::Button, "Settings").id);
-    assert_eq!(window_size(&app).0, 725.);
+    assert_eq!(window_size(&app).0, 709.);
     app.press(app.tree().find(Role::Button, "Go home").id);
     assert_eq!(window_size(&app).0, 709.);
     app.press(app.tree().find(Role::Button, "Hide sidebar").id);
@@ -770,7 +817,7 @@ fn returning_from_settings_keeps_the_room_made_for_the_home_sidebar() {
     app.open(Route::Session(SessionId("s-sync".into())));
     resize(&app, 500., 606.);
     app.keys(&["secondary-,"]);
-    assert_eq!(window_size(&app).0, 725.);
+    assert_eq!(window_size(&app).0, 709.);
     app.press(app.tree().find(Role::Button, "Go home").id);
     assert_eq!(window_size(&app).0, 709.);
     app.press(app.tree().find(Role::Button, "Hide sidebar").id);
@@ -2027,6 +2074,89 @@ impl Drop for HeldNotionSearches {
             stopped.unwrap();
         }
     }
+}
+
+#[test]
+fn a_slow_automation_lookup_holds_up_neither_notes_nor_quitting() {
+    use desktop_gpui::workspace::automation_runner::AutomationClient;
+    use std::io::{BufRead as _, ErrorKind};
+
+    let app = Harness::start();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let client = AutomationClient::new(&address, "synthetic".into(), "Fixture".into()).unwrap();
+    let workspace = app.app.update(|cx| {
+        let window = app.window.update(cx, |root, _, _| root.workspace().clone());
+        window.unwrap()
+    });
+    app.app
+        .update(|cx| workspace.update(cx, |view, cx| view.set_automation_client(Some(client), cx)));
+    let asked = |request: &str| {
+        let (stream, _) = app.until(request, |_| listener.accept().ok());
+        stream.set_nonblocking(false).unwrap();
+        let mut line = String::new();
+        let mut reader = std::io::BufReader::new(stream);
+        reader.read_line(&mut line).unwrap();
+        assert!(line.starts_with(request), "{line}");
+        while line != "\r\n" {
+            line.clear();
+            assert!(reader.read_line(&mut line).unwrap() > 0);
+        }
+        reader.into_inner()
+    };
+    let nothing_asked = || {
+        app.settle();
+        let waiting = listener.accept().map(drop).map_err(|error| error.kind());
+        assert_eq!(waiting, Err(ErrorKind::WouldBlock));
+    };
+    let finishes = |work: futures::future::BoxFuture<'static, desktop_runtime::Result<()>>| {
+        let (sender, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || sender.send(futures::executor::block_on(work).is_ok()));
+        let finished = finished.recv_timeout(std::time::Duration::from_secs(4));
+        assert_eq!(finished, Ok(true), "a running lookup holds nothing up");
+    };
+    let saves = || {
+        let note = app.runtime.create_note("Saved during a lookup".into());
+        finishes(Box::pin(async { note?.receive().await.map(drop) }));
+    };
+
+    for _ in 0..desktop_runtime::SERVICE_CAPACITY + 4 {
+        app.until("room for other network work", |_| {
+            let job = app
+                .runtime
+                .abandonable_service(|_| futures::future::pending::<desktop_runtime::Result<()>>());
+            job.ok()
+        });
+    }
+    app.open(Route::Automations);
+    let recaps = {
+        let tree = app.tree();
+        tree.find(Role::Button, "Post standup recaps, Enabled").id
+    };
+    app.focus(recaps);
+    app.key_press("enter");
+    let mut first = asked("GET /nango/connections ");
+    saves();
+    app.app
+        .update(|cx| workspace.update(cx, |view, cx| view.integrations_changed(cx)));
+    nothing_asked();
+    HeldNotionSearches::write(&mut first, 200, serde_json::json!({"connections": []}));
+    let mut second = asked("GET /nango/connections ");
+    let connected = serde_json::json!({"connections": [
+        {"integration_id": "slack", "connection_id": "slack", "status": "connected"},
+        {"integration_id": "linear", "connection_id": "linear", "status": "connected"}
+    ]});
+    HeldNotionSearches::write(&mut second, 200, connected);
+
+    let mut channels = asked("GET /messenger/slack/channels ");
+    saves();
+    nothing_asked();
+    HeldNotionSearches::write(&mut channels, 200, serde_json::json!({"channels": []}));
+    let _teams = asked("POST /ticket/linear/list-teams ");
+    saves();
+    let runtime = app.runtime.clone();
+    finishes(Box::pin(async move { runtime.shutdown().await }));
 }
 
 #[test]
@@ -5952,6 +6082,210 @@ fn a_press_on_the_event_under_the_format_bar_opens_meeting_info_and_leaves_the_t
     app.until("the italic text stored", |_| italic().then_some(()));
 }
 
+fn open_two_paragraphs(app: &Harness) {
+    run_sql(
+        app,
+        r#"INSERT INTO session_documents (id, session_id, kind, body_format, body)
+         VALUES ('hiring-summary', 's-hiring', 'summary', 'prosemirror_json',
+         '{"type":"doc","content":[
+            {"type":"paragraph","content":[{"type":"text","text":"Everyone owns one area and reports back on Thursday with open questions for the team to settle before the release day ends, then shares the plan with support."}]},
+            {"type":"paragraph","content":[{"type":"text","text":"Pricing stays flat"}]}
+         ]}');"#,
+    );
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+}
+
+fn format_button(app: &Harness, label: &str) -> Option<gpui::accesskit::Rect> {
+    app.tree()
+        .try_find(Role::Toolbar, "Format selection")?
+        .try_find(Role::Button, label)?
+        .raw()
+        .bounds()
+}
+
+fn summary_contains(app: &Harness, text: &'static str) -> bool {
+    folder_rows(
+        app,
+        "SELECT body FROM session_documents WHERE id = 'hiring-summary'",
+    )[0]["body"]
+        .as_str()
+        .unwrap()
+        .contains(text)
+}
+
+#[test]
+fn the_format_bar_waits_for_release_and_sits_the_same_for_a_reversed_selection() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    let runs = app.tree().root().items(Role::MultilineTextInput)[0]
+        .items(Role::TextRun)
+        .iter()
+        .map(|run| run.raw().bounds().unwrap())
+        .collect::<Vec<_>>();
+    let (first, last) = (runs[0], runs[runs.len() - 1]);
+    let start = gpui::point(
+        gpui::px(first.x0 as f32 + 1.),
+        gpui::px(first.y0 as f32 + 8.),
+    );
+    let end = gpui::point(gpui::px(last.x1 as f32 - 1.), gpui::px(last.y1 as f32 - 8.));
+    let bars = [(start, end), (end, start)].map(|(from, to)| {
+        app.click(from);
+        app.pointer([
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position: from,
+                click_count: 1,
+                ..Default::default()
+            }),
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: to,
+                pressed_button: Some(gpui::MouseButton::Left),
+                ..Default::default()
+            }),
+        ]);
+        assert_eq!(format_button(&app, "Bold"), None);
+        app.pointer([gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+            position: to,
+            click_count: 1,
+            ..Default::default()
+        })]);
+        format_button(&app, "Bold").expect("the format bar after release")
+    });
+    assert_eq!(bars[0], bars[1]);
+}
+
+#[test]
+fn a_mark_that_rewraps_the_selection_leaves_its_button_under_the_pointer() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    app.keys(&["secondary-a"]);
+    app.click(center(format_button(&app, "Show more").unwrap()));
+    let code = format_button(&app, "Code").unwrap();
+    for on in [true, false, true] {
+        app.click(center(code));
+        assert_eq!(format_button(&app, "Code"), Some(code));
+        app.until("the toggled code", |_| {
+            (summary_contains(&app, r#"{"type":"code"}"#) == on).then_some(())
+        });
+    }
+    let italic = format_button(&app, "Italic").unwrap();
+    app.click(gpui::point(
+        gpui::px(italic.x1 as f32 + 1.),
+        center(italic).y,
+    ));
+    assert_eq!(format_button(&app, "Italic"), Some(italic));
+}
+
+#[test]
+fn a_double_click_on_show_more_adds_no_mark() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    app.keys(&["secondary-a"]);
+    let position = center(format_button(&app, "Show more").unwrap());
+    for click_count in [1, 2] {
+        app.pointer([
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position,
+                click_count,
+                ..Default::default()
+            }),
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position,
+                click_count,
+                ..Default::default()
+            }),
+        ]);
+    }
+    assert!(format_button(&app, "Show less").is_some());
+    let marked = app
+        .tree()
+        .find(Role::Toolbar, "Format selection")
+        .items(Role::Button)
+        .iter()
+        .any(|button| button.toggled() == Some(gpui::Toggled::True));
+    assert!(!marked);
+}
+
+#[test]
+fn a_double_click_on_show_less_keeps_the_selection() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    app.keys(&["secondary-a"]);
+    let selection = || {
+        app.tree().root().items(Role::MultilineTextInput)[0]
+            .raw()
+            .text_selection()
+            .copied()
+    };
+    let before = selection();
+    app.click(center(format_button(&app, "Show more").unwrap()));
+    let less = center(format_button(&app, "Show less").unwrap());
+    app.double_click(less);
+    let more = format_button(&app, "Show more").unwrap();
+    assert!(more.x1 < f64::from(less.x), "the bar left the pointer");
+    assert_eq!(selection(), before);
+}
+
+#[test]
+fn a_format_bar_scrolled_away_under_the_pointer_stays_away() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    let long = (0..80)
+        .map(|_| r#"{"type":"paragraph","content":[{"type":"text","text":"Background detail"}]}"#)
+        .collect::<Vec<_>>()
+        .join(",");
+    app.open(Route::Home);
+    run_sql(
+        &app,
+        format!(
+            r#"UPDATE session_documents SET body = '{{"type":"doc","content":[{long}]}}' WHERE id = 'hiring-summary'"#
+        )
+        .leak(),
+    );
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["secondary-home", "shift-down"]);
+    let bold = center(format_button(&app, "Bold").unwrap());
+    app.pointer([gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position: bold,
+        ..Default::default()
+    })]);
+    for _ in 0..12 {
+        app.pointer([gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+            position: bold,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-150.))),
+            ..Default::default()
+        })]);
+    }
+    assert_eq!(format_button(&app, "Bold"), None);
+}
+
+#[test]
+fn the_link_button_adds_https_to_a_typed_address_and_reopens_the_link_to_remove_it() {
+    let app = Harness::start();
+    open_two_paragraphs(&app);
+    app.keys(&["secondary-a", "left", "shift-right"]);
+    app.click(center(format_button(&app, "Link").unwrap()));
+    let tree = app.tree();
+    assert_eq!(tree.focused().label(), "Link URL");
+    app.set_value(tree.focus, "example.com/plan");
+    app.keys(&["enter"]);
+    app.until("the stored link", |_| {
+        summary_contains(&app, r#""href":"https://example.com/plan""#).then_some(())
+    });
+    app.click(center(format_button(&app, "Link").unwrap()));
+    let tree = app.tree();
+    assert_eq!(tree.focused().value(), Some("https://example.com/plan"));
+    let remove = tree
+        .find(Role::Group, "Link")
+        .find(Role::Button, "Remove")
+        .raw();
+    app.click(center(remove.bounds().unwrap()));
+    app.until("the removed link", |_| {
+        (!summary_contains(&app, "example.com")).then_some(())
+    });
+}
+
 #[test]
 fn a_press_on_retry_or_merge_under_the_format_bar_saves_the_note_and_leaves_the_text_plain() {
     const RETRY: &str = "Unsaved · Retry save";
@@ -5990,52 +6324,28 @@ fn a_press_on_retry_or_merge_under_the_format_bar_saves_the_note_and_leaves_the_
                 tree.try_find(Role::Button, MERGE).map(|_| ())
             });
         }
-        let marked = || {
-            app.tree()
-                .find(Role::Toolbar, "Format selection")
-                .items(Role::Button)
-                .iter()
-                .filter(|mark| mark.toggled() == Some(gpui::Toggled::True))
-                .map(|mark| mark.label().to_owned())
-                .collect::<Vec<_>>()
-        };
-        let under_a_mark = |vertically: bool| {
+        app.keys(&["secondary-a", "left", "shift-right"]);
+        let place = || {
             let tree = app.tree();
             let button = tree.find(Role::Button, target);
-            let at = center(button.raw().bounds().unwrap());
-            let (x, y) = (f64::from(f32::from(at.x)), f64::from(f32::from(at.y)));
-            tree.find(Role::Toolbar, "Format selection")
-                .items(Role::Button)
-                .iter()
-                .any(|mark| {
-                    let mark = mark.raw().bounds().unwrap();
-                    mark.x0 + 2. < x
-                        && x < mark.x1 - 2.
-                        && (!vertically || (mark.y0 < y && y < mark.y1))
-                })
-                .then_some((button.id, at))
+            let bar = tree
+                .try_find(Role::Toolbar, "Format selection")
+                .and_then(|bar| bar.raw().bounds());
+            (button.id, button.raw().bounds().unwrap(), bar)
         };
-        let covered = || {
-            app.keys(&["secondary-a", "left", "down"]);
-            (0..28)
-                .find_map(|_| {
-                    app.keys(&["shift-right"]);
-                    under_a_mark(false)
-                })
-                .expect("the button level with a formatting button");
-            (0..20)
-                .find_map(|_| {
-                    app.wheel(gpui::point(gpui::px(450.), gpui::px(300.)), -6.);
-                    under_a_mark(true)
-                })
-                .expect("the button behind a formatting button")
-        };
-
-        app.click(covered().1);
-        assert_eq!(marked().len(), 1);
-        app.keys(&["secondary-z"]);
-        let (button, _) = covered();
-        assert_eq!(marked(), Vec::<String>::new());
+        let (button, _, bar) = place();
+        let mut seen = vec![bar.expect("the format bar").y0];
+        for _ in 0..20 {
+            let (_, row, bar) = place();
+            if let Some(bar) = bar {
+                assert!(bar.x0 < row.x1 && row.x0 < bar.x1);
+                assert!(row.y1 <= bar.y0, "{row:?} {bar:?}");
+                seen.push(bar.y0);
+            }
+            app.wheel(gpui::point(gpui::px(450.), gpui::px(300.)), -6.);
+        }
+        seen.dedup();
+        assert!(seen.len() > 3, "the bar never moved in view: {seen:?}");
         run_sql(&app, "DROP TRIGGER fail_text;");
         app.press(button);
         let saved = serde_json::json!({
@@ -6053,7 +6363,6 @@ fn a_press_on_retry_or_merge_under_the_format_bar_saves_the_note_and_leaves_the_
             (stored == [saved.clone()] && tree.try_find(Role::Button, target).is_none())
                 .then_some(())
         });
-        assert_eq!(marked(), Vec::<String>::new());
     }
 }
 
@@ -6507,9 +6816,37 @@ fn note_header_has_view_tabs_folder_and_a_more_menu() {
     app.keys(&["down"]);
     let tree = app.tree();
     assert_eq!(tree.focused().role(), Role::MenuItem, "{}", tree.outline());
-    assert_eq!(tree.focused().label(), "Resume listening");
+    assert_eq!(tree.focused().label(), "Resume recording");
     app.keys(&["down"]);
     assert_eq!(app.tree().focused().label(), "Move to");
+}
+
+#[test]
+fn recording_actions_in_the_note_and_transcript_menus_follow_the_app_language() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("ko", cx));
+    let expect = |label: &str| {
+        let tree = app.tree();
+        let item = tree.find(Role::MenuItem, label);
+        assert_eq!(item.effective_language(), Some("ko"), "{label}");
+        app.keys(&["escape"]);
+    };
+    for (session, label) in [("s-hiring", "녹음 시작"), ("s-critique", "녹음 재개")] {
+        app.open(Route::Session(SessionId(session.into())));
+        app.press(
+            app.tree()
+                .find(Role::Button, i18n::t_static("ko", "More"))
+                .id,
+        );
+        expect(label);
+    }
+    let transcript = i18n::t_static("ko", "Transcript");
+    app.press(app.tree().find(Role::Tab, transcript).id);
+    let tab = app.tree().find(Role::Tab, transcript).raw().bounds();
+    app.right_click(center(tab.unwrap()));
+    expect("녹음 재개");
 }
 
 #[test]
@@ -6612,6 +6949,122 @@ fn slash_commands_stay_inside_the_smallest_window() {
         );
         app.keys(&["escape", "backspace", "enter"]);
     }
+}
+
+fn open_lines(app: &Harness, count: usize) {
+    app.open(Route::Session(SessionId("s-sync".into())));
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["secondary-a", "backspace"]);
+    for _ in 0..count {
+        app.keys(&["o", "k", "enter"]);
+    }
+}
+
+fn note_text(app: &Harness) -> String {
+    app.tree().root().items(Role::MultilineTextInput)[0]
+        .value()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn slash_commands_never_touch_text_the_caret_moved_past() {
+    let app = Harness::start();
+    open_lines(&app, 4);
+    app.keys(&["secondary-home", "end", "space", "/"]);
+    let (_, area) = visible_slash_command(&app);
+    let below = gpui::point(
+        gpui::px(area.x1 as f32 + 40.),
+        gpui::px(area.y0 as f32 + 80.),
+    );
+    app.click(below);
+    assert!(app.tree().try_find(Role::ListBox, "Commands").is_none());
+    app.keys(&["enter"]);
+    assert_eq!(
+        note_text(&app).replace('\n', " ").trim_end(),
+        "ok / ok ok ok"
+    );
+}
+
+#[test]
+fn slash_commands_close_when_assistive_technology_replaces_the_note() {
+    let app = Harness::start();
+    open_lines(&app, 0);
+    for text in ["Note /code", "Note /"] {
+        app.keys(&["secondary-a", "backspace"]);
+        app.keys(&["N", "o", "t", "e", "space", "/"]);
+        app.tree().find(Role::ListBox, "Commands");
+        let note = app.tree().root().items(Role::MultilineTextInput)[0].id;
+        app.set_value(note, text);
+        assert!(app.tree().try_find(Role::ListBox, "Commands").is_none());
+        app.keys(&["enter"]);
+        assert_eq!(note_text(&app), format!("{text}\n"));
+    }
+}
+
+#[test]
+fn slash_commands_stay_open_when_a_composition_refuses_a_replaced_note() {
+    let app = Harness::start();
+    open_lines(&app, 0);
+    app.keys(&["N", "o", "t", "e", "space", "/"]);
+    app.compose(Some("co"));
+    let note = app.tree().root().items(Role::MultilineTextInput)[0].id;
+    app.set_value(note, "Other text");
+    assert_eq!(visible_slash_command(&app).0, "Code Block");
+    app.compose(Some("h2"));
+    app.compose(None);
+    assert_eq!(note_text(&app), "Note /h2");
+    app.keys(&["enter"]);
+    assert_eq!(note_text(&app), "Note ");
+    assert_eq!(app.tree().root().items(Role::Heading).len(), 1);
+}
+
+#[test]
+fn slash_commands_sit_by_the_line_and_keep_the_pointer_to_themselves() {
+    let app = Harness::start();
+    open_lines(&app, 30);
+    app.keys(&["/"]);
+    let (_, full) = visible_slash_command(&app);
+    app.keys(&["h", "2"]);
+    let (command, short) = visible_slash_command(&app);
+    assert_eq!(command, "Heading 2");
+    assert_eq!(short.y1, full.y1, "a shorter list stays beside its line");
+    app.keys(&["backspace", "backspace"]);
+
+    let edge = gpui::point(
+        gpui::px(full.x0 as f32 + 40.),
+        gpui::px(full.y0 as f32 + 2.),
+    );
+    app.click(edge);
+    app.keys(&["down"]);
+    assert_eq!(visible_slash_command(&app).0, "Heading 1");
+    let middle = center(full);
+    app.wheel(middle, 1000.);
+    app.wheel(middle, 1000.);
+    assert_eq!(visible_slash_command(&app).1.y1, full.y1);
+
+    app.wheel(gpui::point(gpui::px(full.x1 as f32 + 40.), middle.y), 1000.);
+    assert!(app.tree().try_find(Role::ListBox, "Commands").is_none());
+}
+
+#[test]
+fn slash_commands_match_translated_names_and_wait_for_the_composition() {
+    let app = Harness::start();
+    app.app.update(|cx| {
+        desktop_gpui::i18n::set_locale("ko", cx);
+    });
+    open_lines(&app, 1);
+    app.keys(&["/"]);
+    app.compose(Some("제"));
+    assert_eq!(visible_slash_command(&app).0, "제목 1");
+    app.key_press("down");
+    app.key_press("enter");
+    assert_eq!(visible_slash_command(&app).0, "제목 1");
+    assert_eq!(note_text(&app).lines().last(), Some("/제"));
+    app.compose(None);
+    app.keys(&["down", "enter"]);
+    assert!(!note_text(&app).contains('/'));
+    assert_eq!(app.tree().root().items(Role::Heading).len(), 1);
 }
 
 #[test]
@@ -6867,6 +7320,7 @@ fn settings_navigation_and_controls_are_named() {
             "Team, Requires Anarlog Pro",
             "General",
             "Notifications",
+            "Permissions",
             "Shortcuts",
             "Meetings",
             "Dictation, Requires Anarlog Pro",
@@ -7073,6 +7527,48 @@ fn privacy_consent_rows_change_only_from_their_own_switch() {
         app.settle();
         assert_ne!(app.tree().find(Role::Switch, label).toggled(), saved);
     }
+}
+
+#[test]
+fn system_permissions_have_a_page_apart_from_privacy_and_data() {
+    let app = Harness::start();
+    pin_language(&app, "ko");
+    let text = |label| desktop_gpui::i18n::t_static("ko", label);
+    let microphone = |tree: &crate::tree::Tree| {
+        tree.all()
+            .iter()
+            .any(|node| {
+                node.role() == Role::Button
+                    && node
+                        .label()
+                        .starts_with(&format!("{}, ", text("Microphone")))
+            })
+            .then_some(())
+    };
+
+    app.open(Route::Settings("permissions".into()));
+    app.until("the microphone permission", microphone);
+    let tree = app.tree();
+    let headings = tree.root().items(Role::Heading);
+    assert_eq!(
+        headings.iter().map(|node| node.label()).collect::<Vec<_>>(),
+        [text("Permissions")]
+    );
+    let nav = tree.find(Role::Navigation, text("Settings"));
+    assert_eq!(
+        nav.items(Role::Button)
+            .iter()
+            .filter(|row| row.selected() == Some(true))
+            .map(|row| row.label())
+            .collect::<Vec<_>>(),
+        [text("Permissions")]
+    );
+
+    app.open(Route::Settings("privacy".into()));
+    let tree = app.tree();
+    tree.find(Role::Heading, text("Privacy and data"));
+    tree.find(Role::Switch, text("Share usage data"));
+    assert!(microphone(&tree).is_none(), "{}", tree.outline());
 }
 
 #[test]
@@ -9257,6 +9753,361 @@ fn a_note_window_announces_every_close_refused_until_the_title_saves() {
 }
 
 #[test]
+fn tab_returns_to_the_note_text_without_editing_it_in_each_window() {
+    use gpui::{
+        AppContext as _,
+        accesskit::{Action, ActionRequest, NodeId, TreeId},
+    };
+
+    let app = Harness::start();
+    run_sql(
+        &app,
+        r#"INSERT INTO session_documents (id, session_id, kind, body_format, body)
+           VALUES ('s-sync', 's-sync', 'note', 'prosemirror_json',
+             '{"type":"doc","content":[{"type":"bulletList","content":[
+               {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"First"}]}]},
+               {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Second"}]}]}]}]}')
+           ON CONFLICT (id) DO UPDATE SET body_format = excluded.body_format, body = excluded.body"#,
+    );
+    let main: gpui::AnyWindowHandle = app.window.into();
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |workspace, cx| {
+                    workspace.open_session(SessionId("s-sync".into()), cx);
+                    cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                        SessionId("s-sync".into()),
+                    ))
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let separate = app
+        .app
+        .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+        .expect("the note window");
+    app.until("the list in both windows", |_| {
+        [main, separate]
+            .into_iter()
+            .all(|window| {
+                app.window_tree(window)
+                    .root()
+                    .items(Role::MultilineTextInput)
+                    .first()
+                    .is_some_and(|text| text.value().is_some_and(|text| text.contains("Second")))
+            })
+            .then_some(())
+    });
+    for window in [main, separate] {
+        let act = |target_node: NodeId, action: Action| {
+            let state = app.platform.window(window);
+            (state.borrow().callbacks.as_ref().unwrap().action)(ActionRequest {
+                action,
+                target_tree: TreeId::ROOT,
+                target_node,
+                data: None,
+            });
+            app.platform.dispatcher.run_until_parked();
+        };
+        let keys = |keys: &[&str]| {
+            for key in keys {
+                app.app.update(|cx| {
+                    cx.update_window(window, |_, window, cx| {
+                        window.draw(cx).clear(cx);
+                        let stroke =
+                            gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+                        window.dispatch_keystroke(stroke, cx);
+                        window.draw(cx).clear(cx);
+                    })
+                    .unwrap()
+                });
+                app.platform.dispatcher.run_until_parked();
+            }
+        };
+        let copied = || {
+            app.app
+                .update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("Old".into())));
+            keys(&["secondary-a", "secondary-c"]);
+            app.app
+                .update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+                .unwrap()
+        };
+        let text = app
+            .window_tree(window)
+            .root()
+            .items(Role::MultilineTextInput)[0]
+            .id;
+        act(text, Action::Focus);
+        let whole = copied();
+        assert_ne!(whole, "Old");
+        let list = || {
+            let tree = app.window_tree(window);
+            tree.root().items(Role::MultilineTextInput)[0].outline()
+        };
+        let unedited = list();
+
+        let more = app.window_tree(window).find(Role::Button, "More").id;
+        act(more, Action::Click);
+        keys(&["escape"]);
+        assert_eq!(copied(), "Old", "nothing outside the text is copied");
+        keys(&["tab"]);
+        assert_eq!(app.window_tree(window).focused().id, text);
+        keys(&["tab"]);
+        assert_eq!(list(), unedited, "a held Tab does not indent the list");
+        assert_eq!(copied(), whole);
+    }
+}
+
+#[test]
+fn tab_back_to_the_note_text_keeps_an_unfinished_composition() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let text = || {
+        let tree = app.tree();
+        let text = tree.root().items(Role::MultilineTextInput)[0];
+        (text.id, text.value().unwrap_or_default().to_owned())
+    };
+    app.focus(text().0);
+    app.keys(&["secondary-a", "right"]);
+    let before = text().1;
+    app.compose(Some("\u{d55c}"));
+    app.press(app.tree().find(Role::Button, "More").id);
+    app.keys(&["escape"]);
+    app.key_press("tab");
+    assert_eq!(app.tree().focused().id, text().0);
+    app.compose(Some("\u{ae00}"));
+    app.compose(None);
+    assert_eq!(text().1, format!("{before}\u{d55c}\u{ae00}"));
+}
+
+#[test]
+fn a_tab_released_outside_the_note_does_not_swallow_the_next_one() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let text = || {
+        let tree = app.tree();
+        let text = tree.root().items(Role::MultilineTextInput)[0];
+        (text.id, text.outline())
+    };
+    app.focus(text().0);
+    app.keys(&["secondary-a", "right"]);
+    let unedited = text().1;
+    app.press(app.tree().find(Role::Button, "More").id);
+    app.keys(&["escape"]);
+    app.key_down("tab", &[false, true]);
+    app.keys(&["right"]);
+    app.key_down("tab", &[true]);
+    assert_eq!(app.tree().focused().id, text().0);
+    assert_eq!(text().1, unedited);
+    app.press(app.tree().find(Role::Button, "Ask anything").id);
+    assert_ne!(app.tree().focused().id, text().0);
+    app.key_up("tab");
+    app.focus(text().0);
+    app.key_press("tab");
+    assert_ne!(text().1, unedited);
+}
+
+#[test]
+fn the_note_text_is_beside_the_window_and_after_the_sidebar_in_the_tab_order() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-sync".into())));
+    app.keys(&["secondary-\\"]);
+    app.tree().find(Role::Navigation, "Workspace");
+    app.press(app.tree().find(Role::Button, "More").id);
+    app.keys(&["escape"]);
+    for stop in ["New folder", "Clients"] {
+        app.key_press("tab");
+        assert_eq!(app.tree().focused().label(), stop);
+    }
+    let on_text = || {
+        let tree = app.tree();
+        tree.focused().id == tree.root().items(Role::MultilineTextInput)[0].id
+    };
+    assert!((0..20).any(|_| {
+        app.key_press("tab");
+        on_text()
+    }));
+    app.press(app.tree().find(Role::Button, "More").id);
+    app.keys(&["escape"]);
+    app.key_press("shift-tab");
+    assert!(on_text());
+}
+
+#[test]
+fn tab_does_not_reach_the_transcript_behind_its_menu() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    let tab = || {
+        let tree = app.tree();
+        let tab = tree
+            .find(Role::TabList, "Session note views")
+            .find(Role::Tab, "Transcript");
+        (tab.id, center(tab.raw().bounds().unwrap()))
+    };
+    app.press(tab().0);
+    app.until("the transcript", |tree| {
+        tree.try_find(Role::List, "Transcript").map(|_| ())
+    });
+    app.press(tab().0);
+    let window = app.tree().focused().id;
+    assert_eq!(app.tree().focused().role(), Role::Window);
+    app.right_click(tab().1);
+    assert_eq!(app.tree().root().items(Role::Menu).len(), 1);
+    app.key_press("tab");
+    assert_eq!(app.tree().focused().id, window);
+}
+
+fn hold_database(app: &Harness) -> futures::channel::oneshot::Sender<()> {
+    let (held, holding) = futures::channel::oneshot::channel();
+    let (release, released) = futures::channel::oneshot::channel::<()>();
+    app.runtime
+        .submit(move |_| async move {
+            held.send(()).unwrap();
+            let _ = released.await;
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(holding).unwrap();
+    release
+}
+
+#[test]
+fn tab_does_not_reach_a_note_being_left_while_its_title_saves() {
+    use gpui::{
+        AppContext as _,
+        accesskit::{Action, ActionData, ActionRequest, NodeId, TreeId},
+    };
+
+    for (separate, leave) in [(true, "escape"), (false, "secondary-[")] {
+        let app = Harness::start();
+        app.open(Route::Session(SessionId("s-critique".into())));
+        app.open(Route::Session(SessionId("s-sync".into())));
+        let mut window: gpui::AnyWindowHandle = app.window.into();
+        if separate {
+            app.app.update(|cx| {
+                app.window
+                    .update(cx, |root, _, cx| {
+                        root.workspace().clone().update(cx, |_, cx| {
+                            cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                                SessionId("s-sync".into()),
+                            ))
+                        })
+                    })
+                    .unwrap()
+            });
+            app.settle();
+            window = app
+                .app
+                .update(|cx| cx.windows().into_iter().find(|other| *other != window))
+                .expect("the note window");
+        }
+        let shows = |value: &str| {
+            let tree = app.window_tree(window);
+            let texts = tree.root().items(Role::MultilineTextInput);
+            let text = texts.first().and_then(|text| text.value());
+            text.is_some_and(|text| text.contains(value))
+        };
+        let act = |target_node: NodeId, action: Action, data: Option<ActionData>| {
+            let state = app.platform.window(window);
+            (state.borrow().callbacks.as_ref().unwrap().action)(ActionRequest {
+                action,
+                target_tree: TreeId::ROOT,
+                target_node,
+                data,
+            });
+            app.platform.dispatcher.run_until_parked();
+        };
+        let key = |key: &str| {
+            app.app.update(|cx| {
+                cx.update_window(window, |_, window, cx| {
+                    window.draw(cx).clear(cx);
+                    let stroke =
+                        gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+                    window.dispatch_keystroke(stroke, cx);
+                })
+                .unwrap()
+            });
+            app.platform.dispatcher.run_until_parked();
+        };
+        app.until("the note", |_| shows("Agenda").then_some(()));
+        let release = hold_database(&app);
+        let tree = app.window_tree(window);
+        act(
+            tree.root().items(Role::TextInput)[0].id,
+            Action::SetValue,
+            Some(ActionData::Value("Renamed".into())),
+        );
+        act(tree.find(Role::Button, "More").id, Action::Click, None);
+        key("escape");
+        key(leave);
+        for tab in ["tab", "shift-tab"] {
+            key(tab);
+            assert_eq!(app.window_tree(window).focused().role(), Role::Window);
+        }
+        release.send(()).unwrap();
+        app.until("the note left", |_| {
+            let left = if separate {
+                !app.app.update(|cx| cx.windows().contains(&window))
+            } else {
+                shows("Decision")
+            };
+            left.then_some(())
+        });
+    }
+}
+
+#[test]
+fn tab_does_not_reach_the_previous_note_while_another_opens() {
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    app.open(Route::Session(SessionId("s-sync".into())));
+    let text = || {
+        let tree = app.tree();
+        let text = tree.root().items(Role::MultilineTextInput)[0];
+        text.value().unwrap_or_default().to_owned()
+    };
+    let previous = text();
+    app.press(app.tree().find(Role::Button, "More").id);
+    app.keys(&["escape"]);
+    let (held, holding) = futures::channel::oneshot::channel();
+    let (release, released) = futures::channel::oneshot::channel::<()>();
+    let reads = app
+        .runtime
+        .submit(move |services| async move {
+            let pool = services.db.pool();
+            let mut connections = Vec::new();
+            for _ in 0..pool.options().get_max_connections() {
+                connections.push(pool.acquire().await.map_err(|error| {
+                    desktop_runtime::ServiceError::Failed(error.to_string().into())
+                })?);
+            }
+            held.send(()).unwrap();
+            released.await.unwrap();
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(holding).unwrap();
+    app.keys(&["secondary-["]);
+    assert!(app.tree().try_find(Role::Button, "More").is_none());
+    for key in ["tab", "shift-tab"] {
+        app.key_press(key);
+        app.keys(&["z"]);
+        assert_eq!(app.tree().focused().role(), Role::Window);
+        assert_eq!(text(), previous);
+    }
+    release.send(()).unwrap();
+    futures::executor::block_on(reads.receive()).unwrap();
+    app.until("the next note", |tree| {
+        tree.root()
+            .items(Role::MultilineTextInput)
+            .first()
+            .is_some_and(|text| text.value().is_some_and(|text| text.contains("Decision")))
+            .then_some(())
+    });
+}
+
+#[test]
 fn retry_save_behind_an_open_chat_saves_the_note_and_nothing_else_there_takes_clicks() {
     use gpui::{
         AppContext as _, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point,
@@ -10738,7 +11589,9 @@ fn a_note_that_stops_updating_says_what_to_do_until_a_failed_save_matters_more()
     use desktop_gpui::i18n;
     use gpui::accesskit::Live;
 
-    let stopped = "This note stopped updating. Copy any unsaved text, then restart Anarlog.";
+    let stopped = "This note stopped updating. Copy all its text to another app before you leave.";
+    let details = "Couldn't load the latest note details. Reopen this note to try again.";
+    let incomplete = "Some details of this note can't be shown.";
     let unsaved = "What you typed isn't saved yet. Copy it before you close Anarlog.";
     let warning = |app: &Harness, locale: &str, msgid: &str, tag: &str| {
         let (text, resolved) = i18n::tf_resolved_for(locale, msgid, &[]);
@@ -10764,9 +11617,16 @@ fn a_note_that_stops_updating_says_what_to_do_until_a_failed_save_matters_more()
         app.open(Route::Session(SessionId("stopped".into())));
         run_sql(
             &app,
+            "INSERT INTO session_participants (id, session_id, display_name)
+             VALUES ('unreadable', 'stopped', CAST(x'ff' AS TEXT));",
+        );
+        warning(&app, locale, details, tag);
+        run_sql(
+            &app,
             "UPDATE session_documents SET updated_at = CAST(x'ff' AS TEXT) WHERE id = 'stopped';",
         );
         warning(&app, locale, stopped, tag);
+        warning(&app, locale, incomplete, tag);
 
         run_sql(
             &app,
@@ -10777,8 +11637,23 @@ fn a_note_that_stops_updating_says_what_to_do_until_a_failed_save_matters_more()
         app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
         app.keys(&["h", "i"]);
         warning(&app, locale, unsaved, tag);
+        warning(&app, locale, incomplete, tag);
         let retry = i18n::t_for(locale, "Unsaved · Retry save");
         app.tree().find(Role::Button, &retry);
+
+        run_sql(
+            &app,
+            "DROP TRIGGER fail_text;
+             INSERT INTO sessions (id, title) VALUES ('blank', 'Blank');
+             INSERT INTO session_documents (id, session_id, kind, body_format, body)
+             VALUES ('blank', 'blank', 'note', 'prosemirror_json', hex(zeroblob(9000000)));
+             INSERT INTO session_participants (id, session_id, display_name)
+             VALUES ('unread', 'blank', CAST(x'ff' AS TEXT));",
+        );
+        app.open(Route::Session(SessionId("blank".into())));
+        warning(&app, locale, incomplete, tag);
+        let (stopped, _) = i18n::tf_resolved_for(locale, stopped, &[]);
+        assert!(app.tree().try_find(Role::Status, &stopped).is_none());
     }
 }
 
@@ -11008,6 +11883,89 @@ fn text_that_never_loads_is_not_shown_as_an_empty_draft() {
         );
         refused(main, "nodes", unknown);
     }
+}
+
+#[test]
+fn a_note_with_missing_details_says_to_reopen_it_only_when_no_text_would_be_lost() {
+    const REOPEN: &str = "Couldn't load the latest note details. Reopen this note to try again.";
+    const MISSING: &str = "Some details of this note can't be shown.";
+    const HOLD: &str = "CREATE TRIGGER hold_text BEFORE UPDATE ON session_documents
+         BEGIN SELECT RAISE(ABORT, 'held'); END;";
+    let app = Harness::start();
+    app.open(Route::Session(SessionId("s-critique".into())));
+    let shows = |what: &str, line: &str| {
+        app.until(what, |tree| {
+            let lines = tree
+                .root()
+                .items(Role::Status)
+                .into_iter()
+                .map(|status| status.label().to_owned())
+                .filter(|label| label == REOPEN || label == MISSING)
+                .collect::<Vec<_>>();
+            (!lines.is_empty() && lines.iter().all(|shown| shown == line)).then_some(())
+        })
+    };
+    let tab = |name: &str| app.press(app.tree().find(Role::Tab, name).id);
+    let write = || {
+        app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+        app.keys(&["h"]);
+    };
+    let retry = || {
+        app.until("the draft held back", |tree| {
+            tree.try_find(Role::Button, "Unsaved · Retry save")
+                .map(|retry| retry.id)
+        })
+    };
+
+    run_sql(
+        &app,
+        "INSERT INTO session_participants (id, session_id, display_name)
+         VALUES ('unreadable', 's-critique', CAST(x'ff' AS TEXT));",
+    );
+    shows("the failed details", REOPEN);
+
+    write();
+    shows("typing", MISSING);
+    shows("saved text", REOPEN);
+
+    run_sql(&app, HOLD);
+    write();
+    let save = retry();
+    tab("Memos");
+    shows("a failed save in another tab", MISSING);
+    run_sql(&app, "DROP TRIGGER hold_text;");
+    tab("Summary");
+    app.press(save);
+    shows("everything saved", REOPEN);
+
+    run_sql(
+        &app,
+        "INSERT INTO sessions (id, title, created_at)
+         VALUES ('unopened', 'Unopened', '2026-01-01T10:00:00.000Z');
+         INSERT INTO session_documents (id, session_id, kind, body_format, body)
+         VALUES ('unopened', 'unopened', 'note', 'prosemirror_json', '{');",
+    );
+    app.open(Route::Session(SessionId("unopened".into())));
+    run_sql(
+        &app,
+        "INSERT INTO session_participants (id, session_id, display_name)
+         VALUES ('unread', 'unopened', CAST(x'ff' AS TEXT));",
+    );
+    shows("text that never loaded", MISSING);
+    let date = app
+        .tree()
+        .root()
+        .items(Role::Button)
+        .into_iter()
+        .find(|button| button.label().ends_with("M"))
+        .unwrap()
+        .id;
+    app.press(date);
+    app.until("the failed Meeting info", |tree| {
+        let info = tree.try_find(Role::Group, "Meeting info")?;
+        let lines = info.items(Role::Status);
+        (!lines.is_empty()).then(|| assert_eq!(lines[0].label(), MISSING))
+    });
 }
 
 #[test]
@@ -12044,6 +13002,108 @@ fn settings_switches_keep_focus_when_the_language_loads_late() {
             });
             assert_eq!(app.tree().focus, korean, "{name}");
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn general_help_and_quit_buttons_keep_focus_when_the_language_changes() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.open(Route::Settings("app".into()));
+    let show = |locale: &str| {
+        app.app.update(|cx| {
+            cx.set_global(i18n::LocaleState::new(locale));
+            cx.refresh_windows();
+        });
+        app.settle();
+    };
+    for (row, label) in [
+        ("Documentation", "Open"),
+        ("Report a Bug", "Open"),
+        ("Suggest a Feature", "Open"),
+        ("Quit Anarlog", "Quit"),
+    ] {
+        let button = |locale: &str| {
+            app.tree()
+                .find(Role::Group, i18n::t_static(locale, row))
+                .find(Role::Button, i18n::t_static(locale, label))
+                .id
+        };
+        show("en");
+        app.focus(button("en"));
+        assert_eq!(app.tree().focus, button("en"), "{row}");
+        show("ko");
+        assert_eq!(app.tree().focus, button("ko"), "{row}");
+    }
+}
+
+#[test]
+fn the_tray_switch_keeps_focus_when_an_update_row_comes_or_goes() {
+    use desktop_gpui::contracts::ReadyUpdate;
+
+    let app = Harness::start();
+    app.open(Route::Settings("app".into()));
+    let name = if cfg!(target_os = "macos") {
+        "Show in menu bar"
+    } else {
+        "Show in system tray"
+    };
+    let check = |tree: crate::tree::Tree, shown: bool| {
+        assert_eq!(
+            tree.try_find(Role::Button, "Restart to Apply Update")
+                .is_some(),
+            shown
+        );
+        assert_eq!(
+            tree.focus,
+            tree.find(Role::Switch, name).id,
+            "row shown: {shown}"
+        );
+    };
+    app.focus(app.tree().find(Role::Switch, name).id);
+    let with_row = app.next_frame(|cx| {
+        cx.set_global(ReadyUpdate(Some("9.9.9".into())));
+        app.window
+            .update(cx, |_, _, cx| {
+                cx.spawn(async |this, cx| this.update(cx, |_, cx| cx.notify()))
+                    .detach()
+            })
+            .unwrap();
+    });
+    check(with_row, true);
+    app.settle();
+    check(app.tree(), false);
+}
+
+#[test]
+fn advanced_settings_open_from_the_keyboard() {
+    let app = Harness::start();
+    for (page, before) in [
+        ("app", "Full width"),
+        (
+            "notifications",
+            "Play a sound when a summary or sync finishes",
+        ),
+        ("meetings", "Summarize meetings automatically"),
+    ] {
+        app.open(Route::Settings(page.into()));
+        app.focus(app.tree().find(Role::Switch, before).id);
+        let on_advanced = || app.tree().focus == app.tree().find(Role::Button, "Advanced").id;
+        assert!(
+            (0..3).any(|_| {
+                app.keys(&["tab"]);
+                on_advanced()
+            }),
+            "{page}"
+        );
+        app.key_press("enter");
+        assert_eq!(app.tree().focused().expanded(), Some(true), "{page}");
+        app.keys(&["tab"]);
+        assert!(!on_advanced(), "{page}");
+        app.keys(&["shift-tab"]);
+        assert!(on_advanced(), "{page}");
     }
 }
 
@@ -13245,6 +14305,760 @@ fn templates_are_edited_from_the_keyboard_only_with_pro() {
 }
 
 #[test]
+fn a_template_that_cannot_be_saved_stays_open_until_it_is_saved_or_discarded() {
+    use desktop_gpui::{
+        i18n,
+        product::account::{self, Account, Claims, User},
+    };
+    use gpui::accesskit::NodeId;
+
+    const UNSAVED: &str =
+        "What you typed isn't saved yet. Copy and paste it somewhere else before closing Anarlog.";
+
+    let app = Harness::start();
+    let set_plan = |pro: bool| {
+        app.app.update(|cx| {
+            account::set(
+                Account {
+                    user: Some(User {
+                        id: "user".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    claims: Some(Claims {
+                        entitlements: pro.then(|| "hyprnote_pro".into()).into_iter().collect(),
+                        ..Claims::default()
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            )
+        });
+        app.settle();
+    };
+    let title = |tree: &crate::tree::Tree| {
+        tree.try_find(Role::TextInput, "Enter template title")
+            .and_then(|field| field.value().map(str::to_owned))
+    };
+    let type_title = |text: &str| {
+        let field = app.tree().find(Role::TextInput, "Enter template title").id;
+        app.set_value(field, text);
+    };
+    let unsaved = |text: &str| {
+        app.until("the unsaved template", |tree| {
+            let notice = tree.all().into_iter().any(|node| {
+                node.role() == Role::Status && node.label().ends_with(&*i18n::t_for("en", UNSAVED))
+            });
+            (notice && title(tree).as_deref() == Some(text)).then_some(())
+        })
+    };
+    let refused_quit = |previous: Option<NodeId>| {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |root, _, cx| root.request_quit(cx))
+                .unwrap()
+        });
+        let alert = app.until("the refused quit", |tree| {
+            tree.root()
+                .items(Role::Alert)
+                .into_iter()
+                .find(|alert| {
+                    alert.label().starts_with("Quit paused: ") && Some(alert.id) != previous
+                })
+                .map(|alert| alert.id)
+        });
+        assert!(!app.platform.quit.get());
+        alert
+    };
+
+    set_plan(true);
+    app.open(Route::Templates);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    type_title("Kept draft");
+    app.press(app.tree().find(Role::Button, "Auto").id);
+    unsaved("Kept draft");
+    run_sql(&app, "DROP TRIGGER fail_template;");
+    app.press(app.tree().find(Role::Button, "Auto").id);
+    app.until("the saved template to close", |tree| {
+        title(tree).is_none().then_some(())
+    });
+
+    app.press(app.tree().find(Role::Button, "Kept draft").id);
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    type_title("Newer draft");
+    unsaved("Newer draft");
+    run_sql(
+        &app,
+        "CREATE TRIGGER keep_template BEFORE DELETE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    app.press(app.tree().find(Role::Button, "Template actions").id);
+    app.press(app.tree().find(Role::MenuItem, "Delete").id);
+    app.until("the refused deletion", |tree| {
+        tree.all()
+            .into_iter()
+            .any(|node| node.label().starts_with("Could not update templates: "))
+            .then_some(())
+    });
+    unsaved("Newer draft");
+    run_sql(&app, "DROP TRIGGER keep_template;");
+    run_sql(&app, "DELETE FROM templates WHERE id = 't-1-sync'");
+    app.until("the template to leave the list", |tree| {
+        tree.try_find(Role::Button, "Kept draft")
+            .is_none()
+            .then_some(())
+    });
+    assert!(app.tree().try_find(Role::Button, "Share").is_none());
+    app.open(Route::Home);
+    let first = refused_quit(None);
+    assert_eq!(current_route(&app), Route::Templates);
+    unsaved("Newer draft");
+    set_plan(false);
+    app.press(app.tree().find(Role::Button, "Copy").id);
+    let copied = app
+        .app
+        .update(|cx| cx.read_from_clipboard())
+        .and_then(|item| item.text())
+        .unwrap();
+    assert!(
+        copied.starts_with(
+            "Newer draft\n\nStatus, decisions and owners for the weekly team sync.\n\n\
+             Engineering, Product\n\nHighlights\n\nSummarize the most important updates"
+        ),
+        "{copied}"
+    );
+    app.focus(app.tree().find(Role::Button, "Discard").id);
+    refused_quit(Some(first));
+    assert_eq!(app.tree().focused().label(), "Discard");
+    unsaved("Newer draft");
+
+    app.app.update(|cx| i18n::set_locale("ko", cx));
+    let notice = i18n::t_for("ko", UNSAVED);
+    app.until("the notice in Korean", |tree| {
+        tree.all()
+            .into_iter()
+            .any(|node| node.role() == Role::Status && node.label().ends_with(&*notice))
+            .then_some(())
+    });
+    app.focus(
+        app.tree()
+            .find(Role::Button, &i18n::t_for("ko", "Discard"))
+            .id,
+    );
+    app.key_press("enter");
+    assert!(!app.tree().outline().contains("Newer draft"));
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| root.request_quit(cx))
+            .unwrap()
+    });
+    let closed = std::future::poll_fn(|_| {
+        if app.platform.quit.get() {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    });
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let _entered = tokio.enter();
+    app.app
+        .update(|cx| cx.foreground_executor().clone())
+        .block_test(tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            closed,
+        ))
+        .expect("the quit closes the app");
+}
+
+fn open_templates_with_pro(app: &Harness) {
+    use desktop_gpui::product::account::{self, Account, Claims, User};
+
+    app.app.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "user".into(),
+                    email: None,
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    ..Claims::default()
+                }),
+                ..Account::default()
+            },
+            cx,
+        )
+    });
+    app.open(Route::Templates);
+}
+
+fn hold_saves(app: &Harness) -> impl FnOnce() {
+    let (held, holding) = futures::channel::oneshot::channel();
+    let (release, released) = futures::channel::oneshot::channel::<()>();
+    let lock = app
+        .runtime
+        .submit(move |services| async move {
+            let failed = |error: sqlx::Error| {
+                desktop_runtime::ServiceError::Failed(error.to_string().into())
+            };
+            let lock = services
+                .db
+                .pool()
+                .begin_with("BEGIN IMMEDIATE")
+                .await
+                .map_err(failed)?;
+            held.send(()).unwrap();
+            released.await.unwrap();
+            lock.rollback().await.map_err(failed)
+        })
+        .unwrap();
+    futures::executor::block_on(holding).unwrap();
+    move || {
+        release.send(()).unwrap();
+        futures::executor::block_on(lock.receive()).unwrap();
+        let saved = app.runtime.submit(|_| async { Ok(()) }).unwrap();
+        futures::executor::block_on(saved.receive()).unwrap();
+        app.platform.dispatcher.run_until_parked();
+    }
+}
+
+#[test]
+fn switching_templates_offers_no_field_until_the_last_one_is_saved() {
+    use desktop_gpui::i18n;
+
+    let app = Harness::start();
+    app.app.update(|cx| i18n::set_locale("ko", cx));
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    let label = i18n::t_for("ko", "Enter template title");
+    let field = app.tree().find(Role::TextInput, &label).id;
+    app.set_value(field, "Draft ");
+    let release = hold_saves(&app);
+    app.focus(field);
+    app.keys(&["end"]);
+    app.compose(Some("초안"));
+
+    let saving = format!("Draft 초안, {}", i18n::t_for("ko", "Saving..."));
+    for next in ["Customer discovery", "Interview debrief"] {
+        app.press(app.tree().find(Role::Button, next).id);
+        let tree = app.tree();
+        let status = tree.find(Role::Status, &saving);
+        assert_eq!(status.effective_language(), Some("ko"));
+        assert_eq!(tree.find(Role::Button, next).selected(), Some(true));
+        assert!(tree.try_find(Role::TextInput, &label).is_none());
+        app.keys(&["x"]);
+    }
+    release();
+    app.until("the picked template", |tree| {
+        (tree.try_find(Role::TextInput, &label)?.value() == Some("Interview debrief")).then_some(())
+    });
+    app.until("the saved title in the list", |tree| {
+        tree.try_find(Role::Button, "Draft 초안").map(|_| ())
+    });
+}
+
+#[test]
+fn a_template_keeps_its_field_when_a_save_finishes_during_a_newer_edit() {
+    const TITLE: &str = "Enter template title";
+
+    for switched in [false, true] {
+        let app = Harness::start();
+        open_templates_with_pro(&app);
+        let title = |value: &str| {
+            let tree = app.tree();
+            let field = tree.find(Role::TextInput, TITLE);
+            assert_eq!(field.value(), Some(value), "switched: {switched}");
+            assert_eq!(tree.focused().id, field.id, "switched: {switched}");
+        };
+        let edit = || {
+            app.focus(app.tree().find(Role::TextInput, TITLE).id);
+            app.keys(&["end"]);
+        };
+        app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+        edit();
+        let release = hold_saves(&app);
+        app.keys(&["a"]);
+        if switched {
+            app.press(app.tree().find(Role::Button, "Customer discovery").id);
+            assert!(app.tree().try_find(Role::TextInput, TITLE).is_none());
+            app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+            edit();
+        }
+        app.keys_without_waiting(&["b"]);
+        release();
+        title("Weekly team syncab");
+        app.app
+            .update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(" pasted".into())));
+        app.keys_without_waiting(&["c", "secondary-v"]);
+        title("Weekly team syncabc pasted");
+
+        let saved = app.until("the saved title in the list", |tree| {
+            tree.try_find(Role::Button, "Weekly team syncabc pasted")
+                .map(|button| button.id)
+        });
+        title("Weekly team syncabc pasted");
+        app.press(app.tree().find(Role::Button, "Customer discovery").id);
+        app.press(saved);
+        assert_eq!(
+            app.tree().find(Role::TextInput, TITLE).value(),
+            Some("Weekly team syncabc pasted")
+        );
+    }
+}
+
+#[test]
+fn deleting_another_template_keeps_the_unsaved_one_open_after_it_saves() {
+    const TITLE: &str = "Enter template title";
+
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Interview debrief").id);
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    app.set_value(app.tree().find(Role::TextInput, TITLE).id, "Draft");
+    app.until("the failed save", |tree| {
+        tree.try_find(Role::Button, "Discard").map(|_| ())
+    });
+    let row = app.tree().find(Role::Button, "1:1").raw().bounds().unwrap();
+    app.right_click(gpui::point(
+        gpui::px(row.x0 as f32 + 20.),
+        gpui::px(row.y0 as f32 + 6.),
+    ));
+    let delete = app.until("the menu", |tree| {
+        tree.try_find(Role::MenuItem, "Delete").map(|item| item.id)
+    });
+    app.press(delete);
+    app.until("the deletion", |tree| {
+        tree.try_find(Role::Button, "1:1").is_none().then_some(())
+    });
+    app.press(app.tree().find(Role::Button, "Discard").id);
+    let title = app.tree().find(Role::TextInput, TITLE).id;
+    assert_eq!(
+        app.tree().find(Role::TextInput, TITLE).value(),
+        Some("Interview debrief")
+    );
+    run_sql(&app, "DROP TRIGGER fail_template;");
+    app.set_value(title, "Saved");
+    app.until("the saved title in the list", |tree| {
+        tree.try_find(Role::Button, "Saved").map(|_| ())
+    });
+    assert_eq!(
+        app.tree().find(Role::TextInput, TITLE).value(),
+        Some("Saved")
+    );
+}
+
+#[test]
+fn copy_and_discard_act_only_on_the_template_draft_they_were_shown_for() {
+    const TITLE: &str = "Enter template title";
+    const REFUSE: &str = "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;";
+    const ALLOW: &str = "DROP TRIGGER fail_template;";
+
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    let title = |value: &str| {
+        assert_eq!(app.tree().find(Role::TextInput, TITLE).value(), Some(value));
+    };
+    let set_title = |value: &str| app.set_value(app.tree().find(Role::TextInput, TITLE).id, value);
+    let shown = || {
+        app.until("the failed save", |tree| {
+            let discard = tree.try_find(Role::Button, "Discard")?;
+            (!discard.disabled()).then(|| [tree.find(Role::Button, "Copy").id, discard.id])
+        })
+    };
+    let ignored = |old: [gpui::accesskit::NodeId; 2], value: &str| {
+        app.app
+            .update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("Mine".into())));
+        for button in old {
+            app.press(button);
+            title(value);
+        }
+        let copied = app.app.update(|cx| cx.read_from_clipboard());
+        assert_eq!(copied.unwrap().text().as_deref(), Some("Mine"));
+        assert!(!app.tree().outline().contains("Draft copied to clipboard"));
+    };
+    let saved = |value: &str| {
+        app.until("the saved title in the list", |tree| {
+            let listed = tree.try_find(Role::Button, value).is_some();
+            (listed && tree.try_find(Role::Button, "Discard").is_none()).then_some(())
+        })
+    };
+
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    run_sql(&app, REFUSE);
+    set_title("First");
+    let first = shown();
+    app.focus(app.tree().find(Role::TextInput, TITLE).id);
+    app.keys(&["end"]);
+    app.keys_without_waiting(&["a"]);
+    app.press(first[1]);
+    title("Firsta");
+    app.keys_without_waiting(&["b"]);
+    ignored(first, "Firstab");
+    let newer = shown();
+    ignored(first, "Firstab");
+
+    run_sql(&app, ALLOW);
+    let release = hold_saves(&app);
+    set_title("Retried");
+    let waiting = app.tree().find(Role::Button, "Discard").id;
+    assert!(app.tree().find(Role::Button, "Discard").disabled());
+    app.press(waiting);
+    title("Retried");
+    release();
+    saved("Retried");
+
+    app.press(app.tree().find(Role::Button, "Customer discovery").id);
+    run_sql(&app, REFUSE);
+    set_title("Other");
+    let other = shown();
+    ignored(first, "Other");
+    ignored(newer, "Other");
+    app.press(other[0]);
+    let copied = app.app.update(|cx| cx.read_from_clipboard());
+    assert!(copied.unwrap().text().unwrap().starts_with("Other\n\n"));
+    app.press(other[1]);
+    title("Customer discovery");
+    assert!(!app.tree().outline().contains("Could not save the template"));
+}
+
+#[test]
+fn clicking_discard_again_does_not_press_what_moves_under_it() {
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    resize(&app, 1000., 606.);
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    app.set_value(
+        app.tree().find(Role::TextInput, "Enter template title").id,
+        "Draft",
+    );
+    app.until("the failed save", |tree| {
+        tree.try_find(Role::Button, "Discard").map(|_| ())
+    });
+    app.scroll(-4000.);
+    let sections = || app.tree().root().items(Role::MultilineTextInput).len();
+    let before = sections();
+    let discard = app.tree().find(Role::Button, "Discard").raw().bounds();
+    let discard = center(discard.unwrap());
+    app.click(discard);
+    app.click(discard);
+    assert!(app.tree().try_find(Role::Button, "Discard").is_none());
+    assert_eq!(sections(), before);
+    app.scroll(60.);
+    app.press(app.tree().find(Role::Button, "Add Section").id);
+    app.scroll(-4000.);
+    app.tree().find(
+        Role::MultilineTextInput,
+        &format!("Section {} content", before + 1),
+    );
+}
+
+#[test]
+fn returning_during_a_retry_keeps_the_space_discard_was_in() {
+    const TITLE: &str = "Enter template title";
+
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    resize(&app, 1000., 606.);
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    app.set_value(app.tree().find(Role::TextInput, TITLE).id, "Draft");
+    let discard = app.until("the failed save", |tree| {
+        tree.try_find(Role::Button, "Discard")?.raw().bounds()
+    });
+    run_sql(&app, "DROP TRIGGER fail_template;");
+    let release = hold_saves(&app);
+    app.set_value(app.tree().find(Role::TextInput, TITLE).id, "Retried");
+    app.open(Route::Home);
+    app.open(Route::Templates);
+    release();
+    app.until("the saved title in the list", |tree| {
+        let saved = tree.try_find(Role::Button, "Retried").is_some();
+        (saved && tree.try_find(Role::Button, "Discard").is_none()).then_some(())
+    });
+    app.scroll(-4000.);
+    let sections = || app.tree().root().items(Role::MultilineTextInput).len();
+    let before = sections();
+    app.click(center(discard));
+    assert_eq!(sections(), before);
+}
+
+#[test]
+fn discarding_right_after_returning_keeps_the_section_saved_on_leaving() {
+    const TITLE: &str = "Enter template title";
+
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_title BEFORE UPDATE ON templates WHEN NEW.title = 'Refused'
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    let sections = || app.tree().root().items(Role::MultilineTextInput).len();
+    let before = sections();
+    let release = hold_saves(&app);
+    app.press(app.tree().find(Role::Button, "Add Section").id);
+    app.set_value(app.tree().find(Role::TextInput, TITLE).id, "Refused");
+    app.open(Route::Home);
+    release();
+    app.until("the failed save", |tree| {
+        tree.all()
+            .into_iter()
+            .any(|node| node.label().starts_with("Could not save the template"))
+            .then_some(())
+    });
+    let release = hold_saves(&app);
+    app.open(Route::Templates);
+    app.press(app.tree().find(Role::Button, "Discard").id);
+    app.press(app.tree().find(Role::Button, "Customer discovery").id);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    release();
+    let tree = app.tree();
+    let title = tree.find(Role::TextInput, TITLE);
+    assert_eq!(title.value(), Some("Weekly team sync"));
+    assert_eq!(sections(), before + 1);
+}
+
+#[test]
+fn retrying_from_the_list_keeps_the_space_discard_was_in() {
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    resize(&app, 1000., 606.);
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    let title = app.tree().find(Role::TextInput, "Enter template title").id;
+    app.set_value(title, "Draft");
+    let discard = app.until("the failed save", |tree| {
+        tree.try_find(Role::Button, "Discard")?.raw().bounds()
+    });
+    run_sql(&app, "DROP TRIGGER fail_template;");
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    app.until("the saved draft", |tree| {
+        tree.try_find(Role::Button, "Discard")
+            .is_none()
+            .then_some(())
+    });
+    app.scroll(-4000.);
+    let sections = || app.tree().root().items(Role::MultilineTextInput).len();
+    let before = sections();
+    app.click(center(discard));
+    assert_eq!(sections(), before);
+}
+
+#[test]
+fn picking_a_template_right_after_returning_keeps_the_section_saved_on_leaving() {
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    let sections = || app.tree().root().items(Role::MultilineTextInput).len();
+    let before = sections();
+    let release = hold_saves(&app);
+    app.press(app.tree().find(Role::Button, "Add Section").id);
+    app.open(Route::Home);
+    release();
+    let release = hold_saves(&app);
+    app.open(Route::Templates);
+    assert_eq!(sections(), before + 1);
+    app.press(app.tree().find(Role::Button, "Customer discovery").id);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    release();
+    assert_eq!(sections(), before + 1);
+}
+
+#[test]
+fn picking_a_template_reads_the_list_again_when_that_failed_after_discard() {
+    const TITLE: &str = "Enter template title";
+
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    app.set_value(app.tree().find(Role::TextInput, TITLE).id, "Refused");
+    let discard = app.until("the failed save", |tree| {
+        Some(tree.try_find(Role::Button, "Discard")?.id)
+    });
+    run_sql(
+        &app,
+        "DROP TRIGGER fail_template; ALTER TABLE templates RENAME TO unreadable;",
+    );
+    app.press(discard);
+    app.until("why the list is missing", |tree| {
+        tree.all()
+            .into_iter()
+            .any(|node| node.label().starts_with("Could not load templates"))
+            .then_some(())
+    });
+    assert!(app.tree().try_find(Role::TextInput, TITLE).is_none());
+    run_sql(&app, "ALTER TABLE unreadable RENAME TO templates;");
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    let title = app.until("the template again", |tree| {
+        let field = tree.try_find(Role::TextInput, TITLE)?;
+        field.value().map(str::to_owned)
+    });
+    assert_eq!(title, "Weekly team sync");
+}
+
+#[test]
+fn a_late_add_section_press_does_not_change_the_template_opened_since() {
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    let late = app.tree().find(Role::Button, "Add Section").id;
+    app.press(app.tree().find(Role::Button, "Customer discovery").id);
+    let sections = || app.tree().root().items(Role::MultilineTextInput).len();
+    let before = sections();
+    app.press(late);
+    assert_eq!(sections(), before);
+    app.press(app.tree().find(Role::Button, "Add Section").id);
+    assert_eq!(sections(), before + 1);
+}
+
+#[test]
+fn an_add_section_press_before_a_switch_is_drawn_does_not_change_the_new_template() {
+    use gpui::AppContext as _;
+
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    app.scroll(-4000.);
+    let clicks = ["Customer discovery", "Add Section"].map(|name| {
+        let position = center(app.tree().find(Role::Button, name).raw().bounds().unwrap());
+        [
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position,
+                click_count: 1,
+                ..Default::default()
+            }),
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position,
+                click_count: 1,
+                ..Default::default()
+            }),
+        ]
+    });
+    app.app
+        .update(|cx| {
+            cx.update_window(app.window.into(), |_, window, cx| {
+                for event in clicks.into_iter().flatten() {
+                    window.dispatch_event(event, cx);
+                }
+            })
+        })
+        .unwrap();
+    app.settle();
+    assert_eq!(
+        app.tree()
+            .find(Role::TextInput, "Enter template title")
+            .value(),
+        Some("Customer discovery")
+    );
+    let third = || {
+        app.scroll(-4000.);
+        app.tree()
+            .try_find(Role::MultilineTextInput, "Section 3 content")
+            .is_some()
+    };
+    assert!(!third());
+    app.press(app.tree().find(Role::Button, "Add Section").id);
+    assert!(third());
+}
+
+#[test]
+fn copying_a_failed_template_takes_unfinished_text_and_ignores_an_empty_one() {
+    const TITLE: &str = "Enter template title";
+
+    let app = Harness::start();
+    open_templates_with_pro(&app);
+    let clipboard = || {
+        app.app
+            .update(|cx| cx.read_from_clipboard())
+            .and_then(|item| item.text())
+    };
+    let click = |name: &str| {
+        let bounds = app.tree().find(Role::Button, name).raw().bounds().unwrap();
+        app.click(gpui::point(
+            gpui::px((bounds.x0 + bounds.x1) as f32 / 2.),
+            gpui::px((bounds.y0 + bounds.y1) as f32 / 2.),
+        ));
+    };
+    app.press(app.tree().find(Role::Button, "New template").id);
+    app.until("the new template", |tree| {
+        (tree.try_find(Role::TextInput, TITLE)?.value() == Some("New Template")).then_some(())
+    });
+    run_sql(
+        &app,
+        "CREATE TRIGGER fail_template BEFORE UPDATE ON templates
+         BEGIN SELECT RAISE(ABORT, 'no such column'); END;",
+    );
+    app.app
+        .update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("Mine".into())));
+    app.set_value(app.tree().find(Role::TextInput, TITLE).id, "");
+    app.until("the failed save", |tree| {
+        tree.try_find(Role::Button, "Copy")
+            .filter(|copy| copy.disabled())
+            .map(|_| ())
+    });
+    click("Copy");
+    assert_eq!(clipboard().as_deref(), Some("Mine"));
+    assert!(!app.tree().outline().contains("Draft copied to clipboard"));
+    click("Discard");
+
+    app.press(app.tree().find(Role::Button, "Weekly team sync").id);
+    app.set_value(app.tree().find(Role::TextInput, TITLE).id, "Draft");
+    app.until("the failed save", |tree| {
+        tree.try_find(Role::Button, "Copy").map(|_| ())
+    });
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.compose(Some("초안"));
+    click("Copy");
+    assert!(clipboard().unwrap().contains("초안"));
+    app.press(app.tree().find(Role::Button, "Add tag").id);
+    app.keys(&["n", "e", "w"]);
+    click("Copy");
+    assert!(
+        clipboard()
+            .unwrap()
+            .contains("\n\nEngineering, Product, new\n\n")
+    );
+    app.press(app.tree().find(Role::Button, "Add tag").id);
+    app.keys(&["x"]);
+    click("Discard");
+    assert!(app.tree().try_find(Role::Button, "Discard").is_none());
+}
+
+#[test]
 fn default_models_are_chosen_with_the_keyboard_unless_managed() {
     let app = Harness::start();
     let sql = |statement: &'static str| {
@@ -13511,7 +15325,7 @@ fn a_press_on_a_covered_settings_control_never_reaches_what_covers_it() {
     assert_eq!(open.2, Some(true));
     let advanced = (0..40)
         .find_map(|step| {
-            resize(&app, 500., 700. + step as f32 * 10.);
+            resize(&app, 484., 700. + step as f32 * 10.);
             covered("Advanced", Role::ListBoxOption, None)
         })
         .expect("Advanced behind the open sound menu");
@@ -13530,7 +15344,7 @@ fn a_press_on_a_covered_settings_control_never_reaches_what_covers_it() {
     assert_eq!(open.2, Some(true));
     let base_url = (0..40)
         .find_map(|step| {
-            resize(&app, 910., 500. + step as f32 * 10.);
+            resize(&app, 910. - step as f32 * 10., 600.);
             covered("Base URL", Role::ListBoxOption, None)
         })
         .expect("Base URL behind the open model menu");
@@ -13640,7 +15454,7 @@ fn a_long_member_name_never_pushes_the_role_and_actions_off_the_team_page() {
     let server = tokio.block_on(wiremock::MockServer::start());
     team_settings(&app, &server);
     const ACTIONS: f64 = 64.;
-    for width in [910., 725., 500.] {
+    for width in [910., 725., 709., 500.] {
         resize(&app, width, 900.);
         let tree = app.tree();
         let roles = tree.root().items(Role::ComboBox);
@@ -13933,4 +15747,384 @@ fn leaving_a_note_from_the_processing_dialog_saves_its_half_typed_title() {
 
     assert_eq!(current_route(&app), Route::settings("transcription"));
     assert_eq!(stored_note_title(&app), "Weekly product sync\u{d55c}");
+}
+
+#[test]
+fn changing_a_contact_email_keeps_the_others_while_an_earlier_change_saves() {
+    let app = Harness::start();
+    folder_rows(
+        &app,
+        r#"UPDATE humans SET metadata_json = '{"additionalEmails":["a@x.example","b@x.example","c@x.example"]}' WHERE id = 'h-maya'"#,
+    );
+    app.open(Route::Human("h-maya".into()));
+    let row = |tree: &crate::tree::Tree, email: &str| {
+        let inputs = tree.root().items(Role::TextInput);
+        let input = inputs.iter().find(|input| input.value() == Some(email))?;
+        let field = center(input.raw().bounds().unwrap());
+        tree.root()
+            .items(Role::Button)
+            .iter()
+            .filter(|button| button.label() == "Remove email")
+            .map(|button| center(button.raw().bounds().unwrap()))
+            .find(|remove| (remove.y - field.y).abs() < gpui::px(20.))
+            .map(|remove| (field, remove))
+    };
+    let shown = |email: &str| app.until(email, |tree| row(tree, email));
+    let stored = || {
+        folder_rows(
+            &app,
+            "SELECT json_extract(metadata_json, '$.additionalEmails') AS emails FROM humans WHERE id = 'h-maya'",
+        )[0]["emails"]
+            .clone()
+    };
+
+    let down = |position| {
+        app.pointer([gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        })])
+    };
+    let up = |position| {
+        app.pointer([gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+            button: gpui::MouseButton::Left,
+            position,
+            click_count: 1,
+            ..Default::default()
+        })])
+    };
+
+    let (_, remove_b) = shown("b@x.example");
+    app.click(shown("a@x.example").0);
+    app.key_press("end");
+    app.key_press("shift-home");
+    app.key_press("backspace");
+    down(remove_b);
+    app.until("the rows to move up", |tree| {
+        (row(tree, "c@x.example")?.1.y < remove_b.y + gpui::px(5.)).then_some(())
+    });
+    up(remove_b);
+    assert_eq!(stored(), r#"["b@x.example","c@x.example"]"#);
+
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let waiting = app.runtime.submit(move |_| async move {
+        let _ = held.await;
+        Ok(())
+    });
+    app.press(app.tree().find(Role::Button, "Add email").id);
+    app.keys(&["n", "@", "x", ".", "e", "x"]);
+    let (_, remove_b) = shown("b@x.example");
+    down(remove_b);
+    up(remove_b);
+    release.send(()).unwrap();
+    futures::executor::block_on(waiting.unwrap().receive()).unwrap();
+    assert_eq!(stored(), r#"["c@x.example","n@x.ex"]"#);
+
+    app.double_click(shown("c@x.example").1);
+    assert_eq!(stored(), r#"["n@x.ex"]"#);
+    shown("n@x.ex");
+}
+
+#[test]
+fn contact_emails_that_trade_places_while_saving_are_both_kept() {
+    for (last, kept) in [
+        ("c@x.example", r#"["c@x.example","a@x.example"]"#),
+        ("", r#"["a@x.example"]"#),
+    ] {
+        let app = Harness::start();
+        folder_rows(
+            &app,
+            r#"UPDATE humans SET metadata_json = '{"additionalEmails":["a@x.example","b@x.example"]}' WHERE id = 'h-maya'"#,
+        );
+        app.open(Route::Human("h-maya".into()));
+        let field = |email: &str| {
+            app.until(email, |tree| {
+                let inputs = tree.root().items(Role::TextInput);
+                let input = inputs.iter().find(|input| input.value() == Some(email));
+                input.map(|input| input.id)
+            })
+        };
+        let (first, second) = (field("a@x.example"), field("b@x.example"));
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let waiting = app.runtime.submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        });
+        for (row, email) in [
+            (first, "b@x.example"),
+            (second, "a@x.example"),
+            (first, last),
+        ] {
+            app.focus(row);
+            app.set_value(row, email);
+            app.key_press("enter");
+        }
+        release.send(()).unwrap();
+        futures::executor::block_on(waiting.unwrap().receive()).unwrap();
+        let stored = folder_rows(
+            &app,
+            "SELECT json_extract(metadata_json, '$.additionalEmails') AS emails FROM humans WHERE id = 'h-maya'",
+        );
+        assert_eq!(stored[0]["emails"], kept, "{last}");
+    }
+}
+
+#[test]
+fn a_refused_contact_email_is_saved_again_only_when_asked() {
+    let app = Harness::start();
+    let field = |email: &str| {
+        app.until(email, |tree| {
+            let inputs = tree.root().items(Role::TextInput);
+            let input = inputs.iter().find(|input| input.value() == Some(email));
+            input.map(|input| input.id)
+        })
+    };
+    let stored = || {
+        folder_rows(
+            &app,
+            "SELECT json_extract(metadata_json, '$.additionalEmails') AS emails FROM humans WHERE id = 'h-maya'",
+        )[0]["emails"]
+            .clone()
+    };
+    folder_rows(
+        &app,
+        r#"UPDATE humans SET metadata_json = '{"additionalEmails":["a@x.example","b@x.example"]}' WHERE id = 'h-maya'"#,
+    );
+    app.open(Route::Human("h-maya".into()));
+    let first = field("a@x.example");
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let waiting = app.runtime.submit(move |services| async move {
+        let replaced = r#"UPDATE humans SET metadata_json = '{"additionalEmails":["new@x.example","b@x.example"]}' WHERE id = 'h-maya'"#;
+        services.executor.execute(replaced.into(), vec![]).await.unwrap();
+        let _ = held.await;
+        Ok(())
+    });
+    app.focus(first);
+    app.set_value(first, "c@x.example");
+    app.key_press("enter");
+    release.send(()).unwrap();
+    futures::executor::block_on(waiting.unwrap().receive()).unwrap();
+    field("new@x.example");
+
+    app.focus(field("c@x.example"));
+    app.focus(field("b@x.example"));
+    assert_eq!(stored(), r#"["new@x.example","b@x.example"]"#);
+
+    app.focus(field("c@x.example"));
+    app.key_press("enter");
+    assert_eq!(stored(), r#"["new@x.example","b@x.example","c@x.example"]"#);
+}
+
+#[test]
+fn a_contact_email_edit_refused_as_outdated_stays_on_the_page() {
+    let app = Harness::start();
+    let field = |email: &str| {
+        app.until(email, |tree| {
+            let inputs = tree.root().items(Role::TextInput);
+            let input = inputs.iter().find(|input| input.value() == Some(email));
+            input.map(|input| input.id)
+        })
+    };
+    let stored = || {
+        folder_rows(
+            &app,
+            "SELECT json_extract(metadata_json, '$.additionalEmails') AS emails FROM humans WHERE id = 'h-maya'",
+        )[0]["emails"]
+            .clone()
+    };
+    folder_rows(
+        &app,
+        r#"UPDATE humans SET metadata_json = '{"additionalEmails":["a@x.example","b@x.example"]}' WHERE id = 'h-maya'"#,
+    );
+    app.open(Route::Human("h-maya".into()));
+    app.focus(field("a@x.example"));
+    app.key_press("end");
+    app.keys(&["s"]);
+
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let waiting = app.runtime.submit(move |services| async move {
+        let replaced = r#"UPDATE humans SET metadata_json = '{"additionalEmails":["new@x.example","b@x.example"]}' WHERE id = 'h-maya'"#;
+        services.executor.execute(replaced.into(), vec![]).await.unwrap();
+        let _ = held.await;
+        Ok(())
+    });
+    app.key_press("enter");
+    release.send(()).unwrap();
+    futures::executor::block_on(waiting.unwrap().receive()).unwrap();
+    field("new@x.example");
+    assert_eq!(stored(), r#"["new@x.example","b@x.example"]"#);
+
+    app.focus(field("a@x.examples"));
+    app.key_press("enter");
+    assert_eq!(
+        stored(),
+        r#"["new@x.example","b@x.example","a@x.examples"]"#
+    );
+
+    let hold = |list: &'static str| {
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let waiting = app.runtime.submit(move |services| async move {
+            services
+                .executor
+                .execute(list.into(), vec![])
+                .await
+                .unwrap();
+            let _ = held.await;
+            Ok(())
+        });
+        (release, waiting.unwrap())
+    };
+    app.focus(field("new@x.example"));
+    app.key_press("end");
+    app.keys(&["s"]);
+    let (release, replaced) = hold(
+        r#"UPDATE humans SET metadata_json = '{"additionalEmails":["b@x.example"]}' WHERE id = 'h-maya'"#,
+    );
+    app.key_press("enter");
+    app.focus(field("b@x.example"));
+    app.key_press("end");
+    app.keys(&["s"]);
+    let (finish, restored) = hold(
+        r#"UPDATE humans SET metadata_json = '{"additionalEmails":["b@x.example","new@x.example"]}' WHERE id = 'h-maya'"#,
+    );
+    app.key_press("enter");
+    let refusals = || {
+        let tree = app.tree();
+        let alerts = tree.root().items(Role::Alert);
+        alerts
+            .iter()
+            .filter(|alert| alert.label().contains("record changed"))
+            .count()
+    };
+    let earlier = refusals();
+    release.send(()).unwrap();
+    futures::executor::block_on(replaced.receive()).unwrap();
+    app.until("the second refusal", |_| {
+        (refusals() > earlier).then_some(())
+    });
+    app.focus(field("new@x.examples"));
+    app.key_press("enter");
+    finish.send(()).unwrap();
+    futures::executor::block_on(restored.receive()).unwrap();
+    assert_eq!(
+        stored(),
+        r#"["b@x.examples","new@x.example","new@x.examples"]"#
+    );
+}
+
+#[test]
+fn a_refused_edit_does_not_make_a_note_forget_that_it_stopped_updating() {
+    const STOPPED: &str =
+        "This note stopped updating. Copy all its text to another app before you leave.";
+    let app = Harness::start();
+    run_sql(
+        &app,
+        r#"INSERT INTO sessions (id, title) VALUES ('stopped', 'Stopped');
+         INSERT INTO session_documents (id, session_id, kind, body_format, body, updated_at)
+         VALUES ('stopped', 'stopped', 'note', 'prosemirror_json',
+             '{"type":"doc","content":[{"type":"bulletList","content":[{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Only item"}]}]}]}]}',
+             '2026-01-01T00:00:00.000Z');"#,
+    );
+    app.open(Route::Session(SessionId("stopped".into())));
+    run_sql(
+        &app,
+        "UPDATE session_documents SET updated_at = CAST(x'ff' AS TEXT) WHERE id = 'stopped';",
+    );
+    let stopped = || {
+        app.until("the stopped note", |tree| {
+            tree.try_find(Role::Status, STOPPED).map(|_| ())
+        })
+    };
+    stopped();
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["tab"]);
+    assert!(app.tree().try_find(Role::Status, STOPPED).is_none());
+    app.keys(&["right"]);
+    stopped();
+}
+
+#[test]
+fn slash_commands_leave_another_slash_alone_after_a_merge_or_a_removed_attachment() {
+    const MERGE: &str = "Merge nonoverlapping remote changes";
+    for (target, texts) in [
+        (MERGE, ["See             /", "", "Mine /"]),
+        ("Remove attachment", ["Mine /", "See /code", ""]),
+    ] {
+        let app = Harness::start();
+        if target == MERGE {
+            run_sql(
+                &app,
+                r#"INSERT INTO session_documents (id, session_id, kind, body_format, body, updated_at)
+                   VALUES ('hiring-summary', 's-hiring', 'summary', 'prosemirror_json',
+                     '{"type":"doc","content":[
+                       {"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":"Hiring debrief"}]},
+                       {"type":"paragraph","content":[{"type":"text","text":"See 12345"}]},
+                       {"type":"paragraph"}]}',
+                     '2026-01-01T00:00:01.000Z');
+                   CREATE TRIGGER fail_text BEFORE UPDATE ON session_documents WHEN NEW.body LIKE '%Mine%'
+                   BEGIN SELECT RAISE(ABORT, 'no such column'); END;"#,
+            );
+        } else {
+            run_sql(
+                &app,
+                r#"INSERT INTO session_documents (id, session_id, kind, body_format, body, updated_at)
+                   VALUES ('hiring-summary', 's-hiring', 'summary', 'prosemirror_json',
+                     '{"type":"doc","content":[
+                       {"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":"Hiring debrief"}]},
+                       {"type":"paragraph"},
+                       {"type":"paragraph","content":[{"type":"text","text":"See /code"}]},
+                       {"type":"fileAttachment","attrs":{"attachmentId":"missing","name":"plan.txt"}}]}',
+                     '2026-01-01T00:00:01.000Z');"#,
+            );
+        }
+        app.open(Route::Session(SessionId("s-hiring".into())));
+        app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+        app.keys(&["secondary-home", "down"]);
+        if target == MERGE {
+            app.keys(&["down"]);
+        }
+        app.keys(&["M", "i", "n", "e", "space", "/"]);
+        if target == MERGE {
+            app.until("the draft held back", |tree| {
+                tree.try_find(Role::Button, "Unsaved · Retry save")
+                    .map(|_| ())
+            });
+            run_sql(
+                &app,
+                "UPDATE session_documents
+                 SET body = json_set(body, '$.content[1].content[0].text', 'See             /'),
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = 'hiring-summary';",
+            );
+            app.until("the other version", |tree| {
+                tree.try_find(Role::Button, MERGE).map(|_| ())
+            });
+            run_sql(&app, "DROP TRIGGER fail_text;");
+        }
+        let tree = app.tree();
+        tree.find(Role::ListBox, "Commands");
+        let button = tree.find(Role::Button, target).raw().bounds();
+        app.click(center(button.unwrap()));
+        app.until("the changed note", |tree| {
+            tree.try_find(Role::Button, target).is_none().then_some(())
+        });
+        assert!(app.tree().try_find(Role::ListBox, "Commands").is_none());
+        app.keys(&["enter"]);
+        app.until("the untouched text", |_| {
+            let stored = folder_rows(
+                &app,
+                "SELECT body FROM session_documents WHERE id = 'hiring-summary'",
+            );
+            let body: serde_json::Value =
+                serde_json::from_str(stored[0]["body"].as_str().unwrap()).unwrap();
+            let blocks = &body["content"].as_array().unwrap()[1..];
+            (blocks.len() == texts.len()
+                && blocks.iter().zip(texts).all(|(block, text)| {
+                    block["type"] == "paragraph"
+                        && block["content"][0]["text"].as_str().unwrap_or("") == text
+                }))
+            .then_some(())
+        });
+    }
 }

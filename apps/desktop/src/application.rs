@@ -78,6 +78,7 @@ const NATIVE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 const TITLE_UNSAVED_AT_QUIT: &str =
     "Save or restore the title and finish pending work before quitting.";
 pub(crate) const STARTUP_FAILED_TOAST: &str = "native-startup-failed";
+const PINS_FAILED_TOAST: &str = "pinned-tabs-failed";
 const LOCKED_BEFORE_RECORDING: &str =
     "Anarlog locked before recording started. Press Record again.";
 
@@ -432,7 +433,15 @@ impl ApplicationView {
                         workspace.set_pin_persistence(true);
                     });
                 }
-                Err(error) => this.status(pins::load_error(&error, cx), cx),
+                Err(error) => {
+                    let (message, locale) = pins::load_error(&error, cx);
+                    toasts::show(
+                        toasts::Toast::error(message)
+                            .locale(locale)
+                            .id(PINS_FAILED_TOAST),
+                        cx,
+                    );
+                }
             });
             let _ = this.update(cx, |_, cx| {
                 release_notes::offer_after_update(pins_runtime.clone(), cx)
@@ -1941,11 +1950,8 @@ impl ApplicationView {
                     workspace.open_route(Route::Human(id.0.clone()), false, cx)
                 }),
                 EditorEvent::OpenLink(url) => {
-                    if url.starts_with("https://")
-                        || url.starts_with("http://")
-                        || url.starts_with("mailto:")
-                    {
-                        cx.open_url(url);
+                    if let Some(address) = crate::editor::system_address(url) {
+                        cx.open_url(&address);
                     } else {
                         this.status(
                             crate::i18n::t_resolved(
@@ -2600,6 +2606,7 @@ impl ApplicationView {
         cx.spawn(async move |this, cx| {
             let mut finalized = true;
             let mut draining = false;
+            let mut template_unsaved = false;
             let result: desktop_runtime::Result<()> = async {
                 let mut saved = Vec::new();
                 let summary_cap = cx.background_executor().timer(Duration::from_millis(500));
@@ -2657,7 +2664,9 @@ impl ApplicationView {
                         }
                     });
                 }
+                template_unsaved = saved.iter().all(Result::is_ok);
                 saved.push(pending.await.map_err(|error| cx.update(|cx| workspace.read(cx).pending_quit_error(error, cx))));
+                template_unsaved &= saved.last().is_some_and(Result::is_err);
                 saved.into_iter().collect::<desktop_runtime::Result<()>>()?;
                 if save_title {
                     let titles = this
@@ -2797,6 +2806,11 @@ impl ApplicationView {
                             let _ = window.update(cx, |view, _, cx| {
                                 view.reveal_transcript_conflict(cx);
                             });
+                        }
+                        let templates_open = this.product.is_none()
+                            && this.workspace.read(cx).current_route() == Route::Templates;
+                        if template_unsaved && !templates_open {
+                            this.leave_product_to(Route::Templates, true, cx);
                         }
                     }
                     toasts::dismiss("quit", cx);

@@ -47,7 +47,7 @@ use crate::{
 };
 
 enum EditProblem {
-    Changed(&'static str),
+    Changed,
     NotSaved(ServiceError),
 }
 
@@ -96,6 +96,9 @@ pub struct TranscriptView {
     text_menu: Option<Point<Pixels>>,
     selected: HashSet<String>,
     anchor: Option<String>,
+    row_press: Option<Point<Pixels>>,
+    merge_press: Option<Point<Pixels>>,
+    row_click_sequence: bool,
     order: Vec<String>,
     text_selection: TextSelection,
     word_layouts: HashMap<SharedString, SegmentWords>,
@@ -157,7 +160,7 @@ struct SegmentEditor {
     transcript: Arc<str>,
     key: SegmentKey,
     label: SharedString,
-    is_self: bool,
+    voice: Voice,
     word_ids: Vec<String>,
     source_revision: i64,
     source_words: Vec<crate::meeting::store::SplitSourceWord>,
@@ -329,6 +332,9 @@ impl TranscriptView {
             text_menu: None,
             selected: HashSet::new(),
             anchor: None,
+            row_press: None,
+            merge_press: None,
+            row_click_sequence: false,
             order: Vec::new(),
             text_selection: TextSelection::new().with_separator("\n\n"),
             word_layouts: HashMap::new(),
@@ -488,6 +494,19 @@ impl TranscriptView {
 
     pub fn edit_mode(&self) -> bool {
         self.edit_mode
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_segment_editor(&self) -> bool {
+        !self.editors.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn edit_first_segment(&self, text: &str, cx: &mut App) {
+        let editor = self.editors.values().next().unwrap();
+        editor
+            .input
+            .update(cx, |input, cx| input.set_text(text.into(), cx));
     }
 
     pub fn has_blocking_drafts(&self, cx: &App) -> bool {
@@ -695,7 +714,7 @@ impl TranscriptView {
                 transcript,
                 key: row.key.clone(),
                 label: row.label.clone(),
-                is_self: row.is_self,
+                voice: row.voice,
                 word_ids,
                 source_revision,
                 source_words,
@@ -773,9 +792,7 @@ impl TranscriptView {
             _ => {}
         }
         if editor.source_conflict.is_some() {
-            editor.problem = Some(EditProblem::Changed(
-                "This segment changed elsewhere. Reconcile or discard your draft before saving.",
-            ));
+            editor.problem = Some(EditProblem::Changed);
             cx.notify();
             return want_flush.then(|| {
                 let (tx, rx) = futures::channel::oneshot::channel();
@@ -882,9 +899,7 @@ impl TranscriptView {
             return;
         };
         if editor.source_conflict.is_some() {
-            editor.problem = Some(EditProblem::Changed(
-                "This segment changed elsewhere. Reconcile or reload your draft before splitting.",
-            ));
+            editor.problem = Some(EditProblem::Changed);
             cx.notify();
             return;
         }
@@ -950,7 +965,7 @@ impl TranscriptView {
         editor.word_ids = word_ids;
         editor.key = segment.key.clone();
         editor.label = segment.speaker_label.clone().into();
-        editor.is_self = is_self_segment(segment, Some(&self.self_identity));
+        editor.voice = segment_voice(segment, Some(&self.self_identity));
         editor.source_revision = watch_revision;
         editor.source_words = sources;
         editor.original = segment_editor_text(&segment.words);
@@ -990,7 +1005,7 @@ impl TranscriptView {
                 .filter_map(|word_id| self.word_sources.get(word_id).cloned())
                 .collect();
             let authoritative = segment_editor_text(&segment.words);
-            let is_self = is_self_segment(segment, Some(&self.self_identity));
+            let voice = segment_voice(segment, Some(&self.self_identity));
             if let Some(editor) = self.editors.get_mut(id) {
                 let watch_revision = self
                     .transcript_revisions
@@ -1002,7 +1017,7 @@ impl TranscriptView {
                 }
                 editor.key = segment.key.clone();
                 editor.label = segment.speaker_label.clone().into();
-                editor.is_self = is_self;
+                editor.voice = voice;
                 editor.source_revision = watch_revision;
                 if sources.len() == editor.word_ids.len() {
                     editor.source_words = sources;
@@ -1084,7 +1099,7 @@ impl TranscriptView {
                     editor.source_conflict = None;
                     if let Some(segment) = segments.get(id.as_str()) {
                         editor.label = segment.speaker_label.clone().into();
-                        editor.is_self = is_self_segment(segment, Some(self_identity));
+                        editor.voice = segment_voice(segment, Some(self_identity));
                     }
                     if !keep_for_split && !editor.is_saving() {
                         editor.source_revision = watch_revision;
@@ -1105,7 +1120,7 @@ impl TranscriptView {
                         editor.key = key;
                         if let Some(segment) = segments.get(id.as_str()) {
                             editor.label = segment.speaker_label.clone().into();
-                            editor.is_self = is_self_segment(segment, Some(self_identity));
+                            editor.voice = segment_voice(segment, Some(self_identity));
                         }
                         editor.source_revision = watch_revision;
                         if sources.len() == editor.word_ids.len() {
@@ -1397,25 +1412,43 @@ struct Row {
     transcript: Option<Arc<str>>,
     key: SegmentKey,
     label: SharedString,
-    is_self: bool,
+    voice: Voice,
     start_ms: i64,
     words: Vec<SegmentWord>,
     text: String,
 }
 
-fn is_self_segment(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Voice {
+    Me,
+    Named,
+    Unnamed,
+}
+
+fn segment_voice(
     segment: &RenderedTranscriptSegment,
     self_identity: Option<&SelfIdentity>,
-) -> bool {
-    let Some(self_id) = self_identity.and_then(SelfIdentity::own_id) else {
-        return false;
-    };
-    segment.key.speaker_human_id.as_deref() == Some(self_id)
-        || segment
-            .provisional_speaker
-            .as_ref()
-            .and_then(|speaker| speaker.human_id.as_deref())
-            == Some(self_id)
+) -> Voice {
+    let human_id = segment.key.speaker_human_id.as_deref();
+    let provisional = segment.provisional_speaker.as_ref();
+    let provisional_id = provisional.and_then(|speaker| speaker.human_id.as_deref());
+    if self_identity
+        .and_then(SelfIdentity::own_id)
+        .is_some_and(|own_id| human_id == Some(own_id) || provisional_id == Some(own_id))
+    {
+        Voice::Me
+    } else if human_id.is_none()
+        && provisional_id.is_none()
+        && (provisional.is_none() || speaker::owns_microphone(segment))
+    {
+        Voice::Unnamed
+    } else {
+        Voice::Named
+    }
+}
+
+fn same_voice(one: Voice, other: Voice, microphone: bool) -> bool {
+    one == other || (microphone && one != Voice::Me && other != Voice::Me)
 }
 
 fn row_transcript(
@@ -1446,11 +1479,11 @@ fn merge(
         .iter()
         .flat_map(|segment| segment.words.iter().filter_map(|word| word.id.as_deref()))
         .collect();
-    let mut stored_word_speakers: HashMap<&str, (&SegmentKey, &str, bool, bool)> = HashMap::new();
+    let mut stored_word_speakers: HashMap<&str, (&SegmentKey, &str, Voice, bool)> = HashMap::new();
     let mut owner_rows: HashSet<String> = HashSet::new();
     for segment in stored {
-        let is_self = is_self_segment(segment, self_identity);
-        let owner = is_self || speaker::owns_microphone(segment);
+        let voice = segment_voice(segment, self_identity);
+        let owner = voice == Voice::Me || speaker::owns_microphone(segment);
         if owner {
             owner_rows.insert(segment.id.clone());
         }
@@ -1458,7 +1491,7 @@ fn merge(
             if let Some(id) = word.id.as_deref() {
                 stored_word_speakers.insert(
                     id,
-                    (&segment.key, segment.speaker_label.as_str(), is_self, owner),
+                    (&segment.key, segment.speaker_label.as_str(), voice, owner),
                 );
             }
         }
@@ -1487,7 +1520,7 @@ fn merge(
             transcript,
             key: segment.key.clone(),
             label: segment.speaker_label.clone().into(),
-            is_self: is_self_segment(segment, self_identity),
+            voice: segment_voice(segment, self_identity),
             start_ms: segment.start_ms,
             words,
             text: segment.text.clone(),
@@ -1506,7 +1539,7 @@ fn merge(
                               owner_rows: &HashSet<String>,
                               labeler: &mut SpeakerLabeler,
                               owner: bool|
-         -> (SharedString, bool, bool) {
+         -> (SharedString, Voice, bool) {
             if segment.key.channel == ChannelProfile::DirectMic
                 && segment.key.speaker_human_id.is_none()
                 && owner
@@ -1514,7 +1547,11 @@ fn merge(
             {
                 return (
                     SharedString::from(identity.label().to_owned()),
-                    identity.own_id().is_some(),
+                    if identity.own_id().is_some() {
+                        Voice::Me
+                    } else {
+                        Voice::Unnamed
+                    },
                     true,
                 );
             }
@@ -1522,22 +1559,26 @@ fn merge(
                 && let Some(identity) = self_identity
                 && identity.own_id() == Some(human_id)
             {
-                return (SharedString::from(identity.label().to_owned()), true, true);
+                return (
+                    SharedString::from(identity.label().to_owned()),
+                    Voice::Me,
+                    true,
+                );
             }
             rows.iter()
                 .find(|row| row.key == segment.key && !owner_rows.contains(&row.id))
-                .map(|row| (row.label.clone(), false, false))
+                .map(|row| (row.label.clone(), row.voice, false))
                 .unwrap_or_else(|| {
                     (
                         format!("Speaker {}", labeler.unknown_speaker_number(&segment.key)).into(),
-                        false,
+                        Voice::Unnamed,
                         false,
                     )
                 })
         };
         let transcript = row_transcript(&segment.words, word_transcripts, live_transcript);
         if segment.words.is_empty() {
-            let (label, is_self, owner) = fallback_label(
+            let (label, voice, owner) = fallback_label(
                 &rows,
                 &owner_rows,
                 &mut labeler,
@@ -1551,60 +1592,60 @@ fn merge(
                 transcript,
                 key: segment.key.clone(),
                 label,
-                is_self,
+                voice,
                 start_ms: segment.start_ms,
                 words: Vec::new(),
                 text: segment.text.clone(),
             });
             continue;
         }
-        let mut runs: Vec<(SegmentKey, SharedString, bool, bool, Vec<SegmentWord>)> = Vec::new();
-        let mut cached_fallback: [Option<(SharedString, bool, bool)>; 2] = [None, None];
+        let mut runs: Vec<(SegmentKey, SharedString, Voice, bool, Vec<SegmentWord>)> = Vec::new();
+        let mut cached_fallback: [Option<(SharedString, Voice, bool)>; 2] = [None, None];
         for word in &segment.words {
             let resolved = word
                 .id
                 .as_deref()
                 .and_then(|id| stored_word_speakers.get(id))
-                .map(|(key, label, is_self, owner)| {
+                .map(|(key, label, voice, owner)| {
                     (
                         (*key).clone(),
                         SharedString::from((*label).to_owned()),
-                        *is_self,
+                        *voice,
                         *owner,
                     )
                 });
             let owner = microphone_owner(word.start_ms, word.end_ms);
             let mut fallback = |rows: &[Row], labeler: &mut SpeakerLabeler| {
-                let (label, is_self, run_owner) = cached_fallback[usize::from(owner)]
+                let (label, voice, run_owner) = cached_fallback[usize::from(owner)]
                     .get_or_insert_with(|| fallback_label(rows, &owner_rows, labeler, owner))
                     .clone();
-                (segment.key.clone(), label, is_self, run_owner)
+                (segment.key.clone(), label, voice, run_owner)
             };
-            let (key, label, is_self, run_owner) = match resolved {
+            let (key, label, voice, run_owner) = match resolved {
                 Some(found) => found,
                 None if !word.is_final => runs
                     .last()
                     .filter(|(_, _, _, run_owner, _)| !*run_owner || owner)
-                    .map(|(key, label, is_self, run_owner, _)| {
-                        (key.clone(), label.clone(), *is_self, *run_owner)
+                    .map(|(key, label, voice, run_owner, _)| {
+                        (key.clone(), label.clone(), *voice, *run_owner)
                     })
                     .unwrap_or_else(|| fallback(&rows, &mut labeler)),
                 None => fallback(&rows, &mut labeler),
             };
             match runs.last_mut() {
-                Some((last_key, last_label, last_is_self, last_owner, words))
+                Some((last_key, last_label, last_voice, last_owner, words))
                     if *last_key == key
                         && *last_label == label
-                        && *last_is_self == is_self
-                        && *last_owner == run_owner =>
+                        && *last_owner == run_owner
+                        && same_voice(*last_voice, voice, run_owner) =>
                 {
                     words.push(word.clone());
                 }
-                _ => runs.push((key, label, is_self, run_owner, vec![word.clone()])),
+                _ => runs.push((key, label, voice, run_owner, vec![word.clone()])),
             }
         }
         if runs.len() == 1 {
-            let (key, label, is_self, owner, words) = runs.into_iter().next().unwrap();
+            let (key, label, voice, owner, words) = runs.into_iter().next().unwrap();
             if owner {
                 owner_rows.insert(segment.id.clone());
             }
@@ -1613,13 +1654,13 @@ fn merge(
                 transcript,
                 key,
                 label,
-                is_self,
+                voice,
                 start_ms: segment.start_ms,
                 words,
                 text: segment.text.clone(),
             });
         } else {
-            for (index, (key, label, is_self, owner, words)) in runs.into_iter().enumerate() {
+            for (index, (key, label, voice, owner, words)) in runs.into_iter().enumerate() {
                 let start_ms = words.first().map_or(segment.start_ms, |w| w.start_ms);
                 let text = words
                     .iter()
@@ -1641,7 +1682,7 @@ fn merge(
                     transcript: run_transcript,
                     key,
                     label,
-                    is_self,
+                    voice,
                     start_ms,
                     words,
                     text,
@@ -1660,7 +1701,11 @@ fn merge(
                 if last.key == row.key
                     && last.transcript == row.transcript
                     && last.label == row.label
-                    && last.is_self == row.is_self =>
+                    && same_voice(
+                        last.voice,
+                        row.voice,
+                        owner_rows.contains(&last.id) && owner_rows.contains(&row.id),
+                    ) =>
             {
                 last.words.extend(row.words);
                 last.text.push(' ');
@@ -1958,7 +2003,9 @@ enum TabAction {
 
 fn tab_menu_label(action: TabAction, label: &'static str, cx: &App) -> crate::i18n::LocalizedText {
     match action {
-        TabAction::Copy | TabAction::Retranscribe => crate::i18n::t_resolved(label, cx),
+        TabAction::Copy | TabAction::ResumeListening | TabAction::Retranscribe => {
+            crate::i18n::t_resolved(label, cx)
+        }
         _ => crate::i18n::LocalizedText::english(label),
     }
 }
@@ -2033,6 +2080,36 @@ fn merge_target<'a>(
         .then_some((first, target))
 }
 
+const DOUBLE_CLICK_DISTANCE: Pixels = px(5.);
+
+fn forget_row_press_outside(
+    view: Entity<TranscriptView>,
+    press: fn(&mut TranscriptView) -> &mut Option<Point<Pixels>>,
+) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |button, (), window, cx| {
+            let distance = DOUBLE_CLICK_DISTANCE / crate::zoom::factor(cx);
+            let guarded = button.dilate(distance);
+            view.update(cx, |view, _| {
+                press(view).take_if(|press| !guarded.contains(press));
+            });
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture && !guarded.contains(&event.position) {
+                    view.update(cx, |view, _| {
+                        press(view).take_if(|press| {
+                            let moved = event.position - *press;
+                            moved.x.abs() > distance || moved.y.abs() > distance
+                        });
+                    });
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 impl TranscriptView {
     fn clear_selection(&mut self) {
         self.selected.clear();
@@ -2065,10 +2142,10 @@ impl TranscriptView {
     }
 
     fn row_label(&self, row: &Row, cx: &App) -> SharedString {
-        if row.is_self {
-            speaker::self_display_label(self.self_identity.display_name(), cx).into()
-        } else {
-            row.label.clone()
+        match row.voice {
+            Voice::Me => speaker::self_display_label(self.self_identity.display_name(), cx).into(),
+            Voice::Named => row.label.clone(),
+            Voice::Unnamed => speaker::unnamed_display_label(&row.label, cx).into(),
         }
     }
 
@@ -2206,6 +2283,9 @@ impl TranscriptView {
         let bar = div()
             .id("transcript-selection-bar")
             .occlude()
+            .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| {
+                this.row_click_sequence &= event.click_count > 1;
+            }))
             .flex()
             .items_center()
             .gap_2()
@@ -2260,14 +2340,23 @@ impl TranscriptView {
             )
             .child(
                 action("transcript-selection-merge")
+                    .debug_selector(|| "transcript-selection-merge".into())
                     .child(icon("editor/GitMergeIcon.svg", colors.foreground))
                     .child(crate::i18n::t("Merge", cx))
+                    .child(forget_row_press_outside(cx.entity(), |view| {
+                        &mut view.merge_press
+                    }))
                     .when_else(
                         can_merge,
                         |button| {
                             button
                                 .cursor_pointer()
                                 .hover(move |style| style.bg(colors.accent))
+                                .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                                    if this.merge_press.is_some() || this.row_click_sequence {
+                                        cx.stop_propagation();
+                                    }
+                                }))
                                 .on_click(cx.listener(|this, _, _, cx| this.merge_selected(cx)))
                         },
                         |button| button.opacity(0.5),
@@ -2276,9 +2365,13 @@ impl TranscriptView {
             .when(self.edit_mode && stored, |bar| {
                 bar.child(
                     action("transcript-selection-delete")
+                        .debug_selector(|| "transcript-selection-delete".into())
                         .text_color(colors.alert_foreground)
                         .child(icon("editor/TrashIcon.svg", colors.alert_foreground))
                         .child(crate::i18n::t("Delete", cx))
+                        .child(forget_row_press_outside(cx.entity(), |view| {
+                            &mut view.row_press
+                        }))
                         .when_else(
                             busy,
                             |button| button.opacity(0.5),
@@ -2286,6 +2379,11 @@ impl TranscriptView {
                                 button
                                     .cursor_pointer()
                                     .hover(move |style| style.bg(colors.destructive.opacity(0.1)))
+                                    .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                                        if this.row_press.is_some() || this.row_click_sequence {
+                                            cx.stop_propagation();
+                                        }
+                                    }))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.delete_selected(cx)),
                                     )
@@ -2396,15 +2494,16 @@ impl TranscriptView {
         let mut problems: Vec<_> = self
             .editors
             .values()
-            .filter_map(|editor| match editor.problem.as_ref()? {
-                EditProblem::Changed(message) => editor
-                    .source_conflict
-                    .is_some()
-                    .then(|| crate::i18n::message_resolved(message, cx)),
-                EditProblem::NotSaved(error) => editor.unsaved(cx).then(|| {
-                    let typed = !editor.input.read(cx).buffer.text.trim().is_empty();
-                    crate::i18n::save_error(error, typed, cx)
-                }),
+            .filter_map(|editor| {
+                let error = match editor.problem.as_ref()? {
+                    EditProblem::Changed => editor
+                        .source_conflict
+                        .is_some()
+                        .then_some(&ServiceError::Conflict),
+                    EditProblem::NotSaved(error) => editor.unsaved(cx).then_some(error),
+                }?;
+                let typed = !editor.input.read(cx).buffer.text.trim().is_empty();
+                Some(crate::i18n::save_error(error, typed, cx))
             })
             .collect();
         problems.sort_unstable();
@@ -2720,7 +2819,7 @@ impl Render for TranscriptView {
                             transcript: Some(editor.transcript.clone()),
                             key: editor.key.clone(),
                             label: editor.label.clone(),
-                            is_self: editor.is_self,
+                            voice: editor.voice,
                             start_ms: editor.source_words.first().map_or(0, |word| word.start_ms),
                             words: Vec::new(),
                             text: editor.input.read(cx).buffer.text.clone(),
@@ -3324,7 +3423,11 @@ impl TranscriptView {
                     .child(
                         div()
                             .id(("speaker", index))
-                            .a11y_button(format!("Speaker: {label}"))
+                            .a11y_button(crate::i18n::tf(
+                                "Speaker: {name}",
+                                &[("name", &label)],
+                                cx,
+                            ))
                             .aria_expanded(open)
                             .my(px(-2.))
                             .py(px(2.))
@@ -3660,6 +3763,9 @@ impl TranscriptView {
             modifiers.shift,
         );
         self.anchor = Some(id.to_owned());
+        self.row_press = Some(event.position);
+        self.merge_press = Some(event.position);
+        self.row_click_sequence = true;
         cx.stop_propagation();
         cx.notify();
     }
@@ -3760,6 +3866,10 @@ impl TranscriptView {
         });
     }
 
+    pub(crate) fn menu_open(&self) -> bool {
+        self.tab_menu.is_some() || self.text_menu.is_some()
+    }
+
     pub fn open_tab_menu(
         &mut self,
         position: Point<Pixels>,
@@ -3807,7 +3917,7 @@ impl TranscriptView {
             .any(|segment| !segment.words.is_empty());
         let mut items = vec![(TabAction::Copy, "Copy", !has_words)];
         if inactive {
-            items.push((TabAction::ResumeListening, "Resume listening", false));
+            items.push((TabAction::ResumeListening, "Resume recording", false));
         }
         if self.audio.is_some() && inactive && !transcribing {
             items.push((TabAction::Retranscribe, "Re-transcribe", false));
@@ -4323,7 +4433,7 @@ mod tests {
             transcript: None,
             key,
             label: "Speaker 1".into(),
-            is_self: false,
+            voice: Voice::Unnamed,
             start_ms: 0,
             words: vec![
                 timed("a", "One.", 0, 100),
@@ -4488,7 +4598,7 @@ mod tests {
                 speaker_human_id: None,
             },
             label: SharedString::default(),
-            is_self: false,
+            voice: Voice::Named,
             start_ms: 0,
             words: vec![word(Some(id), "hi", true)],
             text: "hi".into(),
@@ -4613,6 +4723,175 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_double_click_on_a_row_keeps_its_text_when_delete_opens_under_the_pointer(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_directory, runtime, view, cx, id) = editing(cx);
+        let click = |position, click_count, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_event(MouseDownEvent {
+                position,
+                click_count,
+                ..Default::default()
+            });
+            cx.simulate_event(MouseUpEvent {
+                position,
+                click_count,
+                ..Default::default()
+            });
+            settle(cx, &|cx| view.read_with(cx, |view, _| !view.deleting));
+        };
+        let place = |cx: &mut gpui::VisualTestContext| {
+            let row = cx.debug_bounds("transcript-segment-0").unwrap();
+            let delete = cx.debug_bounds("transcript-selection-delete").unwrap();
+            (gpui::point(delete.center().x, row.top() + px(12.)), delete)
+        };
+        cx.simulate_resize(gpui::size(px(640.), px(480.)));
+        settle(cx, &|cx| cx.debug_bounds("transcript-segment-0").is_some());
+        let row = cx.debug_bounds("transcript-segment-0").unwrap();
+        click(row.origin + gpui::point(px(12.), px(12.)), 1, cx);
+        let (blank, delete) = place(cx);
+        cx.simulate_resize(gpui::size(
+            px(640.),
+            px(480.) - (delete.center().y - blank.y),
+        ));
+        settle(cx, &|_| true);
+        let (blank, delete) = place(cx);
+        assert!(delete.contains(&blank));
+        cx.simulate_keystrokes("escape");
+        view.read_with(cx, |view, _| assert!(view.selected.is_empty()));
+
+        click(blank, 1, cx);
+        for (count, moved) in [(2, 0.), (1, 0.), (1, 4.)] {
+            let position = blank + gpui::point(px(moved), px(0.));
+            cx.simulate_mouse_move(position, None, gpui::Modifiers::none());
+            click(position, count, cx);
+            assert!(stored_words(&runtime).contains("Hello"));
+        }
+        view.read_with(cx, |view, _| assert_eq!(view.selected, HashSet::from([id])));
+
+        for (first, moved, second, count) in [
+            (-2., 2., -2., 1),
+            (2., 2., -2., 1),
+            (4., 6., -1., 1),
+            (4., 6., -1., 2),
+            (4., 12., -1., 2),
+        ] {
+            let at = |x| gpui::point(delete.right() + px(x), blank.y);
+            cx.simulate_keystrokes("escape");
+            click(at(first), 1, cx);
+            cx.simulate_mouse_move(at(moved), None, gpui::Modifiers::none());
+            cx.simulate_mouse_move(at(second), None, gpui::Modifiers::none());
+            click(at(second), count, cx);
+            assert!(stored_words(&runtime).contains("Hello"));
+        }
+
+        let outside = delete.origin - gpui::point(px(8.), px(8.));
+        cx.simulate_mouse_move(outside, None, gpui::Modifiers::none());
+        cx.simulate_mouse_move(blank, None, gpui::Modifiers::none());
+        click(blank, 1, cx);
+        assert!(!stored_words(&runtime).contains("Hello"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_shift_double_click_keeps_both_speakers_when_merge_opens_under_the_pointer(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_directory, runtime, view, cx, _) = editing(cx);
+        sql(
+            &runtime,
+            r#"UPDATE transcripts SET content_revision = content_revision + 1,
+              words_json = '[{"id":"a","text":"Hello","start_ms":0,"end_ms":200,"channel":1},
+                {"id":"b","text":"Later","start_ms":2000,"end_ms":2200,"channel":1}]',
+              speaker_hints_json = '[
+                {"id":"a:provider_speaker_index","word_id":"a","type":"provider_speaker_index","value":"{\"channel\":1,\"speaker_index\":0}"},
+                {"id":"b:provider_speaker_index","word_id":"b","type":"provider_speaker_index","value":"{\"channel\":1,\"speaker_index\":1}"}]'"#,
+        );
+        let stored = || {
+            let row = sql(
+                &runtime,
+                "SELECT words_json, speaker_hints_json FROM transcripts WHERE id = 't'",
+            );
+            ["words_json", "speaker_hints_json"].map(|column| {
+                serde_json::from_str::<serde_json::Value>(row[0][column].as_str().unwrap()).unwrap()
+            })
+        };
+        let click = |position, modifiers, cx: &mut gpui::VisualTestContext| {
+            cx.simulate_mouse_move(position, None, modifiers);
+            cx.simulate_click(position, modifiers);
+            settle(cx, &|_| true);
+        };
+        let shift = gpui::Modifiers::shift();
+        let none = gpui::Modifiers::none();
+        cx.simulate_resize(gpui::size(px(640.), px(480.)));
+        settle(cx, &|cx| cx.debug_bounds("transcript-segment-1").is_some());
+        let circle = |row: &'static str, cx: &mut gpui::VisualTestContext| {
+            cx.debug_bounds(row).unwrap().origin + gpui::point(px(12.), px(12.))
+        };
+        let first = circle("transcript-segment-0", cx);
+        click(first, none, cx);
+        let merge = cx.debug_bounds("transcript-selection-merge").unwrap();
+        let second = circle("transcript-segment-1", cx);
+        cx.simulate_resize(gpui::size(
+            px(640.),
+            px(480.) - (merge.center().y - second.y),
+        ));
+        settle(cx, &|_| true);
+        let merge = cx.debug_bounds("transcript-selection-merge").unwrap();
+        let blank = gpui::point(merge.center().x, circle("transcript-segment-1", cx).y);
+        assert!(merge.contains(&blank));
+        click(first, none, cx);
+        view.read_with(cx, |view, _| assert!(view.selected.is_empty()));
+
+        let before = stored();
+        for _ in 0..3 {
+            click(blank, shift, cx);
+            view.read_with(cx, |view, _| assert_eq!(view.selected.len(), 2));
+        }
+        let merge = cx.debug_bounds("transcript-selection-merge").unwrap();
+        for (pressed, moved, second, click_count) in [
+            (-2., 2., -2., 1),
+            (2., 2., -2., 1),
+            (4., 6., -1., 1),
+            (4., 6., -1., 2),
+            (4., 12., -1., 2),
+        ] {
+            let at = |x| gpui::point(merge.right() + px(x), blank.y);
+            cx.simulate_keystrokes("escape");
+            click(first, none, cx);
+            click(first, none, cx);
+            click(at(pressed), shift, cx);
+            cx.simulate_mouse_move(at(moved), None, shift);
+            cx.simulate_event(MouseDownEvent {
+                position: at(second),
+                modifiers: shift,
+                click_count,
+                ..Default::default()
+            });
+            cx.simulate_event(MouseUpEvent {
+                position: at(second),
+                modifiers: shift,
+                click_count,
+                ..Default::default()
+            });
+            settle(cx, &|_| true);
+        }
+        futures::executor::block_on(runtime.submit(|_| async { Ok(()) }).unwrap().receive())
+            .unwrap();
+        assert_eq!(stored(), before);
+
+        cx.simulate_mouse_move(first, None, none);
+        click(blank, none, cx);
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.selected.is_empty())
+        });
+        let after = stored();
+        assert_eq!(after[0], before[0]);
+        assert_ne!(after[1], before[1]);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn an_unsaved_row_keeps_its_warning_until_that_row_saves(cx: &mut gpui::TestAppContext) {
         const TYPED: &str = "What you typed isn't saved yet. Copy it before you close Anarlog.";
         let (_directory, runtime, view, cx, _) = editing(cx);
@@ -4723,6 +5002,55 @@ mod tests {
         save(&rows[0], "One saved", cx);
         assert!(warnings(cx).is_empty());
         assert!(stored_words(&runtime).contains("One"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_draft_changed_or_removed_elsewhere_warns_in_the_app_language(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_directory, runtime, view, cx, id) = editing(cx);
+        cx.update(|_, cx| cx.set_global(crate::i18n::LocaleState::new("ko")));
+        let warning = [
+            "Something was changed or deleted in the meantime. Check it, then try again.",
+            crate::i18n::UNSAVED_TEXT,
+        ]
+        .map(|message| crate::i18n::t_static("ko", message))
+        .join(" ");
+        let expected = [(warning, "ko")];
+        view.update(cx, |view, cx| {
+            let input = view.editors[&id].input.clone();
+            input.update(cx, |input, cx| input.set_text("Hello draft".into(), cx));
+        });
+        for (change, conflict) in [
+            (
+                "UPDATE transcripts SET content_revision = content_revision + 1,
+                 words_json = replace(words_json, 'Hello', 'Welcome')",
+                SourceConflict::Changed,
+            ),
+            (
+                "UPDATE transcripts SET deleted_at = '2026-01-01T00:00:00.000Z'",
+                SourceConflict::Removed,
+            ),
+        ] {
+            sql(&runtime, change);
+            settle(cx, &|cx| {
+                view.read_with(cx, |view, _| {
+                    view.editors[&id].source_conflict == Some(conflict)
+                })
+            });
+            for split in [false, true] {
+                view.update_in(cx, |view, window, cx| {
+                    view.editors.get_mut(&id).unwrap().problem = None;
+                    if split {
+                        view.begin_split(&id, window, cx);
+                    } else {
+                        view.commit(&id, cx);
+                    }
+                    assert_eq!(view.unsaved_problems(cx), expected);
+                });
+            }
+        }
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
@@ -8270,6 +8598,160 @@ mod tests {
         });
         assert_eq!(live_labels, ["You", "Speaker 1"]);
 
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn labels_the_app_wrote_follow_its_language_and_saved_names_do_not(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_directory, runtime, view, cx, _) = editing(cx);
+        view.update(cx, |view, cx| view.set_edit_mode(false, cx));
+        cx.update(|_, cx| cx.set_global(crate::i18n::LocaleState::new("ko")));
+        sql(
+            &runtime,
+            "INSERT INTO humans (id, name) VALUES ('h-one', 'Speaker 1'), ('h-two', '화자 2'), ('h-you', 'You'), ('h-ana', 'Ana Lima')",
+        );
+        sql(
+            &runtime,
+            r#"UPDATE transcripts SET ended_at_ms = 6000, words_json = '[
+              {"id":"w1","text":"Mine.","start_ms":0,"end_ms":200,"channel":0},
+              {"id":"w2","text":"First.","start_ms":1000,"end_ms":1200,"channel":1},
+              {"id":"w3","text":"Second.","start_ms":2000,"end_ms":2200,"channel":1},
+              {"id":"w4","text":"One.","start_ms":3000,"end_ms":3200,"channel":1},
+              {"id":"w5","text":"Two.","start_ms":4000,"end_ms":4200,"channel":1},
+              {"id":"w6","text":"You.","start_ms":5000,"end_ms":5200,"channel":1}
+            ]', speaker_hints_json = '[
+              {"id":"w2:provider_speaker_index","word_id":"w2","type":"provider_speaker_index","value":"{\"channel\":1,\"speaker_index\":0}"},
+              {"id":"w3:provider_speaker_index","word_id":"w3","type":"provider_speaker_index","value":"{\"channel\":1,\"speaker_index\":1}"},
+              {"id":"w4:user_speaker_assignment:segment","word_id":"w4","type":"user_speaker_assignment","value":"{\"human_id\":\"h-one\",\"scope\":\"segment\",\"word_ids\":[\"w4\"]}"},
+              {"id":"w5:user_speaker_assignment:segment","word_id":"w5","type":"user_speaker_assignment","value":"{\"human_id\":\"h-two\",\"scope\":\"segment\",\"word_ids\":[\"w5\"]}"},
+              {"id":"w6:user_speaker_assignment:segment","word_id":"w6","type":"user_speaker_assignment","value":"{\"human_id\":\"h-you\",\"scope\":\"segment\",\"word_ids\":[\"w6\"]}"}
+            ]'"#,
+        );
+        let labels = |view: &TranscriptView, live: Option<&LiveMeeting>, cx: &App| {
+            view.merge_rows(live)
+                .iter()
+                .map(|row| view.row_label(row, cx).to_string())
+                .collect::<Vec<_>>()
+        };
+        let wait_labels = |cx: &mut gpui::VisualTestContext, expected: [&str; 6]| {
+            settle(cx, &|cx| {
+                view.read_with(cx, |view, cx| labels(view, None, cx) == expected)
+            });
+        };
+
+        wait_labels(cx, ["나", "화자 1", "화자 2", "Speaker 1", "화자 2", "You"]);
+        let live_segment = |id: &str, channel, speaker_index, start_ms| {
+            Arc::new(LiveTranscriptSegment {
+                id: id.into(),
+                key: SegmentKey {
+                    channel,
+                    speaker_index,
+                    speaker_human_id: None,
+                },
+                start_ms,
+                end_ms: start_ms + 200,
+                text: "Live.".into(),
+                words: Vec::new(),
+            })
+        };
+        let mut live = LiveMeeting::new(SessionId("s".into()), SessionMode::Active);
+        live.segments = Arc::from([
+            live_segment("mic", ChannelProfile::DirectMic, None, 7000),
+            live_segment("known", ChannelProfile::RemoteParty, Some(1), 8000),
+            live_segment("new", ChannelProfile::RemoteParty, Some(2), 9000),
+        ]);
+        view.read_with(cx, |view, cx| {
+            assert_eq!(
+                labels(view, Some(&live), cx)[6..],
+                ["나", "화자 2", "화자 3"]
+            );
+            assert_eq!(
+                transcript_text(&view.segments),
+                "You: Mine.\n\nSpeaker 1: First.\n\nSpeaker 2: Second.\n\nSpeaker 1: One.\n\n화자 2: Two.\n\nYou: You."
+            );
+        });
+
+        sql(
+            &runtime,
+            r#"UPDATE sessions SET metadata_json = '{"speaker_context":{"intervals":[],"meetings":[{"capture_id":"call","started_at_ms":0,"ended_at_ms":40000,"browser":{"platform":"google_meet","participants":[{"id":"me","name":"Me","is_self":true},{"id":"guest","name":"Speaker 7"}],"rosters":[{"at_ms":0,"participants":[0,1],"count":2}],"last_heard_ms":40000}}]}}' WHERE id = 's'"#,
+        );
+        wait_labels(
+            cx,
+            ["나", "Speaker 7", "Speaker 7", "Speaker 1", "화자 2", "You"],
+        );
+        sql(
+            &runtime,
+            "UPDATE sessions SET metadata_json = '{}' WHERE id = 's'",
+        );
+        wait_labels(cx, ["나", "화자 1", "화자 2", "Speaker 1", "화자 2", "You"]);
+
+        view.update_in(cx, |view, window, cx| {
+            let rows = view.rows(cx);
+            let targets = speakers::Target::for_row(&rows[0], &view.word_transcripts, None);
+            view.open_picker(rows[0].id.clone(), targets, window, cx);
+            let picker = view.picker.as_mut().unwrap();
+            assert!(picker.apply_all);
+            picker.selected = Some(speakers::Choice::Person("h-ana".into()));
+            view.confirm_speaker(cx);
+        });
+        wait_labels(
+            cx,
+            ["Ana Lima", "화자 1", "화자 2", "Speaker 1", "화자 2", "You"],
+        );
+
+        cx.update(|_, cx| cx.set_global(crate::i18n::LocaleState::new("en")));
+        wait_labels(
+            cx,
+            [
+                "Ana Lima",
+                "Speaker 1",
+                "Speaker 2",
+                "Speaker 1",
+                "화자 2",
+                "You",
+            ],
+        );
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_live_turn_stays_whole_when_the_saved_own_contact_has_no_name(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_directory, runtime, view, cx, _) = editing(cx);
+        sql(
+            &runtime,
+            r#"UPDATE transcripts SET metadata_json = '{"self_human_id":"h-gone"}'"#,
+        );
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.segments[0]
+                    .provisional_speaker
+                    .as_ref()
+                    .is_some_and(|speaker| speaker.human_id.as_deref() == Some("h-gone"))
+            })
+        });
+        let mut live = LiveMeeting::new(SessionId("s".into()), SessionMode::Active);
+        live.segments = Arc::from([Arc::new(LiveTranscriptSegment {
+            id: "live".into(),
+            key: SegmentKey {
+                channel: ChannelProfile::DirectMic,
+                speaker_index: None,
+                speaker_human_id: None,
+            },
+            start_ms: 3000,
+            end_ms: 3200,
+            text: "Live.".into(),
+            words: vec![word(Some("n1"), " Live.", true)],
+        })]);
+        view.read_with(cx, |view, _| {
+            let rows = view.merge_rows(Some(&live));
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].words.len(), 3);
+        });
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

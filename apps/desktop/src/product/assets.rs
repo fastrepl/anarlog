@@ -33,6 +33,7 @@ icons!(
     "Download01Icon",
     "ElectricPlugsIcon",
     "ExternalLinkIcon",
+    "HandIcon",
     "Key01Icon",
     "KeyboardIcon",
     "GitMergeIcon",

@@ -18,7 +18,7 @@ use super::{
         ServerConnections,
     },
     data,
-    export::{self, ExportOptions, Format},
+    export::{self, ExportError, ExportOptions, Format},
     storage::PreparedMove,
 };
 
@@ -2721,6 +2721,51 @@ fn text_export_keeps_typed_characters_exactly() {
 }
 
 #[test]
+fn text_export_keeps_image_details_exactly() {
+    let root = tempfile::tempdir().unwrap();
+    let alt = "R&D a_b_c &amp; [x](y) C:\\_t\\&";
+    let src = "https://example.invalid/a_b_(c) d.png?x=1&y=2&amp;z=[_3_]";
+    let title = "Q&A \"a_b_c\"";
+    let image = |attrs: Value| json!({"type":"image","attrs":attrs});
+    let text = |text: &str| json!({"type":"text","text":text});
+    let paragraph = |nodes: Value| json!({"type":"paragraph","content":nodes});
+    let body = |blocks: Value| json!(json!({"type":"doc","content":blocks}).to_string());
+    let full = image(json!({"alt":alt,"src":src,"title":title}));
+    let mut meeting = data::parse("md", "Images", "").unwrap().remove(0);
+    meeting.documents[0]["body_format"] = json!("prosemirror_json");
+    meeting.documents[0]["body"] = body(json!([full]));
+    let mut summary = meeting.documents[0].clone();
+    summary["id"] = json!("summary");
+    summary["kind"] = json!("summary");
+    summary["body"] = body(json!([
+        paragraph(json!([text("See a_b! "), full, text(" now")])),
+        {"type":"blockquote","content":[
+            paragraph(json!([image(json!({"alt":"a_b\nc_d&e","src":src}))]))
+        ]},
+        paragraph(json!([image(json!({"alt":"a_b_c.png","attachmentId":"private-id"}))]))
+    ]));
+    meeting.documents.push(summary);
+
+    let path = root.path().join("images.txt");
+    let options = ExportOptions {
+        format: Format::Text,
+        memo: true,
+        ..Default::default()
+    };
+    export::export(&meeting, &options, &path).unwrap();
+    let output = fs::read_to_string(path).unwrap();
+    let (_, output) = output.split_once("Memo\n----\n").unwrap();
+    let shown = format!("!{alt} ({src} \"{title}\")");
+    let summary = [
+        format!("See a_b! {shown} now"),
+        format!("> !a_b\n> c_d&e ({src})"),
+        "![a_b_c.png]()".into(),
+    ]
+    .join("\n\n");
+    assert_eq!(output, format!("{shown}\n\nSummary\n-------\n{summary}"));
+}
+
+#[test]
 fn exports_show_mentions_by_their_saved_label_only() {
     fn plain(node: &Value) -> String {
         let own = node["text"].as_str().unwrap_or_default().to_owned();
@@ -2993,6 +3038,530 @@ fn exports_keep_a_link_after_a_mention_ending_in_an_exclamation_mark() {
 }
 
 #[test]
+fn markdown_and_pdf_exports_show_text_links_and_images_as_written() {
+    let text = |text: &str| json!({"type":"text","text":text});
+    let marked = |text: &str, mark: Value| json!({"type":"text","text":text,"marks":[mark]});
+    let link = |text: &str, href: &str| marked(text, json!({"type":"link","attrs":{"href":href}}));
+    let bold = |text: &str| marked(text, json!({"type":"bold"}));
+    let italic = |text: &str| marked(text, json!({"type":"italic"}));
+    let paragraph = |nodes: &[Value]| json!({"type":"paragraph","content":nodes});
+    let image = json!({"type":"image","attrs":{
+        "src":"https://example.invalid/a(b_c.png","alt":r"R&D \& [x] _y_","title":"a \"b\" &amp;"
+    }});
+    let url = "https://example.invalid/a_b_c?d=1&e_f=2#g_h";
+    let blocks = [
+        json!({"type":"heading","attrs":{"level":2},"content":[text("R&D #")]}),
+        paragraph(&[text("Read this!"), link("site", url), text(" end")]),
+        paragraph(&[
+            link("a_b [c] *d* <e>", "https://example.invalid/a(b"),
+            text(" and "),
+            link("f", "https://example.invalid/a b\\)\n&copy;"),
+        ]),
+        paragraph(&[
+            link(url, url),
+            text("!"),
+            image.clone(),
+            text(" "),
+            link(
+                "https://example.invalid/회의_1",
+                "https://example.invalid/회의_1",
+            ),
+        ]),
+        paragraph(&[text(
+            r"C:\_t\[x] \\host <c> *a* _b_ [d](e) ![f](g) ~5 ~~h~~ R&D &amp; `q` a_b_c 1\",
+        )]),
+        paragraph(&[text("a"), link(" ", url), text("b")]),
+        paragraph(&[text("---")]),
+        paragraph(&[marked(r"~a \[x] <c>\", json!({"type":"code"})), text("(b)")]),
+        paragraph(&[
+            text("a"),
+            bold("(b)"),
+            text("c "),
+            bold("회의(안)"),
+            text("은"),
+        ]),
+        paragraph(&[bold("(x)"), text("a_b_c"), bold("(y)")]),
+        paragraph(&[bold("a_b"), italic("(c)"), bold("d_e"), text("f")]),
+        image,
+        json!({"type":"bulletList","content":[
+            {"type":"listItem","content":[paragraph(&[text("- a_b & <c>")])]}
+        ]}),
+    ];
+    let typed = [
+        ("See ", "https://example.invalid/a_b?c=1&d=2", "! ~5"),
+        ("(", "https://example.invalid/*a*/_b_(c)#d_e", "), R&D"),
+        ("<", "https://example.invalid/회의_1", ">"),
+        ("[a](", "https://example.invalid/a_b_", ")는"),
+        ("R*D ", "https://example.invalid/a_b?c=", " end"),
+    ];
+    let mut body = blocks.to_vec();
+    let typed_line = |(before, url, after)| paragraph(&[text(&format!("{before}{url}{after}"))]);
+    body.extend(typed.map(typed_line));
+    let line_break = json!({"type":"hardBreak"});
+    body.push(paragraph(&[
+        bold("(b)"),
+        text(url),
+        line_break.clone(),
+        text("next"),
+    ]));
+    body.push(paragraph(&[text("last"), line_break.clone()]));
+    let mention = json!({"type":"mention-@","attrs":{"id":"h","type":"human","label":"Ada_B"}});
+    body.push(paragraph(&[mention, bold(url), italic("next")]));
+    body.push(paragraph(&[bold("a\r\rb")]));
+    let mut meeting = data::parse("md", "Typed", "").unwrap().remove(0);
+    meeting.documents[0]["body_format"] = json!("prosemirror_json");
+    meeting.documents[0]["body"] = json!(json!({"type":"doc","content":body}).to_string());
+
+    for format in [Format::Markdown, Format::Pdf] {
+        let options = ExportOptions {
+            format,
+            memo: true,
+            ..Default::default()
+        };
+        let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
+        let output = input.memo_md.unwrap();
+        let mut slashes = "://";
+        let mut expected = blocks.to_vec();
+        for block in &mut expected {
+            if block["type"] == "image" {
+                *block = paragraph(std::slice::from_ref(block));
+            }
+        }
+        if format == Format::Markdown {
+            expected.extend(typed.map(|(before, url, after)| {
+                paragraph(&[text(before), link(url, url), text(after)])
+            }));
+            expected.push(paragraph(&[
+                bold("(b)"),
+                link(url, url),
+                line_break.clone(),
+                text("next"),
+            ]));
+        } else {
+            slashes = ":";
+            expected.extend(typed.map(typed_line));
+            expected.push(paragraph(&[
+                bold("(b)"),
+                text(url),
+                line_break.clone(),
+                text("next"),
+            ]));
+        }
+        expected.push(paragraph(&[text("last")]));
+        expected.push(paragraph(&[text("Ada_B"), bold(url), italic("next")]));
+        expected.extend([paragraph(&[bold("a")]), paragraph(&[bold("b")])]);
+        let expected = json!(expected).to_string().replace("://", slashes);
+        let expected: Value = serde_json::from_str(&expected).unwrap();
+        let rendered = anlg_tiptap::md_to_tiptap_json(&output.replace("://", slashes)).unwrap();
+        assert_eq!(rendered["content"], expected, "{format:?}: {output}");
+    }
+}
+
+#[test]
+fn exports_with_many_blank_lines_in_formatted_text_do_not_stall() {
+    let text = "a\n\n".repeat(2_000) + "a";
+    let marks = [
+        json!({"type":"bold"}),
+        json!({"type":"link","attrs":{"href":"https://example.invalid/a_b"}}),
+    ];
+    let mut meeting = data::parse("md", "Pasted", "").unwrap().remove(0);
+    meeting.documents[0]["body_format"] = json!("prosemirror_json");
+    meeting.documents[0]["body"] = json!(
+        json!({"type":"doc","content":[
+            {"type":"paragraph","content":[{"type":"text","text":text,"marks":marks}]}
+        ]})
+        .to_string()
+    );
+
+    let (done, outputs) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for format in [Format::Markdown, Format::Pdf] {
+            let options = ExportOptions {
+                format,
+                memo: true,
+                summary: false,
+                ..Default::default()
+            };
+            let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
+            done.send(input.memo_md.unwrap()).unwrap();
+        }
+    });
+    let expected = vec!["**[a](https://example.invalid/a_b)**"; 2_001].join("\n\n");
+    for _ in [Format::Markdown, Format::Pdf] {
+        let output = outputs
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("export finishes within the limit");
+        assert_eq!(output.trim_end(), expected);
+    }
+}
+
+#[test]
+fn exports_limit_repeated_link_addresses_across_the_export() {
+    let url = format!("https://example.invalid/{}", "a".repeat(2_000));
+    let link = json!({"type":"link","attrs":{"href":url}});
+    let text = vec!["b"; 101].join("\n\n");
+    let paragraph =
+        json!({"type":"paragraph","content":[{"type":"text","text":text,"marks":[link]}]});
+    let mut meeting = data::parse("md", "Pasted", "").unwrap().remove(0);
+    meeting.documents[0]["body_format"] = json!("prosemirror_json");
+    meeting.documents[0]["body"] =
+        json!(json!({"type":"doc","content":[paragraph, paragraph]}).to_string());
+
+    for format in [Format::Markdown, Format::Pdf] {
+        let options = ExportOptions {
+            format,
+            memo: true,
+            summary: false,
+            ..Default::default()
+        };
+        let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
+        let output = input.memo_md.unwrap();
+        assert!(output.len() < 300_000);
+        let rendered = anlg_tiptap::md_to_tiptap_json(&output).unwrap();
+        let mut letters = 0;
+        for node in rendered["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|block| block["content"].as_array().unwrap())
+            .filter(|node| node["type"] == "text")
+        {
+            assert_eq!(node["marks"][0]["attrs"]["href"], url);
+            letters += node["text"].as_str().unwrap().matches('b').count();
+        }
+        assert_eq!(letters, 202);
+    }
+}
+
+#[test]
+fn exports_keep_touching_formats_apart_after_the_repeat_limit() {
+    let text = |text: &str, kinds: &[&str], url: &str| {
+        let mut marks: Vec<_> = kinds.iter().map(|kind| json!({"type":kind})).collect();
+        marks.push(json!({"type":"link","attrs":{"href":url}}));
+        json!({"type":"text","text":text,"marks":marks})
+    };
+    let body = |nodes: &[Value]| {
+        json!({"type":"doc","content":[{"type":"paragraph","content":nodes}]}).to_string()
+    };
+    let long = format!("https://example.invalid/{}", "a".repeat(2_000));
+    let nodes = [
+        text("one", &["italic"], "https://example.invalid/1"),
+        text(
+            "two\n\nthree\n\nfour",
+            &["bold", "italic"],
+            "https://example.invalid/2",
+        ),
+        text("five", &["bold"], "https://example.invalid/3"),
+    ];
+    let mut meeting = data::parse("md", "Pasted", "").unwrap().remove(0);
+    let memo = &mut meeting.documents[0];
+    memo["body_format"] = json!("prosemirror_json");
+    memo["body"] = json!(body(&[
+        text(&vec!["b"; 201].join("\n\n"), &[], &long),
+        text(
+            &vec!["b"; 201].join("\n\n"),
+            &[],
+            "https://example.invalid/b"
+        ),
+    ]));
+    let mut summary = memo.clone();
+    summary["id"] = json!("summary");
+    summary["kind"] = json!("summary");
+    summary["body"] = json!(body(&nodes));
+    meeting.documents.push(summary);
+
+    let expected = concat!(
+        "*[one](https://example.invalid/1)*",
+        "***[two](https://example.invalid/2)***\n\n",
+        "***[three  \n&#x20;four](https://example.invalid/2)***",
+        "**[five](https://example.invalid/3)**",
+    );
+    for format in [Format::Markdown, Format::Pdf] {
+        let options = ExportOptions {
+            format,
+            memo: true,
+            ..Default::default()
+        };
+        let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
+        assert!(input.memo_md.unwrap().len() < 300_000);
+        assert_eq!(input.enhanced_md.trim_end(), expected);
+    }
+}
+
+#[test]
+fn exports_keep_a_line_break_in_a_heading_apart_after_the_repeat_limit() {
+    let url = format!("https://example.invalid/{}", "a".repeat(2_000));
+    let link = |text: &str| json!({"type":"text","text":text,"marks":[{"type":"link","attrs":{"href":url}}]});
+    let body = |block: Value| json!(json!({"type":"doc","content":[block]}).to_string());
+    let mut meeting = data::parse("md", "Pasted", "").unwrap().remove(0);
+    let memo = &mut meeting.documents[0];
+    memo["body_format"] = json!("prosemirror_json");
+    let text = vec!["b"; 201].join("\n\n");
+    memo["body"] = body(json!({"type":"paragraph","content":[link(&text)]}));
+    let mut summary = memo.clone();
+    summary["id"] = json!("summary");
+    summary["kind"] = json!("summary");
+    summary["body"] = body(json!({"type":"heading","attrs":{"level":3},"content":[
+        link("one\n\ntwo\n\nthree"), {"type":"hardBreak"}, link("four")
+    ]}));
+    meeting.documents.push(summary);
+
+    for format in [Format::Markdown, Format::Pdf] {
+        let options = ExportOptions {
+            format,
+            memo: true,
+            ..Default::default()
+        };
+        let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
+        let rendered = anlg_tiptap::md_to_tiptap_json(&input.enhanced_md).unwrap();
+        let mut shown = String::new();
+        for node in rendered["content"][0]["content"].as_array().unwrap() {
+            let text = node["text"].as_str().unwrap();
+            assert!(text.trim().is_empty() || node["marks"][0]["attrs"]["href"] == url);
+            shown += text;
+        }
+        let words: Vec<_> = shown.split_whitespace().collect();
+        assert_eq!(words, ["one", "two", "three", "four"], "{format:?}");
+    }
+}
+
+#[test]
+fn exports_keep_links_whose_label_is_only_line_breaks() {
+    let url = "https://example.invalid/icon";
+    let breaks = ["\n", "\r\n", " \n ", "\n\n", "\n  \n"];
+    let blocks: Vec<_> = breaks
+        .iter()
+        .map(|label| {
+            json!({"type":"paragraph","content":[
+                {"type":"text","text":"before"},
+                {"type":"text","text":label,"marks":[{"type":"link","attrs":{"href":url}}]},
+                {"type":"text","text":"after"}
+            ]})
+        })
+        .collect();
+    let mut meeting = data::parse("md", "Pasted", "").unwrap().remove(0);
+    meeting.documents[0]["body_format"] = json!("prosemirror_json");
+    meeting.documents[0]["body"] = json!(json!({"type":"doc","content":blocks}).to_string());
+
+    for format in [Format::Markdown, Format::Pdf] {
+        let options = ExportOptions {
+            format,
+            memo: true,
+            summary: false,
+            ..Default::default()
+        };
+        let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
+        let output = input.memo_md.unwrap();
+        let rendered = anlg_tiptap::md_to_tiptap_json(&output).unwrap();
+        let nodes = rendered["content"].as_array().unwrap().iter();
+        let nodes: Vec<_> = nodes
+            .flat_map(|block| block["content"].as_array().unwrap())
+            .collect();
+        let links = nodes
+            .iter()
+            .filter(|node| node["marks"][0]["attrs"]["href"] == url);
+        assert_eq!(links.count(), breaks.len(), "{format:?}: {output}");
+        let text: String = nodes
+            .iter()
+            .map(|node| node["text"].as_str().unwrap())
+            .collect();
+        assert!(!text.contains(['[', ']']), "{format:?}: {output}");
+    }
+}
+
+#[test]
+fn pdf_lists_stay_together_when_a_link_starts_or_ends_with_a_line_break() {
+    let root = tempfile::tempdir().unwrap();
+    let link = json!([{"type":"link","attrs":{"href":"https://example.invalid/guide"}}]);
+    let export_list = |name: &str, texts: [&str; 3]| {
+        let item = |content: Value, children: Vec<Value>| {
+            let mut blocks = vec![json!({"type":"paragraph","content":content})];
+            if !children.is_empty() {
+                blocks.push(json!({"type":"bulletList","content":children}));
+            }
+            json!({"type":"listItem","content":blocks})
+        };
+        let text = |text: &str| json!([{"type":"text","text":text}]);
+        let linked = json!([
+            {"type":"text","text":texts[0]},
+            {"type":"text","text":texts[1],"marks":link},
+            {"type":"text","text":texts[2]}
+        ]);
+        let nested = vec![
+            item(linked, vec![item(text("child"), vec![])]),
+            item(text("sibling"), vec![]),
+        ];
+        let list = json!({"type":"bulletList","content":[item(text("parent"), nested)]});
+        let mut meeting = data::parse("md", "Pasted", "").unwrap().remove(0);
+        meeting.documents[0]["body_format"] = json!("prosemirror_json");
+        meeting.documents[0]["body"] = json!(json!({"type":"doc","content":[list]}).to_string());
+        let options = ExportOptions {
+            format: Format::Pdf,
+            memo: true,
+            summary: false,
+            ..Default::default()
+        };
+        let path = root.path().join(name);
+        export::export(&meeting, &options, &path).unwrap();
+        fs::read(path).unwrap()
+    };
+
+    for (name, broken, spaced) in [
+        (
+            "start",
+            ["Read the", "\nguide", " first"],
+            ["Read the", " guide", " first"],
+        ),
+        (
+            "end",
+            ["Read the ", "guide\n", "first"],
+            ["Read the ", "guide", " first"],
+        ),
+    ] {
+        let broken = export_list(&format!("{name}-broken.pdf"), broken);
+        let spaced = export_list(&format!("{name}-spaced.pdf"), spaced);
+        assert!(broken == spaced, "line break at the {name} of the link");
+    }
+}
+
+#[test]
+fn markdown_exports_link_typed_addresses_up_to_their_last_emoji_or_bracket() {
+    for (text, url) in [
+        (
+            "See https://example.invalid/🚀 (R&D)",
+            "https://example.invalid/🚀",
+        ),
+        (
+            "See https://example.invalid/👩\u{200d}💻, *soon*",
+            "https://example.invalid/👩\u{200d}💻",
+        ),
+        (
+            "See https://example.invalid/🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} *soon*",
+            "https://example.invalid/🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+        ),
+        (
+            "See https://example.invalid/東京（駅）。 *soon*",
+            "https://example.invalid/東京（駅）",
+        ),
+        (
+            "See https://example.invalid/東京（🚀） *soon*",
+            "https://example.invalid/東京（🚀）",
+        ),
+        (
+            "See www.example.invalid/*️⃣ (R&D)",
+            "http://www.example.invalid/*️⃣",
+        ),
+        (
+            "（https://example.invalid/guide）🎉 *soon*",
+            "https://example.invalid/guide",
+        ),
+        (
+            "„https://example.invalid/guide“🎉 *soon*",
+            "https://example.invalid/guide",
+        ),
+        (
+            "See https://example.invalid/guide!🎉 *soon*",
+            "https://example.invalid/guide",
+        ),
+        (
+            "（https://example.invalid/guide（「）） *soon*",
+            "https://example.invalid/guide",
+        ),
+        ("See https://🚀 *soon*", ""),
+    ] {
+        let mut meeting = data::parse("md", "Typed", "").unwrap().remove(0);
+        meeting.documents[0]["body_format"] = json!("prosemirror_json");
+        meeting.documents[0]["body"] = json!(
+            json!({"type":"doc","content":[
+                {"type":"paragraph","content":[{"type":"text","text":text}]}
+            ]})
+            .to_string()
+        );
+        let options = ExportOptions {
+            format: Format::Markdown,
+            memo: true,
+            summary: false,
+            ..Default::default()
+        };
+        let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
+        let output = input.memo_md.unwrap();
+        let rendered = anlg_tiptap::md_to_tiptap_json(&output).unwrap();
+        let nodes = rendered["content"][0]["content"].as_array().unwrap();
+        let link = nodes
+            .iter()
+            .find_map(|node| node["marks"][0]["attrs"]["href"].as_str());
+        assert_eq!(link.unwrap_or_default(), url, "{output}");
+        let shown: String = nodes
+            .iter()
+            .map(|node| node["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(shown, text, "{output}");
+    }
+}
+
+#[test]
+fn exported_link_text_with_an_address_is_the_same_after_import() {
+    let link = |href: &str| json!([{"type":"link","attrs":{"href":href}}]);
+    for (text, marks, url) in [
+        (
+            "www.example.invalid/a*b",
+            json!([]),
+            "http://www.example.invalid/a*b",
+        ),
+        (
+            "www.example.invalid/a[b]",
+            json!([]),
+            "http://www.example.invalid/a[b]",
+        ),
+        (
+            "www.example.invalid/?a=1&b=2",
+            json!([]),
+            "http://www.example.invalid/?a=1&b=2",
+        ),
+        (
+            "www.example.invalid/a*b",
+            link("http://www.example.invalid/a*b"),
+            "http://www.example.invalid/a*b",
+        ),
+        (
+            "1. page https://example.invalid/a[b]",
+            link("https://example.invalid/c"),
+            "https://example.invalid/c",
+        ),
+    ] {
+        let mut meeting = data::parse("md", "Links", "").unwrap().remove(0);
+        meeting.documents[0]["body_format"] = json!("prosemirror_json");
+        meeting.documents[0]["body"] = json!(
+            json!({"type":"doc","content":[{"type":"paragraph","content":[
+                {"type":"text","text":"See "},
+                {"type":"text","text":text,"marks":marks},
+                {"type":"text","text":" (R&D)"}
+            ]}]})
+            .to_string()
+        );
+        let options = ExportOptions {
+            format: Format::Markdown,
+            memo: true,
+            summary: false,
+            ..Default::default()
+        };
+        let input = export::content(&meeting, &options, &mut Vec::new()).unwrap();
+        let output = input.memo_md.unwrap();
+        let imported = data::parse("md", "Links", &output).unwrap().remove(0);
+        let body: Value =
+            serde_json::from_str(imported.documents[0]["body"].as_str().unwrap()).unwrap();
+        let nodes = body["content"][0]["content"].as_array().unwrap();
+        let shown: String = nodes
+            .iter()
+            .map(|node| node["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(shown, format!("See {text} (R&D)"), "{output}");
+        assert_eq!(nodes[1]["text"], text, "{output}");
+        assert_eq!(nodes[1]["marks"][0]["attrs"]["href"], url, "{output}");
+    }
+}
+
+#[test]
 fn storage_move_checks_containment_tampering_and_rolls_back_pointer() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");
@@ -3026,6 +3595,35 @@ fn storage_move_checks_containment_tampering_and_rolls_back_pointer() {
         PreparedMove::prepare(&source, &root.path().join("cancelled"), &cancel),
         Err(ServiceError::Cancelled)
     ));
+}
+
+#[test]
+fn a_failed_pdf_render_fails_the_export_and_keeps_the_existing_file() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("note.pdf");
+    fs::write(&path, "earlier export").unwrap();
+    let meeting = data::parse("md", "Note", "Plain note").unwrap().remove(0);
+    let options = ExportOptions {
+        memo: true,
+        summary: false,
+        ..Default::default()
+    };
+
+    let unrendered = export::export_with(&meeting, &options, &path, |partial, _| {
+        fs::write(partial, "partial export").unwrap();
+        panic!("synthetic renderer failure")
+    });
+    assert!(matches!(unrendered, Err(ExportError::PdfRendering)));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "earlier export");
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+
+    let disk_full = export::export_with(&meeting, &options, &path, |_, _| {
+        Err(std::io::Error::from(std::io::ErrorKind::StorageFull).into())
+    });
+    assert!(matches!(disk_full, Err(ExportError::Other(_))));
+
+    export::export(&meeting, &options, &path).unwrap();
+    assert!(fs::read(&path).unwrap().starts_with(b"%PDF"));
 }
 
 #[tokio::test]

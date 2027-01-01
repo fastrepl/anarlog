@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "S'ha desat la clau"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Les claus es guarden al clauer del sistema i s'envien directament al proveïdor. Els models d'una clau desada apareixen al selector de models."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "No s'ha trobat cap model."
 
@@ -136,10 +132,6 @@ msgstr "Inicia la sessió amb un pla que ja pagues. Les crides compten per als l
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Pot ser que una part de l'àudio ja s'hagi enviat al teu proveïdor de transcripció, així que l'Anarlog no la tornarà a enviar tret que ho reintentis."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Estén el contingut de les notes a tota l'amplada de la finestra en lloc d'ajustar-lo a l'amplada de la barra «Pregunta el que vulguis»."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1187,6 +1179,15 @@ msgstr "Canvia la foto"
 msgid "Change speaker"
 msgstr "Canvia l'interlocutor"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Interlocutor: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Interlocutor {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Els canvis es queden en aquest dispositiu fins que reprenguis la sincronització."
@@ -1454,10 +1455,6 @@ msgid "Company"
 msgstr "Empresa"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Compara Free, Pro, Team i Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Compara els plans"
 
@@ -1522,10 +1519,6 @@ msgstr "Connecta un CRM a Configuració › Integracions › CRM per enriquir el
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Connecta un CRM per consultar els teus contactes des de l'Anarlog. Les connexions es gestionen amb el teu compte de l'Anarlog."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -1704,6 +1697,10 @@ msgstr "No s'han pogut enviar les notes de la reunió per correu."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "No s'ha pogut exportar. Comprova la ubicació d'exportació a Configuració i torna-ho a provar."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "No s'ha pogut crear el PDF. Tria Markdown i torna-ho a provar."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -2339,10 +2336,6 @@ msgstr "Introdueix la clau de recuperació desada quan no tinguis disponible cap
 msgid "Event notifications"
 msgstr "Notificacions d'esdeveniments"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Cada conversa afegeix un capítol a la teva història."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Cada nota resumida després d'activar aquesta automatització es desa aquí en un fitxer amb el resum i la transcripció en el format seleccionat. L'Anarlog ha d'estar obert."
@@ -2789,10 +2782,6 @@ msgstr "Inclou"
 msgid "Include meeting ID"
 msgstr "Inclou l'ID de la reunió"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Inclou les transcripcions importades. No s'hi inclouen les converses suprimides."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Codi en línia"
@@ -2934,10 +2923,6 @@ msgstr "Conserva els canvis de l'escriptori"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Conserva per sempre"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Mantén les notes al dia automàticament."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3089,10 +3074,6 @@ msgstr "Enumera les tasques pendents."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "S'està escoltant…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Petits passos que val la pena guardar. Col·lecciona'ls al teu ritme."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4279,10 +4260,6 @@ msgstr "rebut"
 msgid "Recent"
 msgstr "Recents"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Entrades recents de CloudSync del registre de l'aplicació."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -5325,6 +5302,17 @@ msgstr "Deixa d'afegir automàticament"
 msgid "Stop listening"
 msgstr "Deixa d'escoltar"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Atura la gravació"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Reprèn la gravació"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Atura la gravació quan acabi la reunió"
@@ -5513,10 +5501,6 @@ msgstr "Agafa la nota millorada amb les decisions i els passos següents."
 msgid "Talk to sales"
 msgstr "Parla amb vendes"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Ensenya als agents de programació quan i com han de fer servir la CLI i l'MCP de l'Anarlog"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Equip"
@@ -5648,10 +5632,6 @@ msgstr "Tiquet"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Zona horària"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Consell: afegeix noms de companys, sigles, argot de l'empresa i termes de producte."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5990,10 +5970,6 @@ msgstr "Fes servir les tasques pendents de la reunió i les tasques del resum."
 msgid "Use the other version"
 msgstr "Fes servir l'altra versió"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Fes servir aquest domini per als enllaços compartits des d'aquest espai de treball."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Fes servir aquest títol"
@@ -6009,14 +5985,6 @@ msgstr "Fes servir la cara, el PIN o la contrasenya del Windows Hello per veure-
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Fes servir el correu de la feina"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "S'utilitza per al dictat i les reunions."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "S'utilitza per als resums i el xat."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6428,10 +6396,6 @@ msgid "Add domain"
 msgstr "Afegeix un domini"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Afegeix cada domini de correu que fa servir l'equip i verifica'l amb un registre TXT de DNS."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Afegeix cada domini de correu que fa servir l'equip i verifica'l amb un registre TXT de DNS. Amb Enterprise, les persones que es registrin amb un correu d'un domini verificat també s'uniran a aquest equip i se'ls aplicarà l'opció Exigeix l'SSO."
 
@@ -6776,10 +6740,6 @@ msgstr "Inactiu perquè la gravació automàtica està desactivada."
 #: src/product/pages.rs
 msgid "Inactive because call detection or recording notifications are off."
 msgstr "Inactiu perquè la detecció de trucades o les notificacions de gravació estan desactivades."
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "S'instal·larà la pròxima vegada que obris l'Anarlog."
 
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
@@ -7524,8 +7484,8 @@ msgstr "{0} minuts abans de l'inici"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "L'Anarlog deixarà d'escoltar d'aquí a {seconds} s."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "L'Anarlog aturarà la gravació d'aquí a {seconds} s."
 
 #: src/meeting/config.rs
 msgid "{0} The audio is saved, so you can transcribe it after the meeting."
@@ -7576,8 +7536,8 @@ msgstr "Una nota d'aquesta carpeta compartida és en un nivell massa profund per
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "No s'ha desat una nota de la qual has sortit; torna-la a obrir per reintentar-ho."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Un participant ha rebutjat la gravació. L'Anarlog ha deixat d'escoltar."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Un participant ha rebutjat la gravació. L'Anarlog ha deixat de gravar."
 
 #. Error or status message shown in Local settings.
 #: src/product/cloud/auth.rs
@@ -8630,8 +8590,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Alguna cosa ha anat malament. Copia el text sense desar i, després, reinicia l'Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Aquesta nota ha deixat d'actualitzar-se. Copia el text sense desar i, després, reinicia l'Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Aquesta nota ha deixat d'actualitzar-se. Copia'n tot el text en una altra aplicació abans de sortir de la nota."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -9036,8 +8996,8 @@ msgid "Enable Screen Recording for Anarlog in System Settings"
 msgstr "Activa la gravació de pantalla per a l'Anarlog a Configuració del Sistema"
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Activa el permís del micròfon a Configuració > Privacitat i dades > Permisos del sistema abans de dictar."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Activa el permís del micròfon a Configuració > Permisos abans de dictar."
 
 #: src/product/account_view.rs
 msgid "End-to-end encryption (E2EE)"
@@ -12005,3 +11965,11 @@ msgstr "Veu comparteix la clau d'OpenRouter d'Intel·ligència només amb openro
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "L'administrador de TI ha desactivat Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Enllaç"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Mostra'n menys"

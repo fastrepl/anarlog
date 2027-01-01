@@ -94,10 +94,6 @@ msgid "Key saved"
 msgstr "Chave salva"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "As chaves ficam no chaveiro do sistema e vão direto para o provedor. Os modelos de uma chave salva aparecem no seletor de modelos."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Nenhum modelo encontrado."
 
@@ -136,10 +132,6 @@ msgstr "Parte do áudio pode já ter sido enviada ao seu provedor de transcriç�
 #: src/meeting/upload.rs
 msgid "Transcription stopped"
 msgstr "A transcrição parou"
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Expande o conteúdo das notas por toda a largura da janela em vez de ajustá-lo à largura da barra \"Pergunte qualquer coisa\"."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1446,10 +1438,6 @@ msgid "Company"
 msgstr "Empresa"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Compare os planos Free, Pro, Team e Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Comparar planos"
 
@@ -1514,10 +1502,6 @@ msgstr "Conecte um CRM em Configurações › Integrações › CRM para enrique
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Conecte um CRM para consultar seus contatos no Anarlog. As conexões são gerenciadas pela sua conta do Anarlog."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -1696,6 +1680,10 @@ msgstr "Não foi possível enviar as notas da reunião por e-mail."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Não foi possível exportar. Confira o local de exportação em Configurações e tente de novo."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Não foi possível criar o PDF. Escolha Markdown e tente de novo."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -2335,10 +2323,6 @@ msgstr "Digite sua chave de recuperação salva quando outro dispositivo aprovad
 msgid "Event notifications"
 msgstr "Notificações de eventos"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Cada conversa faz parte da sua história."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Cada nota resumida depois de ativar esta automação é salva aqui como um único arquivo com o resumo e a transcrição no formato selecionado. O Anarlog precisa estar aberto."
@@ -2797,10 +2781,6 @@ msgstr "Incluir"
 msgid "Include meeting ID"
 msgstr "Incluir ID da reunião"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Inclui transcrições importadas. Conversas excluídas não são contadas."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Código em linha"
@@ -2942,10 +2922,6 @@ msgstr "Manter edições do computador"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Manter para sempre"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Mantenha as notas atualizadas automaticamente."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3101,10 +3077,6 @@ msgstr "Liste os itens de ação."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Ouvindo…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Pequenos passos que vale a pena guardar. Colecione-os no seu ritmo."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4243,10 +4215,6 @@ msgstr "recebida"
 msgid "Recent"
 msgstr "Recentes"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Entradas recentes do CloudSync no registro do app."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -5301,6 +5269,12 @@ msgstr "Parar adição automática"
 msgid "Stop listening"
 msgstr "Parar de ouvir"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Parar de gravar"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Parar a gravação quando a reunião terminar"
@@ -5489,10 +5463,6 @@ msgstr "Usa a nota aprimorada com decisões e pendências."
 msgid "Talk to sales"
 msgstr "Falar com vendas"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Ensine agentes de programação quando e como usar a CLI e o MCP do Anarlog"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Equipe"
@@ -5624,10 +5594,6 @@ msgstr "Ticket"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Fuso horário"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Dica: adicione nomes de colegas, siglas, jargões da empresa e termos de produto."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5954,10 +5920,6 @@ msgstr "Usa os itens de ação e as tarefas do resumo da reunião."
 msgid "Use the other version"
 msgstr "Usar a outra versão"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Use este domínio nos links compartilhados a partir deste espaço de trabalho."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Usar este título"
@@ -5973,14 +5935,6 @@ msgstr "Use o rosto, o PIN ou a senha do Windows Hello para ver."
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Usar e-mail de trabalho"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Usado no ditado e nas reuniões."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Usado nos resumos e no chat."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6392,10 +6346,6 @@ msgid "Add domain"
 msgstr "Adicionar domínio"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Adicione cada domínio de e-mail usado pela sua equipe e verifique-o com um registro TXT de DNS."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Adicione cada domínio de e-mail usado pela sua equipe e verifique-o com um registro TXT de DNS. No Enterprise, novos cadastros em um domínio verificado também entram nesta equipe, e a opção Exigir SSO se aplica a eles."
 
@@ -6741,10 +6691,6 @@ msgstr "Inativo porque a gravação automática está desativada."
 #: src/product/pages.rs
 msgid "Inactive because call detection or recording notifications are off."
 msgstr "Inativo porque a detecção de chamadas ou as notificações de gravação estão desativadas."
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Será instalado na próxima vez que você abrir o Anarlog."
 
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
@@ -7108,7 +7054,7 @@ msgid "Restarting in {0}s"
 msgstr "Reiniciando em {0} s"
 
 #: src/editor/transcript.rs
-msgid "Resume listening"
+msgid "Resume recording"
 msgstr "Retomar gravação"
 
 #: src/chat/tools_view.rs
@@ -7768,8 +7714,8 @@ msgstr "O Anarlog tenta de novo na próxima vez que for aberto, ou você pode de
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "O Anarlog vai parar de ouvir em {seconds} s."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "O Anarlog vai parar de gravar em {seconds} s."
 
 #: src/application.rs
 msgid "Close a note window or finish pending work before opening another."
@@ -7971,8 +7917,8 @@ msgid "show this note's folder"
 msgstr "mostrar a pasta desta nota"
 
 #: src/application/meeting_schedule.rs
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Um participante recusou a gravação. O Anarlog parou de ouvir."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Um participante recusou a gravação. O Anarlog parou de gravar."
 
 #: src/application/recording_reminder.rs
 msgid "Recording check timed out. Click Record to start manually."
@@ -8385,8 +8331,8 @@ msgid "Dictation is unavailable while Anarlog is recording a meeting."
 msgstr "O ditado não está disponível enquanto o Anarlog grava uma reunião."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Ative a permissão do microfone em Configurações > Privacidade e dados > Permissões do sistema antes de ditar."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Ative a permissão do microfone em Configurações > Permissões antes de ditar."
 
 #: src/dictation/mod.rs
 msgid "No speech detected. Please try again."
@@ -13010,10 +12956,6 @@ msgid "Select a note from your local library."
 msgstr "Selecione uma nota da sua biblioteca local."
 
 #: src/workspace/open_note.rs
-msgid "Start listening"
-msgstr "Começar a gravar"
-
-#: src/workspace/open_note.rs
 msgid "{title} copied to clipboard"
 msgstr "Copiado para a área de transferência: {title}"
 
@@ -13254,8 +13196,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Algo deu errado. Copie o texto não salvo e depois reinicie o Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Esta nota parou de ser atualizada. Copie o texto não salvo e depois reinicie o Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Esta nota parou de ser atualizada. Copie todo o texto para outro app antes de sair da nota."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -13392,3 +13334,7 @@ msgstr "Não foi possível salvar as últimas edições desta nota, então ela n
 #: src/workspace/undo_delete.rs
 msgid "Note deleted, but its shared link could not be removed."
 msgstr "A nota foi excluída, mas não foi possível remover o link compartilhado dela."
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Mostrar menos"

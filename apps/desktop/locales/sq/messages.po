@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Çelësi u ruajt"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Çelësat qëndrojnë në depon e çelësave të sistemit dhe shkojnë drejtpërdrejt te ofruesi. Modelet nga një çelës i ruajtur shfaqen te zgjedhësi i modeleve."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Nuk u gjetën modele."
 
@@ -136,10 +132,6 @@ msgstr "Identifikohu me një plan që paguan tashmë. Thirrjet llogariten në ku
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Një pjesë e audios mund t'i jetë dërguar tashmë ofruesit tënd të transkriptimit, prandaj Anarlog nuk do ta dërgojë përsëri, përveç nëse ti provon përsëri."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Zgjeron përmbajtjen e shënimeve në të gjithë gjerësinë e dritares në vend që ta përshtatë me gjerësinë e shiritit \"Pyet çfarë të duash\"."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1187,6 +1179,15 @@ msgstr "Ndrysho foton"
 msgid "Change speaker"
 msgstr "Ndrysho folësin"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Folësi: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Folësi {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Ndryshimet mbeten në këtë pajisje derisa ta vazhdosh sinkronizimin."
@@ -1454,10 +1455,6 @@ msgid "Company"
 msgstr "Kompania"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Krahaso Free, Pro, Team dhe Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Krahaso planet"
 
@@ -1522,10 +1519,6 @@ msgstr "Lidh një CRM te Cilësimet › Integrimet › CRM për të plotësuar k
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Lidh një CRM për të kërkuar kontaktet e tua nga Anarlog. Lidhjet menaxhohen përmes llogarisë sate Anarlog."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -1704,6 +1697,10 @@ msgstr "Shënimet e takimit nuk u dërguan dot me email."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Eksporti dështoi. Kontrollo vendin e eksportit te Cilësimet dhe provo përsëri."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF-ja nuk u krijua dot. Zgjidh Markdown dhe provo përsëri."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -2339,10 +2336,6 @@ msgstr "Shkruaj çelësin e ruajtur të rikuperimit kur nuk ke një pajisje tjet
 msgid "Event notifications"
 msgstr "Njoftimet e ngjarjeve"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Çdo bisedë i shton diçka historisë sate."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Çdo shënim i përmbledhur pas aktivizimit të këtij automatizimi ruhet këtu si një skedar me përmbledhjen dhe transkriptin në formatin e zgjedhur. Anarlog duhet të jetë i hapur."
@@ -2789,10 +2782,6 @@ msgstr "Përfshi"
 msgid "Include meeting ID"
 msgstr "Përfshi ID-në e takimit"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Përfshin transkriptet e importuara. Bisedat e fshira nuk përfshihen."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Kod brenda rreshtit"
@@ -2934,10 +2923,6 @@ msgstr "Mbaj redaktimet e desktopit"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Mbaje përgjithmonë"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Mbaji shënimet të përditësuara automatikisht."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3089,10 +3074,6 @@ msgstr "Listo pikat e veprimit."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Po dëgjohet…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Hapa të vegjël që ia vlen t'i mbash. Mblidhi me ritmin tënd."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4279,10 +4260,6 @@ msgstr "marrë"
 msgid "Recent"
 msgstr "Të fundit"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Shënimet e fundit të CloudSync nga regjistri i aplikacionit."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -5325,6 +5302,17 @@ msgstr "Ndalo shtimin automatik"
 msgid "Stop listening"
 msgstr "Ndalo dëgjimin"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Ndalo regjistrimin"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Vazhdo regjistrimin"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Ndalo regjistrimin kur përfundon takimi"
@@ -5513,10 +5501,6 @@ msgstr "Merr shënimin e përmirësuar me vendimet dhe hapat e mëtejshëm."
 msgid "Talk to sales"
 msgstr "Fol me ekipin e shitjeve"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Mësoju agjentëve të programimit kur dhe si ta përdorin CLI-në dhe MCP-në e Anarlog"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Ekipi"
@@ -5648,10 +5632,6 @@ msgstr "Tiketa"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Zona orare"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Këshillë: Shto emra kolegësh, akronime, zhargon të kompanisë dhe terma produktesh."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5990,10 +5970,6 @@ msgstr "Përdor pikat e veprimit të takimit dhe detyrat nga përmbledhja."
 msgid "Use the other version"
 msgstr "Përdor versionin tjetër"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Përdor këtë domen për lidhjet e ndara nga kjo hapësirë pune."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Përdor këtë titull"
@@ -6009,14 +5985,6 @@ msgstr "Përdor fytyrën, PIN-in ose fjalëkalimin e Windows Hello për ta parë
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Përdor emailin e punës"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Përdoret për diktim dhe takime."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Përdoret për përmbledhje dhe bisedë."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6449,8 +6417,8 @@ msgstr "Një shënim në këtë dosje të ndarë ndodhet shumë thellë në nën
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Një shënim që le nuk u ruajt; rihape për të provuar përsëri."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Një pjesëmarrës e refuzoi regjistrimin. Anarlog ndaloi së dëgjuari."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Një pjesëmarrës e refuzoi regjistrimin. Anarlog ndaloi regjistrimin."
 
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
@@ -6504,10 +6472,6 @@ msgstr "Madhësia reale"
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "Shto domen"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Shto çdo domen emaili që përdor ekipi yt, pastaj verifikoje me një regjistrim DNS TXT."
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
@@ -7619,8 +7583,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Diçka shkoi keq. Kopjo tekstin e paruajtur, pastaj rinise Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Ky shënim nuk po përditësohet më. Kopjo tekstin e paruajtur, pastaj rinise Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Ky shënim nuk po përditësohet më. Kopjo të gjithë tekstin në një aplikacion tjetër para se të dalësh nga shënimi."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -8111,8 +8075,8 @@ msgid "Enable Screen Recording for Anarlog in System Settings"
 msgstr "Aktivizo regjistrimin e ekranit për Anarlog te Cilësimet e sistemit"
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Aktivizo lejen e mikrofonit te Cilësimet > Privatësia > Lejet e sistemit para se të diktosh."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Aktivizo lejen e mikrofonit te Cilësimet > Lejet para se të diktosh."
 
 #: src/product/local/developers_view.rs
 msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
@@ -8863,10 +8827,6 @@ msgstr "Argumente të pavlefshme për mjetin."
 #: src/meeting/model.rs
 msgid "Invalid transcript word; original data preserved."
 msgstr "Fjalë e pavlefshme në transkript; të dhënat origjinale u ruajtën."
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Instalohet herën tjetër që hap Anarlog."
 
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
@@ -11672,8 +11632,8 @@ msgstr "{0} minuta para fillimit"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog do të ndalojë dëgjimin pas {seconds} sek."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog do të ndalojë regjistrimin pas {seconds} sek."
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
 msgid "{agent} was not found on this machine."
@@ -11761,3 +11721,11 @@ msgstr "Zëri e përdor çelësin OpenRouter të Inteligjencës vetëm me openro
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Administratori yt i IT-së e ka çaktivizuar Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Lidhje"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Shfaq më pak"

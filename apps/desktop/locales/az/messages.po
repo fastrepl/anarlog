@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Açar yadda saxlanıldı"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Açarlar sistemin açar anbarında qalır və birbaşa provayderə göndərilir. Yadda saxlanmış açarın modelləri model siyahısında görünür."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Model tapılmadı."
 
@@ -136,10 +132,6 @@ msgstr "Artıq ödədiyiniz planla daxil olun. Sorğular həmin planın limitlə
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Audionun bir hissəsi artıq transkripsiya provayderinizə göndərilmiş ola bilər, buna görə siz yenidən cəhd etməsəniz, Anarlog onu təkrar göndərməyəcək."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Qeydlərin məzmununu “İstədiyinizi soruşun” panelinin eninə uyğunlaşdırmaq əvəzinə pəncərənin bütün eni boyunca yayır."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1179,6 +1171,15 @@ msgstr "Fotonu dəyişin"
 msgid "Change speaker"
 msgstr "Danışanı dəyişin"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Danışan: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Danışan {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Sinxronlaşdırmanı davam etdirənə qədər dəyişikliklər bu cihazda qalır."
@@ -1446,10 +1447,6 @@ msgid "Company"
 msgstr "Şirkət"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Pulsuz, Pro, Komanda və Enterprise planlarını müqayisə edin."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Planları müqayisə edin"
 
@@ -1514,10 +1511,6 @@ msgstr "Kontaktları zənginləşdirmək üçün Parametrlər › İnteqrasiyala
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Kontaktlarınızı Anarlog-dan axtarmaq üçün CRM qoşun. Bağlantılar Anarlog hesabınız vasitəsilə idarə olunur."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -1696,6 +1689,10 @@ msgstr "Görüş qeydlərini e-poçtla göndərmək mümkün olmadı."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "İxrac etmək mümkün olmadı. Parametrlərdə ixrac yerini yoxlayın və yenidən cəhd edin."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDF yaratmaq mümkün olmadı. Markdown seçin və yenidən cəhd edin."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -2331,10 +2328,6 @@ msgstr "Təsdiqlənmiş başqa cihaz əlçatan olmayanda saxladığınız bərpa
 msgid "Event notifications"
 msgstr "Tədbir bildirişləri"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Hər söhbət hekayənizə nəsə əlavə edir."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Bu avtomatlaşdırma aktiv ediləndən sonra xülasəsi hazırlanan hər qeyd seçilmiş formatda, xülasəsi və transkripti ilə bir fayl kimi burada saxlanılır. Anarlog açıq olmalıdır."
@@ -2781,10 +2774,6 @@ msgstr "Daxil ediləcəklər"
 msgid "Include meeting ID"
 msgstr "Görüş ID-si"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "İdxal edilmiş transkriptlər daxildir. Silinmiş söhbətlər nəzərə alınmır."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Sətirdaxili kod"
@@ -2926,10 +2915,6 @@ msgstr "Masaüstü tətbiqdəki dəyişiklikləri saxlayın"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Həmişəlik saxlayın"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Qeydləri avtomatik yeniləyin."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3081,10 +3066,6 @@ msgstr "Görüləcək işləri sadalayın."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Dinlənilir…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Yadda qalmağa dəyər kiçik addımlar. Onları öz sürətinizlə toplayın."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4271,10 +4252,6 @@ msgstr "qəbul edilib"
 msgid "Recent"
 msgstr "Son istifadə edilənlər"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Tətbiq jurnalından son CloudSync yazıları."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -5317,6 +5294,17 @@ msgstr "Avtomatik əlavəni dayandırın"
 msgid "Stop listening"
 msgstr "Səs yazısını dayandırın"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Səs yazısını dayandırın"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Səs yazısını davam etdirin"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Görüş bitəndə səs yazısını dayandırın"
@@ -5505,10 +5493,6 @@ msgstr "Qərarları və sonrakı işləri olan təkmilləşdirilmiş qeydi göt�
 msgid "Talk to sales"
 msgstr "Satış komandası ilə əlaqə saxlayın"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Kod yazan agentlərə Anarlog CLI və MCP-dən nə vaxt və necə istifadə etməyi öyrədin"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Komanda"
@@ -5640,10 +5624,6 @@ msgstr "Tapşırıq"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Saat qurşağı"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Məsləhət: komanda yoldaşlarının adlarını, abreviaturaları, şirkət jarqonunu və məhsul terminlərini əlavə edin."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5982,10 +5962,6 @@ msgstr "Görüşdəki görüləcək işlərdən və xülasədəki tapşırıqlar
 msgid "Use the other version"
 msgstr "Digər versiyadan istifadə edin"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Bu iş sahəsindən paylaşılan keçidlər üçün bu domendən istifadə edin."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Bu başlıqdan istifadə edin"
@@ -6001,14 +5977,6 @@ msgstr "Baxmaq üçün Windows Hello üz tanıma, PIN və ya paroldan istifadə 
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "İş e-poçtundan istifadə edin"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Diktə və görüşlər üçün istifadə olunur."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Xülasələr və çat üçün istifadə olunur."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6838,10 +6806,6 @@ msgid "Domains"
 msgstr "Domenlər"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Komandanızın istifadə etdiyi hər e-poçt domenini əlavə edin, sonra onu DNS TXT qeydi ilə doğrulayın."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Komandanızın istifadə etdiyi hər e-poçt domenini əlavə edin, sonra onu DNS TXT qeydi ilə doğrulayın. Enterprise planında doğrulanmış domendəki e-poçtla yeni qeydiyyatdan keçənlər də bu komandaya qoşulur və “SSO tələb edin” parametri onlara şamil olunur."
 
@@ -7037,10 +7001,6 @@ msgstr "Anarlog-dan çıxın"
 #: src/product/pages.rs
 msgid "Languages"
 msgstr "Dillər"
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "O, Anarlog-u növbəti dəfə açanda quraşdırılacaq."
 
 #: src/product/pages.rs
 msgid "Select sound"
@@ -7277,7 +7237,7 @@ msgstr "Başlamağa {0} dəq"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog {seconds} saniyə sonra səs yazısını dayandıracaq."
 
 #: src/workspace/automations/view.rs
@@ -7633,8 +7593,8 @@ msgid "Anarlog needs an update"
 msgstr "Anarlog yenilənməlidir"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Bu qeydin yenilənməsi dayandı. Yadda saxlanmamış mətni kopyalayın, sonra Anarlog-u yenidən başladın."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Bu qeydin yenilənməsi dayandı. Qeyddən çıxmazdan əvvəl bütün mətnini başqa tətbiqə kopyalayın."
 
 #: src/application/startup.rs
 #: src/main.rs
@@ -7867,8 +7827,8 @@ msgid "The focused field changed. Copy your last dictation from Settings > Dicta
 msgstr "Aktiv sahə dəyişib. Son diktənizi Parametrlər > Diktə bölməsindən kopyalayın."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Diktədən əvvəl Parametrlər > Məxfilik və məlumat > Sistem icazələri bölməsində mikrofon icazəsini aktiv edin."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Diktədən əvvəl Parametrlər > İcazələr bölməsində mikrofon icazəsini aktiv edin."
 
 #: src/dictation/shortcut.rs
 #: src/recording_shortcut.rs
@@ -9670,7 +9630,7 @@ msgstr "Bu təklif köhnəlib. Görüş təklif yaradılandan sonra dəyişib."
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Bağladığınız qeyd yadda saxlanılmayıb; yenidən cəhd etmək üçün onu təkrar açın."
 
-msgid "A participant declined recording. Anarlog stopped listening."
+msgid "A participant declined, so Anarlog stopped recording."
 msgstr "İştirakçı səsinin yazılmasına razılıq vermədi. Anarlog səs yazısını dayandırdı."
 
 msgid "Account refresh: {error}"
@@ -11522,3 +11482,11 @@ msgstr "“Nitq” bölməsi “İntellekt”dəki OpenRouter açarından yalnı
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "İT administratorunuz Google Antigravity-ni söndürüb."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Keçid"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Daha az göstərin"

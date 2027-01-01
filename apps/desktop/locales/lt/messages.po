@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Raktas išsaugotas"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Raktai lieka sistemos raktinėje ir siunčiami tiesiai teikėjui. Išsaugoto rakto modeliai rodomi modelių parinkiklyje."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Modelių nerasta."
 
@@ -136,10 +132,6 @@ msgstr "Prisijunkite su planu, už kurį jau mokate. Užklausos įskaičiuojamos
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Dalis garso galbūt jau išsiųsta jūsų transkribavimo teikėjui, todėl „Anarlog“ jos dar kartą nesiųs, nebent bandysite dar kartą."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Išplečia užrašų turinį per visą lango plotį, užuot derinus jį prie juostos „Klauskite bet ko“ pločio."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1187,6 +1179,15 @@ msgstr "Keisti nuotrauką"
 msgid "Change speaker"
 msgstr "Keisti kalbėtoją"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Kalbėtojas: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Kalbėtojas {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Pakeitimai lieka šiame įrenginyje, kol vėl įjungsite sinchronizavimą."
@@ -1454,10 +1455,6 @@ msgid "Company"
 msgstr "Įmonė"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Palyginkite „Free“, „Pro“, „Team“ ir „Enterprise“."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Palyginti planus"
 
@@ -1522,10 +1519,6 @@ msgstr "Kad papildytumėte kontaktus, prijunkite CRM skiltyje Nustatymai › Int
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Prijunkite CRM, kad galėtumėte ieškoti savo kontaktų iš „Anarlog“. Ryšiai tvarkomi jūsų „Anarlog“ paskyroje."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -1704,6 +1697,10 @@ msgstr "Nepavyko išsiųsti susitikimo užrašų el. paštu."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Nepavyko eksportuoti. Patikrinkite eksportavimo vietą nustatymuose ir bandykite dar kartą."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Nepavyko sukurti PDF. Pasirinkite Markdown ir bandykite dar kartą."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -2339,10 +2336,6 @@ msgstr "Įveskite išsaugotą atkūrimo raktą, jei kitas patvirtintas įrenginy
 msgid "Event notifications"
 msgstr "Įvykių pranešimai"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Kiekvienas pokalbis papildo jūsų istoriją."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Kiekvienas užrašas, kurio santrauka parengiama įjungus šią automatizaciją, čia išsaugomas kaip vienas failas su santrauka ir transkripcija pasirinktu formatu. „Anarlog“ turi būti atidaryta."
@@ -2789,10 +2782,6 @@ msgstr "Įtraukti"
 msgid "Include meeting ID"
 msgstr "Įtraukti susitikimo ID"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Įtrauktos importuotos transkripcijos. Ištrinti pokalbiai neįtraukiami."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Kodas eilutėje"
@@ -2934,10 +2923,6 @@ msgstr "Palikti kompiuterio programos pataisymus"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Laikyti visada"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Automatiškai palaikykite naujausią užrašų versiją."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3089,10 +3074,6 @@ msgstr "Išvardyk atliktinus darbus."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Klausomasi…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Maži žingsniai, kuriuos verta išsaugoti. Rinkite juos savo tempu."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4231,10 +4212,6 @@ msgstr "gauta"
 msgid "Recent"
 msgstr "Naujausi"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Naujausi „CloudSync“ įrašai iš programos žurnalo."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -5277,6 +5254,17 @@ msgstr "Stabdyti automatinį įtraukimą"
 msgid "Stop listening"
 msgstr "Nustoti klausytis"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Sustabdyti įrašymą"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Tęsti įrašymą"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Sustabdyti įrašymą susitikimui pasibaigus"
@@ -5465,10 +5453,6 @@ msgstr "Naudokite patobulintą užrašą su sprendimais ir tolesniais veiksmais.
 msgid "Talk to sales"
 msgstr "Susisiekti su pardavimo komanda"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Mokykite programavimo agentus, kada ir kaip naudoti „Anarlog“ CLI ir MCP"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Komanda"
@@ -5600,10 +5584,6 @@ msgstr "Užduotys"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Laiko juosta"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Patarimas: pridėkite kolegų vardus, akronimus, įmonės žargoną ir produktų terminus."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5942,10 +5922,6 @@ msgstr "Naudokite susitikimo atliktinus darbus ir santraukos užduotis."
 msgid "Use the other version"
 msgstr "Naudoti kitą versiją"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Naudoti šį domeną nuorodoms, bendrinamoms iš šios darbo srities."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Naudoti šį pavadinimą"
@@ -5961,14 +5937,6 @@ msgstr "Norėdami peržiūrėti, naudokite „Windows Hello“ veido atpažinim�
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Naudoti darbo el. paštą"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Naudojama diktuojant ir susitikimuose."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Naudojama santraukoms ir pokalbiams."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6420,7 +6388,7 @@ msgstr "Paleidžiama iš naujo po {0} sek."
 #: src/editor/transcript.rs
 #: src/meeting/floating.rs
 msgid "Recording without a transcript"
-msgstr "Įrašoma be transkripcijos"
+msgstr "Įrašas be transkripcijos"
 
 #: src/application/notifications.rs
 msgid "Recording saved without a transcript"
@@ -6649,8 +6617,8 @@ msgid "The focused field changed. Copy your last dictation from Settings > Dicta
 msgstr "Aktyvus laukas pasikeitė. Nukopijuokite paskutinį diktavimą skiltyje Nustatymai > Diktavimas."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Prieš diktuodami įjunkite mikrofono leidimą skiltyje Nustatymai > Privatumas, duomenys > Sistemos leidimai."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Prieš diktuodami įjunkite mikrofono leidimą skiltyje Nustatymai > Leidimai."
 
 #: src/dictation/overlay.rs
 msgid "Press {key} to finish"
@@ -7977,10 +7945,6 @@ msgid "Domains"
 msgstr "Domenai"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Pridėkite kiekvieną el. pašto domeną, kurį naudoja jūsų komanda, tada patvirtinkite jį DNS TXT įrašu."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Pridėkite kiekvieną el. pašto domeną, kurį naudoja jūsų komanda, tada patvirtinkite jį DNS TXT įrašu. „Enterprise“ plane prie šios komandos taip pat prisijungia nauji naudotojai, užsiregistravę patvirtinto domeno el. paštu, ir jiems taikoma „Reikalauti SSO“."
 
@@ -8500,10 +8464,6 @@ msgid "Languages"
 msgstr "Kalbos"
 
 #: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Jis bus įdiegtas kitą kartą atidarius „Anarlog“."
-
-#: src/product/pages.rs
 msgid "Select sound"
 msgstr "Pasirinkite garsą"
 
@@ -8907,8 +8867,8 @@ msgstr "Likus {0} min. iki pradžios"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "„Anarlog“ nustos klausytis po {seconds} sek."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "„Anarlog“ sustabdys įrašymą po {seconds} sek."
 
 #: src/workspace/automations/view.rs
 msgid "When to generate"
@@ -9173,8 +9133,8 @@ msgstr "Duoti žvaigždutę „GitHub“"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Užrašas, iš kurio išėjote, neišsaugotas; atidarykite jį iš naujo ir bandykite dar kartą."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Vienas dalyvis nesutiko su įrašymu. „Anarlog“ nustojo klausytis."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Vienas dalyvis nesutiko su įrašymu. „Anarlog“ sustabdė įrašymą."
 
 msgid "Account refresh: {error}"
 msgstr "Paskyros atnaujinimas: {error}"
@@ -9283,8 +9243,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Įvyko klaida. Nukopijuokite neišsaugotą tekstą, tada paleiskite „Anarlog“ iš naujo."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Šis užrašas nebeatnaujinamas. Nukopijuokite neišsaugotą tekstą, tada paleiskite „Anarlog“ iš naujo."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Šis užrašas nebeatnaujinamas. Prieš išeidami iš jo, nukopijuokite visą jo tekstą į kitą programą."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -11528,3 +11488,11 @@ msgstr "„Balsas“ naudoja skilties „Intelektas“ „OpenRouter“ raktą t
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Jūsų IT administratorius išjungė „Google Antigravity“."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Nuoroda"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Rodyti mažiau"

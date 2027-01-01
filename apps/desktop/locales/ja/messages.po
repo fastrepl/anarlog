@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "キーを保存済み"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "キーはシステムのキーリングに保存され、プロバイダーに直接送信されます。保存したキーで使えるモデルは、モデル選択に表示されます。"
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "モデルが見つかりません。"
 
@@ -136,10 +132,6 @@ msgstr "すでに契約しているプランでサインインします。利用
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "一部の音声が、ご利用の文字起こしプロバイダーにすでに送信されている可能性があるため、ご自身で再試行しない限り、Anarlogがその音声を再送信することはありません。"
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "ノートの内容を「何でも聞いてください」バーの幅に合わせず、ウインドウの幅いっぱいに表示します。"
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1193,6 +1185,15 @@ msgstr "写真を変更"
 msgid "Change speaker"
 msgstr "話者を変更"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "話者：{name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "話者{number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "同期を再開するまで、変更はこのデバイスに保存されます。"
@@ -1464,10 +1465,6 @@ msgid "Company"
 msgstr "会社"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Free、Pro、Team、Enterpriseの各プランを比較できます。"
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "プランを比較"
 
@@ -1528,10 +1525,6 @@ msgstr "CRMを接続"
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › Integrations › CRM to enrich contacts."
 msgstr "連絡先の情報を補完するには、「設定」›「連携」›「CRM」でCRMを接続してください。"
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "CRMを接続すると、Anarlogから連絡先を検索できます。接続はAnarlogアカウントで管理されます。"
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -1710,6 +1703,10 @@ msgstr "会議ノートをメールで送信できませんでした。"
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "エクスポートできませんでした。「設定」でエクスポート先を確認して、もう一度お試しください。"
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "PDFを作成できませんでした。Markdownを選択して、もう一度お試しください。"
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -2349,10 +2346,6 @@ msgstr "承認済みの別のデバイスが使えない場合は、保存した
 msgid "Event notifications"
 msgstr "予定の通知"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "会話のひとつひとつが、あなたのストーリーになります。"
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "この自動化を有効にした後に要約されたノートは、それぞれ要約と文字起こしを含む1つのファイルとして、選択した形式でここに保存されます。Anarlogを開いておく必要があります。"
@@ -2811,10 +2804,6 @@ msgstr "含める内容"
 msgid "Include meeting ID"
 msgstr "会議IDを含める"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "インポートした文字起こしを含みます。削除した会話は含まれません。"
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "インラインコード"
@@ -2956,10 +2945,6 @@ msgstr "デスクトップの編集内容を保持"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "無期限に保持"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "ノートを自動的に最新の状態に保ちます。"
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3115,10 +3100,6 @@ msgstr "アクションアイテムを一覧にする"
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "聞き取り中…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "残しておきたい小さな一歩。自分のペースで集めましょう。"
 
 #: src/settings/ai/stt/select.tsx
 msgid "Live"
@@ -4273,10 +4254,6 @@ msgstr "受信"
 msgid "Recent"
 msgstr "最近の項目"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "アプリログ内の最近のCloudSyncエントリ。"
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -5331,6 +5308,12 @@ msgstr "自動追加を停止"
 msgid "Stop listening"
 msgstr "聞き取りを停止"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "録音を停止"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "会議終了時に録音を停止"
@@ -5519,10 +5502,6 @@ msgstr "決定事項とフォローアップを含む、AIで強化されたノ�
 msgid "Talk to sales"
 msgstr "営業担当に問い合わせ"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Anarlog CLIとMCPをいつ、どのように使うかをコーディングエージェントに教えます"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "チーム"
@@ -5658,10 +5637,6 @@ msgstr "チケット"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "タイムゾーン"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "ヒント：チームメンバーの名前、略語、社内用語、製品用語を追加しましょう。"
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5992,10 +5967,6 @@ msgstr "会議のアクションアイテムと要約内のタスクを使用し
 msgid "Use the other version"
 msgstr "もう一方のバージョンを使用"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "このワークスペースから共有するリンクにこのドメインを使用します。"
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "このタイトルを使用"
@@ -6011,14 +5982,6 @@ msgstr "表示するには、Windows Helloの顔認証、PIN、またはパス�
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "仕事用メールアドレスを使用"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "音声入力と会議に使用します。"
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "要約とチャットに使用します。"
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6430,8 +6393,8 @@ msgid "A note you left was not saved; reopen it to retry."
 msgstr "前に開いていたノートが保存されませんでした。もう一度開いて再試行してください。"
 
 #: src/meeting/schedule/capture.rs
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "参加者が録音を拒否したため、Anarlogは聞き取りを停止しました。"
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "参加者が録音を拒否したため、Anarlogは録音を停止しました。"
 
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
@@ -6468,10 +6431,6 @@ msgstr "アカウント情報を更新しました。"
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "ドメインを追加"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "チームで使用している各メールドメインを追加し、DNSのTXTレコードで認証してください。"
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
@@ -6587,8 +6546,8 @@ msgid "Anarlog signed out of that ChatGPT sign-in."
 msgstr "AnarlogはそのChatGPTのサインインからサインアウトしました。"
 
 #: src/meeting/schedule/auto_stop.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "{seconds}秒後にAnarlogは聞き取りを停止します。"
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "{seconds}秒後にAnarlogは録音を停止します。"
 
 #: src/workspace/open_note/header.rs
 msgid "and {count} more"
@@ -7561,8 +7520,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "問題が発生しました。保存されていないテキストをコピーしてから、Anarlogを再起動してください。"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "このノートの更新が止まりました。保存されていないテキストをコピーしてから、Anarlogを再起動してください。"
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "このノートの更新が止まりました。ノートを離れる前に、本文をすべて他のアプリにコピーしてください。"
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -8029,8 +7988,8 @@ msgid "Enable Apple Intelligence in System Settings."
 msgstr "「システム設定」でApple Intelligenceを有効にしてください。"
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "音声入力の前に、「設定」>「プライバシーとデータ」>「システムのアクセス許可」でマイクへのアクセスを許可してください。"
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "音声入力の前に、「設定」>「アクセス許可」でマイクへのアクセスを許可してください。"
 
 #: src/platform/permissions.rs
 #: src/product/local/view.rs
@@ -9850,8 +9809,8 @@ msgstr "結果が16 MiBを超えています"
 
 #: src/editor/transcript.rs
 #: src/workspace/open_note.rs
-msgid "Resume listening"
-msgstr "聞き取りを再開"
+msgid "Resume recording"
+msgstr "録音を再開"
 
 #: src/chat/tools_view.rs
 msgid "Reverted"
@@ -11499,3 +11458,7 @@ msgstr "「音声」で「AI」のOpenRouterキーを共用できるのは、接
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT管理者によってGoogle Antigravityがオフにされています。"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "リンク"

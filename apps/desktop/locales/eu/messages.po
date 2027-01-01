@@ -999,6 +999,15 @@ msgstr "Aldatu argazkia"
 msgid "Change speaker"
 msgstr "Aldatu hizlaria"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Hizlaria: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "{number}. hizlaria"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Aldaketak gailu honetan geratuko dira sinkronizazioari berrekin arte."
@@ -1266,10 +1275,6 @@ msgid "Company"
 msgstr "Enpresa"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Alderatu Free, Pro, Team eta Enterprise planak."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Alderatu planak"
 
@@ -1330,10 +1335,6 @@ msgstr "Konektatu CRM bat"
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Konektatu CRM bat zure kontaktuak Anarlogetik bilatzeko. Konexioak zure Anarlog kontuaren bidez kudeatzen dira."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -1512,6 +1513,10 @@ msgstr "Ezin izan dira bileraren oharrak posta elektronikoz bidali."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Ezin izan da esportatu. Egiaztatu esportazioen kokalekua Ezarpenetan eta saiatu berriro."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Ezin izan da PDFa sortu. Aukeratu Markdown eta saiatu berriro."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -2139,10 +2144,6 @@ msgstr "Idatzi gordetako berreskuratze-gakoa onetsitako beste gailurik eskuragar
 msgid "Event notifications"
 msgstr "Gertaeren jakinarazpenak"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Elkarrizketa bakoitzak zerbait gehitzen dio zure istorioari."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Automatizazio hau gaitu ondoren laburtutako ohar bakoitza hemen gordetzen da fitxategi bakar gisa, bere laburpenarekin eta transkripzioarekin, hautatutako formatuan. Anarlogek irekita egon behar du."
@@ -2589,10 +2590,6 @@ msgstr "Sartu"
 msgid "Include meeting ID"
 msgstr "Sartu bileraren IDa"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Inportatutako transkripzioak barne. Ezabatutako elkarrizketak ez dira kontuan hartzen."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Lerro barruko kodea"
@@ -2732,10 +2729,6 @@ msgid "Keep forever"
 msgstr "Gorde betiko"
 
 #: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Eduki oharrak automatikoki egunean."
-
-#: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
 msgstr "Eduki oharrak enkriptatuta eta sinkronizatuta zure gailu guztietan."
 
@@ -2863,10 +2856,6 @@ msgstr "Zerrendatu egitekoak."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Entzuten…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Gordetzea merezi duten urrats txikiak. Bildu zure erritmoan."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4004,10 +3993,6 @@ msgstr "jasota"
 msgid "Recent"
 msgstr "Azkenak"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "CloudSyncen azken sarrerak aplikazioaren erregistroan."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -4998,6 +4983,17 @@ msgstr "Utzi automatikoki gehitzeari"
 msgid "Stop listening"
 msgstr "Utzi entzuteari"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Utzi grabatzeari"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Jarraitu grabatzen"
+
 #: src/chat/components/input/index.tsx
 msgid "Stop response"
 msgstr "Gelditu erantzuna"
@@ -5170,10 +5166,6 @@ msgstr "Hartu ohar hobetua, erabakiekin eta jarraipenekin."
 msgid "Talk to sales"
 msgstr "Hitz egin salmenta-taldearekin"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Irakatsi programazio-agenteei noiz eta nola erabili Anarlogen CLIa eta MCPa"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Taldea"
@@ -5305,10 +5297,6 @@ msgstr "Tiketa"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Ordu-eremua"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Aholkua: gehitu taldekideen izenak, siglak, enpresako jerga eta produktuen terminoak."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5638,10 +5626,6 @@ msgstr "Erabili bileraren egitekoak eta laburpeneko zereginak."
 #: src/session/components/note-conflict-banner.tsx
 msgid "Use the other version"
 msgstr "Erabili beste bertsioa"
-
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Erabili domeinu hau lan-eremu honetatik partekatutako esteketan."
 
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
@@ -5994,8 +5978,8 @@ msgstr "Txikiagotu"
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Itxi duzun ohar bat ez da gorde; ireki berriro berriz saiatzeko."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Parte-hartzaile batek ez du grabazioa onartu. Anarlogek entzuteari utzi dio."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Parte-hartzaile batek ez du grabazioa onartu. Anarlogek grabatzeari utzi dio."
 
 msgid "Account refresh: {error}"
 msgstr "Kontua freskatzea: {error}"
@@ -6104,8 +6088,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Zerbait gaizki joan da. Kopiatu gorde gabeko testua eta, ondoren, berrabiarazi Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Ohar hau ez da gehiago eguneratzen. Kopiatu gorde gabeko testua eta, ondoren, berrabiarazi Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Ohar hau ez da gehiago eguneratzen. Kopiatu testu osoa beste aplikazio batean oharretik irten aurretik."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -6915,8 +6899,8 @@ msgid "The focused field changed. Copy your last dictation from Settings > Dicta
 msgstr "Fokua zuen eremua aldatu egin da. Kopiatu azken diktaketa hemendik: Ezarpenak > Diktaketa."
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Diktatu aurretik, gaitu mikrofonoaren baimena hemen: Ezarpenak > Pribatutasuna > Sistemaren baimenak."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Diktatu aurretik, gaitu mikrofonoaren baimena hemen: Ezarpenak > Baimenak."
 
 #: src/dictation/overlay.rs
 msgid "Press {key} to finish"
@@ -8431,10 +8415,6 @@ msgid "Domains"
 msgstr "Domeinuak"
 
 #: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Gehitu zure taldeak erabiltzen duen posta-domeinu bakoitza, eta egiaztatu DNS TXT erregistro batekin."
-
-#: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
 msgstr "Gehitu zure taldeak erabiltzen duen posta-domeinu bakoitza, eta egiaztatu DNS TXT erregistro batekin. Enterprise planean, egiaztatutako domeinu batekin izena ematen duten erabiltzaile berriak ere talde honetan sartzen dira, eta Eskatu SSOa haiei aplikatzen zaie."
 
@@ -8883,14 +8863,6 @@ msgid "Todo"
 msgstr "Egitekoak"
 
 #: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Diktaketarako eta bileretarako erabiltzen da."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Laburpenetarako eta txaterako erabiltzen da."
-
-#: src/product/navigation.rs
 msgid "Voice"
 msgstr "Ahotsa"
 
@@ -9025,10 +8997,6 @@ msgstr "Hizkuntzak"
 #: src/product/pages.rs
 msgid "Other languages in your meetings"
 msgstr "Zure bileretako beste hizkuntzak"
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Anarlog irekitzen duzun hurrengoan instalatzen da."
 
 #: src/product/pages.rs
 msgid "Allow notifications"
@@ -9423,10 +9391,6 @@ msgid "API keys"
 msgstr "API gakoak"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Gakoak sistemaren giltzatakoan geratzen dira eta zuzenean hornitzailearengana bidaltzen dira. Gordetako gako baten ereduak eredu-hautatzailean agertzen dira."
-
-#: src/product/providers.rs
 msgid "Subscriptions"
 msgstr "Harpidetzak"
 
@@ -9441,10 +9405,6 @@ msgstr "Hasi saioa jada ordaintzen duzun plan batekin. Eskaerak plan horren muge
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Baliteke audioaren zati bat dagoeneko zure transkripzio-hornitzaileari bidali izana; beraz, Anarlogek ez du berriro bidaliko, zu berriro saiatu ezean."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Oharren edukia leihoaren zabalera osora hedatzen du, «Galdetu nahi duzuna» barraren zabalerara egokitu beharrean."
 
 #: src/product/settings.rs
 msgid "This device preference also has a synced row. Resolve its ownership before saving."
@@ -9644,7 +9604,7 @@ msgstr "{0} minutu lehenago"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlogek {seconds} s barru utziko dio grabatzeari."
 
 #: src/workspace/automations/view.rs
@@ -11355,3 +11315,11 @@ msgstr "Ahotsak helbide hauekin soilik partekatzen du Adimenako OpenRouter gakoa
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Zure IT administratzaileak Google Antigravity desgaitu du."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Esteka"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Erakutsi gutxiago"

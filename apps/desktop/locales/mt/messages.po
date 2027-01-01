@@ -98,10 +98,6 @@ msgid "Key saved"
 msgstr "Iċ-ċavetta ġiet issejvjata"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Iċ-ċwievet jibqgħu fil-keyring tas-sistema u jmorru direttament għand il-fornitur. Il-mudelli minn ċavetta ssejvjata jidhru fl-għażla tal-mudelli."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Ma nstabux mudelli."
 
@@ -136,10 +132,6 @@ msgstr "Idħol bi pjan li diġà tħallas għalih. It-talbiet jgħoddu mal-limit
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "Jista' jkun li parti mill-awdjo diġà ntbagħtet lill-fornitur tat-traskrizzjoni tiegħek, għalhekk Anarlog mhux se jerġa' jibgħatha sakemm ma terġax tipprova int."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Iwessa' l-kontenut tan-noti mal-wisa' kollu tat-tieqa minflok ma jimxi mal-wisa' tal-istrixxa \"Staqsi li trid\"."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1179,6 +1171,15 @@ msgstr "Ibdel ir-ritratt"
 msgid "Change speaker"
 msgstr "Ibdel il-kelliem"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Kelliem: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Kelliem {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "It-tibdiliet jibqgħu fuq dan l-apparat sakemm tkompli s-sinkronizzazzjoni."
@@ -1446,10 +1447,6 @@ msgid "Company"
 msgstr "Kumpanija"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Qabbel Free, Pro, Team u Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Qabbel il-pjanijiet"
 
@@ -1514,10 +1511,6 @@ msgstr "Ikkonnettja CRM f'Issettjar › Integrazzjonijiet › CRM biex tarrikkix
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Ikkonnettja CRM biex tfittex il-kuntatti tiegħek minn Anarlog. Il-konnessjonijiet jiġu mmaniġġjati permezz tal-kont tiegħek ta' Anarlog."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -1696,6 +1689,10 @@ msgstr "In-noti tal-laqgħa ma setgħux jintbagħtu bl-email."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "L-esportazzjoni falliet. Iċċekkja l-post tal-esportazzjoni fl-Issettjar u erġa' pprova."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Il-PDF ma setax jinħoloq. Agħżel Markdown u erġa' pprova."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -2331,10 +2328,6 @@ msgstr "Daħħal iċ-ċavetta tal-irkupru ssejvjata tiegħek meta apparat approv
 msgid "Event notifications"
 msgstr "Notifiki tal-avvenimenti"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Kull konversazzjoni żżid mal-istorja tiegħek."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Kull nota li tiġi ssommarizzata wara li tattiva din l-awtomatizzazzjoni tiġi ssejvjata hawn bħala fajl wieħed bis-sommarju u t-traskrizzjoni tagħha fil-format magħżul. Anarlog irid ikun miftuħ."
@@ -2781,10 +2774,6 @@ msgstr "Inkludi"
 msgid "Include meeting ID"
 msgstr "Inkludi l-ID tal-laqgħa"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Tinkludi traskrizzjonijiet importati. Il-konversazzjonijiet imħassra mhumiex inklużi."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Kodiċi fir-ringiela"
@@ -2926,10 +2915,6 @@ msgstr "Żomm it-tibdiliet tad-desktop"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Żomm għal dejjem"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Żomm in-noti aġġornati awtomatikament."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3081,10 +3066,6 @@ msgstr "Elenka l-punti ta' azzjoni."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Qed jisma'…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Passi żgħar li jixraq iżżomm. Iġborhom bil-pass tiegħek."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4271,10 +4252,6 @@ msgstr "riċevut"
 msgid "Recent"
 msgstr "Riċenti"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "Entrati riċenti ta' CloudSync mil-log tal-app."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -5317,6 +5294,17 @@ msgstr "Waqqaf iż-żieda awtomatika"
 msgid "Stop listening"
 msgstr "Ieqaf isma'"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Waqqaf ir-reġistrazzjoni"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Kompli r-reġistrazzjoni"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Waqqaf ir-reġistrazzjoni meta tispiċċa l-laqgħa"
@@ -5505,10 +5493,6 @@ msgstr "Ħu n-nota mtejba bid-deċiżjonijiet u l-passi li jmiss."
 msgid "Talk to sales"
 msgstr "Kellem lit-tim tal-bejgħ"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Għallem lill-aġenti tal-ipprogrammar meta u kif jużaw is-CLI u l-MCP ta' Anarlog"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Tim"
@@ -5640,10 +5624,6 @@ msgstr "Ticket"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Żona tal-ħin"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Suġġeriment: Żid ismijiet ta' kollegi, akronimi, ġargon tal-kumpanija u termini tal-prodotti."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5982,10 +5962,6 @@ msgstr "Uża l-punti ta' azzjoni tal-laqgħa u l-kompiti mis-sommarju."
 msgid "Use the other version"
 msgstr "Uża l-verżjoni l-oħra"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Uża dan id-dominju għal links maqsuma minn dan l-ispazju tax-xogħol."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Uża dan it-titlu"
@@ -6001,14 +5977,6 @@ msgstr "Uża l-wiċċ, il-PIN jew il-password ta' Windows Hello biex tara."
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Uża l-email tax-xogħol"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Jintuża għad-dettatura u l-laqgħat."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Jintuża għas-sommarji u ċ-chat."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6441,8 +6409,8 @@ msgstr "Nota f'dan il-folder maqsum tinsab fil-fond wisq fis-sottofolders biex t
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "Nota li tlaqt minnha ma ġietx issejvjata; erġa' iftaħha biex terġa' tipprova."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "Parteċipant irrifjuta r-reġistrazzjoni. Anarlog waqaf jisma'."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "Parteċipant irrifjuta r-reġistrazzjoni. Anarlog waqaf jirreġistra."
 
 #: src/application/lifecycle.rs
 msgid "A recording is in progress"
@@ -6496,10 +6464,6 @@ msgstr "Daqs reali"
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "Żid dominju"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Żid kull dominju tal-email li juża t-tim tiegħek, imbagħad ivverifikah b'rekord DNS TXT."
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
@@ -7611,8 +7575,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Xi ħaġa marret ħażin. Ikkopja kull test li mhux issejvjat, imbagħad erġa' ibda Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Din in-nota ma għadhiex tiġi aġġornata. Ikkopja kull test li mhux issejvjat, imbagħad erġa' ibda Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Din in-nota ma għadhiex tiġi aġġornata. Ikkopja t-test kollu tagħha f'app oħra qabel ma toħroġ minnha."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -8103,8 +8067,8 @@ msgid "Enable Screen Recording for Anarlog in System Settings"
 msgstr "Attiva r-reġistrazzjoni tal-iskrin għal Anarlog fl-Issettjar tas-Sistema"
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Attiva l-permess tal-mikrofonu f'Issettjar > Privatezza u dejta > Permessi tas-sistema qabel ma tiddetta."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Attiva l-permess tal-mikrofonu f'Issettjar > Permessi qabel ma tiddetta."
 
 #: src/product/local/developers_view.rs
 msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
@@ -8855,10 +8819,6 @@ msgstr "Argumenti mhux validi għall-għodda."
 #: src/meeting/model.rs
 msgid "Invalid transcript word; original data preserved."
 msgstr "Kelma mhux valida fit-traskrizzjoni; id-dejta oriġinali nżammet."
-
-#: src/product/pages.rs
-msgid "It installs the next time you open Anarlog."
-msgstr "Jiġi installat meta terġa' tiftaħ Anarlog."
 
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
@@ -11664,7 +11624,7 @@ msgstr "Minuti qabel il-bidu: {0}"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
+msgid "Anarlog will stop recording in {seconds} seconds."
 msgstr "Anarlog jieqaf jirreġistra fi {seconds} s."
 
 #. Placeholders hold raw paths, OS errors, provider text, ids or counts inserted verbatim; {status} is digits.
@@ -11753,3 +11713,11 @@ msgstr "Il-Vuċi tuża ċ-ċavetta OpenRouter tal-Intelliġenza biss ma' openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "L-amministratur tal-IT tiegħek itfa Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Link"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Uri inqas"

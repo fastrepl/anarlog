@@ -66,10 +66,6 @@ msgid "Key saved"
 msgstr "Nyckeln är sparad"
 
 #: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "Nycklarna stannar i systemets nyckelring och skickas direkt till leverantören. Modeller från en sparad nyckel visas i modellväljaren."
-
-#: src/product/providers.rs
 msgid "No models found."
 msgstr "Inga modeller hittades."
 
@@ -104,10 +100,6 @@ msgstr "Logga in med en plan som du redan betalar för. Anrop räknas av mot pla
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "En del av ljudet kan redan ha skickats till din transkriptionsleverantör, så Anarlog skickar det inte igen om du inte försöker igen."
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "Sträcker ut anteckningarnas innehåll över hela fönstrets bredd i stället för att följa bredden på fältet ”Fråga vad som helst”."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -1151,6 +1143,15 @@ msgstr "Byt foto"
 msgid "Change speaker"
 msgstr "Byt talare"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "Talare: {name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "Talare {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "Ändringar stannar på den här enheten tills du återupptar synkroniseringen."
@@ -1418,10 +1419,6 @@ msgid "Company"
 msgstr "Företag"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "Jämför Free, Pro, Team och Enterprise."
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "Jämför planer"
 
@@ -1486,10 +1483,6 @@ msgstr "Anslut ett CRM i Inställningar › Integrationer › CRM för att berik
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › CRM to enrich contacts."
 msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "Anslut ett CRM för att slå upp dina kontakter från Anarlog. Anslutningar hanteras via ditt Anarlog-konto."
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -1668,6 +1661,10 @@ msgstr "Det gick inte att mejla mötesanteckningarna."
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "Det gick inte att exportera. Kontrollera exportplatsen i Inställningar och försök igen."
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "Det gick inte att skapa PDF-filen. Välj Markdown och försök igen."
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -2307,10 +2304,6 @@ msgstr "Ange din sparade återställningsnyckel när ingen annan godkänd enhet 
 msgid "Event notifications"
 msgstr "Aviseringar om händelser"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "Varje samtal blir en del av din berättelse."
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "Alla anteckningar som sammanfattas efter att automatiseringen har aktiverats sparas här som en fil med sammanfattning och transkription i det valda formatet. Anarlog måste vara öppet."
@@ -2769,10 +2762,6 @@ msgstr "Ta med"
 msgid "Include meeting ID"
 msgstr "Ta med mötes-id"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "Inkluderar importerade transkriptioner. Raderade samtal räknas inte."
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "Kod i text"
@@ -2914,10 +2903,6 @@ msgstr "Behåll ändringarna från datorn"
 #: src/settings/team/index.tsx
 msgid "Keep forever"
 msgstr "Behåll för alltid"
-
-#: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "Håll anteckningar uppdaterade automatiskt."
 
 #: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
@@ -3073,10 +3058,6 @@ msgstr "Lista åtgärdspunkterna."
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "Lyssnar…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "Små steg värda att spara. Samla dem i din egen takt."
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4215,10 +4196,6 @@ msgstr "mottaget"
 msgid "Recent"
 msgstr "Senaste"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "De senaste CloudSync-posterna från appens logg."
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -5273,6 +5250,17 @@ msgstr "Sluta lägga till automatiskt"
 msgid "Stop listening"
 msgstr "Sluta lyssna"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "Sluta spela in"
+
+#: src/editor/transcript.rs
+#: src/workspace/open_note.rs
+msgid "Resume recording"
+msgstr "Fortsätt spela in"
+
 #: src/product/pages.rs
 msgid "Stop recording when the meeting ends"
 msgstr "Stoppa inspelningen när mötet slutar"
@@ -5457,10 +5445,6 @@ msgstr "Ta den förbättrade anteckningen med beslut och uppföljningar."
 msgid "Talk to sales"
 msgstr "Kontakta sälj"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "Lär kodagenter när och hur de ska använda Anarlogs CLI och MCP"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "Team"
@@ -5592,10 +5576,6 @@ msgstr "Ärende"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "Tidszon"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "Tips: Lägg till kollegors namn, förkortningar, företagsjargong och produkttermer."
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5922,10 +5902,6 @@ msgstr "Använd mötets åtgärdspunkter och uppgifter från sammanfattningen."
 msgid "Use the other version"
 msgstr "Använd den andra versionen"
 
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "Använd den här domänen för länkar som delas från arbetsytan."
-
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
 msgstr "Använd den här titeln"
@@ -5941,14 +5917,6 @@ msgstr "Använd ansikte, PIN-kod eller lösenord i Windows Hello för att visa i
 #: src/onboarding/account/after-login.tsx
 msgid "Use work email"
 msgstr "Använd jobbmejl"
-
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "Används för diktering och möten."
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "Används för sammanfattningar och chatt."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
@@ -6325,10 +6293,6 @@ msgstr "En inspelning pågår"
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "Lägg till domän"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "Lägg till varje e-postdomän som ditt team använder och verifiera den sedan med en TXT-post i DNS."
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
@@ -7177,8 +7141,8 @@ msgstr "En anteckning i den här delade mappen ligger för djupt för att import
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "En anteckning som du lämnade sparades inte. Öppna den igen för att försöka på nytt."
 
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "En deltagare tackade nej till inspelning. Anarlog slutade lyssna."
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "En deltagare tackade nej till inspelning. Anarlog slutade spela in."
 
 #: src/product/cloud/auth.rs
 #: src/product/cloud/device_approval_view.rs
@@ -8113,8 +8077,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "Något gick fel. Kopiera text som inte har sparats och starta sedan om Anarlog."
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "Den här anteckningen uppdateras inte längre. Kopiera text som inte har sparats och starta sedan om Anarlog."
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "Den här anteckningen uppdateras inte längre. Kopiera all text till en annan app innan du lämnar anteckningen."
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -8388,8 +8352,8 @@ msgstr "Är mötet slut?"
 
 #: src/meeting/schedule/auto_stop.rs
 #: src/platform/notifications.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Om {seconds} sek. slutar Anarlog lyssna."
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Om {seconds} sek. slutar Anarlog spela in."
 
 #: src/product/providers.rs
 msgid "Disconnected {name} in Anarlog, but {name} didn't confirm the sign-out. You can remove Anarlog in {name} Settings."
@@ -8511,8 +8475,8 @@ msgid "Enable Screen Recording for Anarlog in System Settings"
 msgstr "Aktivera skärminspelning för Anarlog i Systeminställningar"
 
 #: src/dictation/mod.rs
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "Aktivera mikrofonbehörigheten i Inställningar > Integritet och data > Systembehörigheter innan du dikterar."
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "Aktivera mikrofonbehörigheten i Inställningar > Behörigheter innan du dikterar."
 
 #: src/product/account_view.rs
 msgid "End-to-end encryption (E2EE)"
@@ -11217,3 +11181,11 @@ msgstr "Röst delar bara OpenRouter-nyckeln från Intelligens med openrouter.ai,
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Din IT-administratör har stängt av Google Antigravity."
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "Länk"
+
+#: src/editor/pane/toolbar.rs
+msgid "Show less"
+msgstr "Visa färre"

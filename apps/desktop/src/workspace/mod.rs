@@ -42,6 +42,7 @@ pub(crate) mod timeline;
 mod undo_delete;
 
 pub use contacts::facehash;
+pub(crate) use layout::sidebar_column_width;
 #[cfg(test)]
 pub(crate) use library::OpenNote;
 pub use open_note::meeting_records::MeetingRecords;

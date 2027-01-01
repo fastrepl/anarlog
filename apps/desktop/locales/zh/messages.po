@@ -1019,6 +1019,15 @@ msgstr "更改照片"
 msgid "Change speaker"
 msgstr "更改说话人"
 
+#: src/editor/transcript.rs
+msgid "Speaker: {name}"
+msgstr "说话人：{name}"
+
+#: src/editor/transcript.rs
+#: src/meeting/floating.rs
+msgid "Speaker {number}"
+msgstr "说话人 {number}"
+
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr "更改会保留在此设备上，直到你恢复同步。"
@@ -1286,10 +1295,6 @@ msgid "Company"
 msgstr "公司"
 
 #: src/settings/general/billing.tsx
-msgid "Compare Free, Pro, Team, and Enterprise."
-msgstr "比较免费版、Pro 版、团队版和企业版。"
-
-#: src/settings/general/billing.tsx
 msgid "Compare plans"
 msgstr "比较订阅方案"
 
@@ -1350,10 +1355,6 @@ msgstr "连接 CRM"
 #: src/crm/enrich-contact.tsx
 msgid "Connect a CRM in Settings › Integrations › CRM to enrich contacts."
 msgstr "在“设置”→“集成”→“CRM”中连接 CRM，以补全联系人信息。"
-
-#: src/settings/crm/index.tsx
-msgid "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account."
-msgstr "连接 CRM，即可在 Anarlog 中查找联系人。你可以通过 Anarlog 账户管理连接。"
 
 #: src/onboarding/calendar.tsx
 #: src/onboarding/index.tsx
@@ -1532,6 +1533,10 @@ msgstr "无法通过电子邮件发送会议记录。"
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
 msgstr "无法导出。检查“设置”中的导出位置，然后重试。"
+
+#: src/workspace/open_note/export_modal.rs
+msgid "Could not create the PDF. Choose Markdown and try again."
+msgstr "无法创建 PDF。请选择 Markdown，然后重试。"
 
 #: src/settings/team/index.tsx
 msgid "Could not load workspace members."
@@ -2167,10 +2172,6 @@ msgstr "当其他已批准的设备不可用时，输入你保存的恢复密钥
 msgid "Event notifications"
 msgstr "日程通知"
 
-#: src/settings/stats/index.tsx
-msgid "Every conversation adds to your story."
-msgstr "每一次谈话都会丰富你的故事。"
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
 msgstr "启用此自动化后，每篇生成摘要的笔记都会按所选格式保存到此处，每个文件包含摘要和转录文本。请保持 Anarlog 运行。"
@@ -2634,10 +2635,6 @@ msgstr "包括"
 msgid "Include meeting ID"
 msgstr "包含会议 ID"
 
-#: src/settings/stats/index.tsx
-msgid "Includes imported transcripts. Deleted conversations are excluded."
-msgstr "包含导入的转录文本，不含已删除的对话。"
-
 #: src/product/pages.rs
 msgid "Inline code"
 msgstr "内联代码"
@@ -2777,10 +2774,6 @@ msgid "Keep forever"
 msgstr "永久保留"
 
 #: src/settings/sync/index.tsx
-msgid "Keep notes current automatically."
-msgstr "自动更新笔记内容。"
-
-#: src/settings/sync/index.tsx
 msgid "Keep notes encrypted and synced across your devices."
 msgstr "对笔记进行加密并在你的设备之间同步。"
 
@@ -2912,10 +2905,6 @@ msgstr "列出待办事项。"
 #: src/settings/dictation.tsx
 msgid "Listening…"
 msgstr "正在聆听…"
-
-#: src/settings/stats/badge-collection.tsx
-msgid "Little steps worth keeping. Collect them at your own pace."
-msgstr "按照自己的节奏，一步步收集徽章。"
 
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4013,10 +4002,6 @@ msgstr "收到"
 msgid "Recent"
 msgstr "最近"
 
-#: src/settings/sync/log.tsx
-msgid "Recent CloudSync entries from the app log."
-msgstr "应用日志中的最新 CloudSync 条目。"
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -5019,6 +5004,12 @@ msgstr "停止自动添加"
 msgid "Stop listening"
 msgstr "停止聆听"
 
+#: src/meeting/floating.rs
+#: src/workspace/library.rs
+#: src/workspace/open_note.rs
+msgid "Stop recording"
+msgstr "停止录音"
+
 #: src/chat/components/input/index.tsx
 msgid "Stop response"
 msgstr "停止生成"
@@ -5191,10 +5182,6 @@ msgstr "使用包含决策和后续事项的增强版笔记。"
 msgid "Talk to sales"
 msgstr "联系销售团队"
 
-#: src/settings/developers/skills.tsx
-msgid "Teach coding agents when and how to use the Anarlog CLI and MCP"
-msgstr "指导编程智能体何时以及如何使用 Anarlog CLI 和 MCP"
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Team"
 msgstr "团队"
@@ -5330,10 +5317,6 @@ msgstr "工单"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Timezone"
 msgstr "时区"
-
-#: src/settings/dictionary/index.tsx
-msgid "Tip: Add teammate names, acronyms, company jargon, and product terms."
-msgstr "提示：可以添加同事姓名、缩写、公司内部用语和产品术语。"
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
@@ -5659,10 +5642,6 @@ msgstr "使用会议待办事项和摘要中的任务。"
 #: src/session/components/note-conflict-banner.tsx
 msgid "Use the other version"
 msgstr "使用另一个版本"
-
-#: src/settings/team/index.tsx
-msgid "Use this domain for links shared from this workspace."
-msgstr "将此域用于从此工作区共享的链接。"
 
 #: src/workspace/open_note/versions.rs
 msgid "Use this title"
@@ -7675,14 +7654,6 @@ msgstr "使用屏幕上的内容"
 msgid "Use your microphone to capture your voice"
 msgstr "使用麦克风录制你的声音"
 
-#: src/product/navigation.rs
-msgid "Used for dictation and meetings."
-msgstr "用于听写和会议转录。"
-
-#: src/product/navigation.rs
-msgid "Used for summaries and chat."
-msgstr "用于摘要和聊天。"
-
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
 msgstr "用于应用界面、转录文本和摘要"
@@ -7814,10 +7785,6 @@ msgstr "API 密钥"
 #: src/product/cloud/teams_view.rs
 msgid "Add domain"
 msgstr "添加域名"
-
-#: src/product/cloud/teams_view.rs
-msgid "Add each email domain your team uses, then verify it with a DNS TXT record."
-msgstr "添加团队使用的每个邮箱域名，然后通过 DNS TXT 记录进行验证。"
 
 #: src/product/cloud/teams_view.rs
 msgid "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
@@ -8034,10 +8001,6 @@ msgstr "保留在“个人”中"
 #: src/product/providers.rs
 msgid "Key saved"
 msgstr "密钥已保存"
-
-#: src/product/providers.rs
-msgid "Keys stay in the system keyring and go straight to the provider. Models from a saved key show up in the model picker."
-msgstr "密钥保存在系统钥匙串中，并直接发送给服务商。已保存密钥对应的模型会显示在模型选择器中。"
 
 #: src/product/navigation.rs
 msgid "Local models"
@@ -8310,10 +8273,6 @@ msgstr "使用你已付费的订阅登录。请求会计入该订阅的用量限
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
 msgstr "部分音频可能已发送给你的转录服务商，因此除非你重试，否则 Anarlog 不会再次发送。"
-
-#: src/product/pages.rs
-msgid "Stretch note content across the window instead of matching the Ask anything bar."
-msgstr "将笔记内容铺满整个窗口宽度，而不是与“随便问点什么”栏同宽。"
 
 #: src/application/lifecycle.rs
 msgid "Stop and Quit"
@@ -8709,16 +8668,16 @@ msgid "Release {key} to finish"
 msgstr "松开 {key} 结束"
 
 #: src/editor/transcript.rs
-msgid "Resume listening"
-msgstr "继续聆听"
+msgid "Resume recording"
+msgstr "继续录音"
 
 #: src/application.rs
 msgid "A note you left was not saved; reopen it to retry."
 msgstr "刚才离开的笔记未保存；重新打开即可重试。"
 
 #: src/meeting/schedule/capture.rs
-msgid "A participant declined recording. Anarlog stopped listening."
-msgstr "有参会者拒绝录音。Anarlog 已停止聆听。"
+msgid "A participant declined, so Anarlog stopped recording."
+msgstr "有参会者拒绝录音。Anarlog 已停止录音。"
 
 #: src/application/account_refresh.rs
 msgid "Account refresh: {error}"
@@ -8737,8 +8696,8 @@ msgid "Anarlog retries at the next launch, or you can discard its unrecovered au
 msgstr "Anarlog 会在下次启动时重试，你也可以丢弃未恢复的音频。"
 
 #: src/meeting/schedule/auto_stop.rs
-msgid "Anarlog will stop listening in {seconds} seconds."
-msgstr "Anarlog 将在 {seconds} 秒后停止聆听。"
+msgid "Anarlog will stop recording in {seconds} seconds."
+msgstr "Anarlog 将在 {seconds} 秒后停止录音。"
 
 #: src/meeting/automation/apps.rs
 msgid "Are you in a meeting?"
@@ -8857,8 +8816,8 @@ msgid "Something went wrong. Copy any unsaved text, then restart Anarlog."
 msgstr "出了点问题。请复制未保存的文本，然后重启 Anarlog。"
 
 #: src/editor/pane.rs
-msgid "This note stopped updating. Copy any unsaved text, then restart Anarlog."
-msgstr "此笔记已停止更新。请复制未保存的文本，然后重启 Anarlog。"
+msgid "This note stopped updating. Copy all its text to another app before you leave."
+msgstr "此笔记已停止更新。离开笔记前，请将全部文本复制到其他应用。"
 
 #: src/i18n.rs
 msgid "Something was changed or deleted in the meantime. Check it, then try again."
@@ -10320,8 +10279,8 @@ msgid "Empty selection"
 msgstr "未选择任何内容"
 
 #: src/dictation/mod.rs:1833
-msgid "Enable microphone permission in Settings > Privacy and data > System permissions before dictating."
-msgstr "听写前，请在“设置 > 隐私和数据 > 系统权限”中开启麦克风权限。"
+msgid "Enable microphone permission in Settings > Permissions before dictating."
+msgstr "听写前，请在“设置 > 权限”中开启麦克风权限。"
 
 #: src/editor/document.rs:442
 msgid "Expected a nonempty ProseMirror document; original retained"
@@ -12618,3 +12577,7 @@ msgstr "“语音”仅在使用 openrouter.ai、eu.openrouter.ai 或 us.openrou
 #: src/meeting/antigravity.rs
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "你的 IT 管理员已停用 Google Antigravity。"
+
+#: src/editor/pane/toolbar.rs
+msgid "Link"
+msgstr "链接"
