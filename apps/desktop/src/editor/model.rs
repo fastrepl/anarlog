@@ -13,6 +13,7 @@ use super::{
         Document, EditResult, Node, NodeId, NodeRef, Resolved, concat_inline, inline_text,
         split_inline, utf8,
     },
+    placement::follow_selection,
     sequence::{Measured, Sequence},
 };
 
@@ -106,12 +107,19 @@ impl Mapping {
     }
 }
 
+#[derive(Clone)]
+pub enum Place {
+    At(Document, Selection),
+    Lost,
+}
+
 pub struct EditorModel {
     pub document: Document,
     pub selection: Selection,
     pub revision: u64,
     pub last_mapping: Option<Mapping>,
     pub read_only: bool,
+    pub lost: bool,
     pub allow_underline: bool,
     stored_marks: Option<Vec<Value>>,
     undo: VecDeque<HistoryEntry>,
@@ -134,6 +142,7 @@ impl EditorModel {
             revision: 0,
             last_mapping: None,
             read_only: false,
+            lost: false,
             allow_underline: true,
             stored_marks: None,
             undo: VecDeque::new(),
@@ -282,11 +291,36 @@ impl EditorModel {
     }
 
     pub fn select(&mut self, selection: Selection) {
+        self.lost = false;
         self.selection = selection;
         self.stored_marks = None;
         self.last_input_rule = None;
         self.typing = None;
         self.erased_composition = None;
+    }
+
+    pub fn place(&self) -> Place {
+        if self.lost {
+            Place::Lost
+        } else {
+            Place::At(self.document.clone(), self.selection)
+        }
+    }
+
+    pub fn continue_from(&mut self, place: Place) {
+        let followed = match place {
+            Place::At(document, selection) => {
+                follow_selection(&document, &self.document, selection)
+            }
+            Place::Lost => None,
+        };
+        match followed {
+            Some(selection) => self.select(selection),
+            None => {
+                self.move_document_boundary(true, false);
+                self.lost = true;
+            }
+        }
     }
 
     pub fn edit_at(

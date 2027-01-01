@@ -40,7 +40,7 @@ impl EditorPane {
     fn apply_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         Caret::reset_entity(&self.caret, cx);
         let raw_key = event.keystroke.key.as_str();
-        let modifiers = event.keystroke.modifiers;
+        let mut modifiers = event.keystroke.modifiers;
         let composing_key = self.compose_key;
         self.compose_key = raw_key == "multi_key"
             || composing_key
@@ -156,6 +156,25 @@ impl EditorPane {
                 }
                 _ => {}
             }
+        }
+
+        if raw_key != "escape"
+            && let Some(model) = &mut self.model
+            && model.lost
+        {
+            let moves_block = modifiers.alt && !modifiers.secondary(cx);
+            match raw_key {
+                "left" | "right" | "home" | "end" | "pageup" | "pagedown" => {
+                    modifiers.shift = false;
+                }
+                "up" | "down" if !moves_block => modifiers.shift = false,
+                "a" if modifiers.secondary(cx) => {}
+                _ => {
+                    cx.stop_propagation();
+                    return;
+                }
+            }
+            model.lost = false;
         }
 
         if raw_key == "k" && modifiers.secondary(cx) && !modifiers.shift && !modifiers.alt {
@@ -736,7 +755,7 @@ impl EditorPane {
         cx: &mut Context<Self>,
         insert: impl FnOnce(&mut EditorModel, Range<usize>) -> EditResult<()>,
     ) -> bool {
-        if self.link_input.is_some() {
+        if self.link_input.is_some() || self.is_place_lost() {
             return false;
         }
         self.close_text_menu();
@@ -858,7 +877,7 @@ impl EntityInputHandler for EditorPane {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.link_input.is_some() || self.text_menu.is_some() {
+        if self.link_input.is_some() || self.text_menu.is_some() || self.is_place_lost() {
             return;
         }
         self.selected_image = None;

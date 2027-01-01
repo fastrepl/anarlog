@@ -269,6 +269,7 @@ pub struct EditorPane {
     pub(super) pending_composition_publish: bool,
     pub(super) model: Option<EditorModel>,
     pub(super) brief_preview_base_model: Option<EditorModel>,
+    replaced: Option<super::model::Place>,
     pub(super) focus: FocusHandle,
     pub(super) caret: Entity<Caret>,
     pub(super) journal: Option<SaveJournal>,
@@ -617,6 +618,7 @@ impl EditorPane {
             focus,
             model: Some(model),
             brief_preview_base_model: None,
+            replaced: None,
             journal: None,
             lifecycle: DocumentLifecycle::Loaded(SyncState::Clean),
             first_store: FirstStore::Settled,
@@ -938,6 +940,11 @@ impl EditorPane {
                         };
                         this.list_count = document.root.children.render_blocks();
                         let mut model = EditorModel::new(document);
+                        let replaced = this.replaced.take();
+                        let is_replacing = replaced.is_some();
+                        if let Some(place) = replaced {
+                            model.continue_from(place);
+                        }
                         this.journal = Some(journal);
                         events = Some(receiver);
                         match pending_watch {
@@ -978,6 +985,9 @@ impl EditorPane {
                                     this.message.clear();
                                 }
                             }
+                        }
+                        if is_replacing && !this.is_place_lost() {
+                            this.reveal_caret();
                         }
                     }
                     Err(error) => {
@@ -1023,6 +1033,7 @@ impl EditorPane {
             focus,
             model: None,
             brief_preview_base_model: None,
+            replaced: None,
             journal: None,
             lifecycle: DocumentLifecycle::Loading {
                 pending_watch: None,
@@ -1158,6 +1169,17 @@ impl EditorPane {
         Caret::reset_entity(&self.caret, cx);
         self.reveal_caret();
         cx.notify();
+    }
+
+    pub fn continue_from(&mut self, shown: &Self) {
+        self.replaced = match &shown.model {
+            Some(model) => Some(model.place()),
+            None => shown.replaced.clone(),
+        };
+    }
+
+    pub(super) fn is_place_lost(&self) -> bool {
+        self.model.as_ref().is_some_and(|model| model.lost)
     }
 
     pub fn focus_at_pixel_width(
@@ -6330,10 +6352,17 @@ impl EditorPane {
                             this.invalidate_spellcheck();
                             this.list_count = document.root.children.render_blocks();
                             let mut model = EditorModel::new(document);
+                            let shown = this.model.take().filter(|_| this.title.is_some());
+                            if let Some(shown) = &shown {
+                                model.continue_from(shown.place());
+                            }
                             model.read_only = this.read_only;
                             this.model = Some(model);
                             this.brief_preview_base_model = None;
                             this.reset_list(cx);
+                            if shown.is_some() && !this.is_place_lost() {
+                                this.reveal_caret();
+                            }
                             this.init.document = snapshot;
                             this.pending_composition_publish = false;
                             this.projection.clear();
@@ -7226,7 +7255,7 @@ impl Render for EditorPane {
                     && self
                         .model
                         .as_ref()
-                        .is_some_and(|model| model.selection.is_empty())
+                        .is_some_and(|model| model.selection.is_empty() && !model.lost)
                     && self.link_input.is_none(),
                 window,
                 cx,
@@ -7660,6 +7689,7 @@ impl Render for EditorPane {
                             let text = text.to_string();
                             let _ = weak_replace.update(cx, |this, cx| {
                                 if !this.read_only
+                                    && !this.is_place_lost()
                                     && let Some(model) = &mut this.model
                                 {
                                     let before = model.revision;
@@ -7831,7 +7861,7 @@ impl Render for EditorPane {
                                 }
                             }
                             _ => {
-                                let anchor = if event.modifiers.shift {
+                                let anchor = if event.modifiers.shift && !model.lost {
                                     model.selection.anchor
                                 } else {
                                     position
