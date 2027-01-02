@@ -11489,6 +11489,34 @@ msgstr "Rozpoznávání řeči sdílí klíč OpenRouter z Jazykových modelů j
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Správce IT vypnul Google Antigravity."
 
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Nahradit původní přepis?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Nový přepis je hotový, ale není jasné, kde tito lidé mluví:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "Nový přepis je hotový, ale Anarlog nedokázal přečíst část původního přepisu."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Pokud původní přepis nahradíte, možná budete muset jména mluvčích přidat znovu."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Ponechat původní"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Nahradit původní"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Přepis se změnil, takže se nic nenahradilo."
+
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Odkaz"

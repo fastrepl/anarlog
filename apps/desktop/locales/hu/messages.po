@@ -11489,6 +11489,34 @@ msgstr "A Beszéd csak a következőkkel osztja meg az MI-modellek OpenRouter-ku
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Az informatikai rendszergazda kikapcsolta a Google Antigravity szolgáltatást."
 
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Lecseréli az eredeti átiratot?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Elkészült az új átirat, de nem egyértelmű, hol beszélnek ezek a személyek:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "Elkészült az új átirat, de az Anarlog nem tudta beolvasni az eredeti egy részét."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Ha lecseréli az eredetit, lehet, hogy újra meg kell adnia a beszélők nevét."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Eredeti megtartása"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Eredeti cseréje"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Az átirat megváltozott, ezért semmi sem lett lecserélve."
+
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Hivatkozás"

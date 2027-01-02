@@ -11489,6 +11489,34 @@ msgstr "Balss izmanto sadaļas „Intelekts” OpenRouter atslēgu tikai ar open
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Jūsu IT administrators ir izslēdzis Google Antigravity."
 
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Vai aizstāt sākotnējo transkriptu?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Jaunais transkripts ir gatavs, bet nav skaidrs, kur šie cilvēki runā:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "Jaunais transkripts ir gatavs, bet Anarlog nevarēja nolasīt daļu no sākotnējā transkripta."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Ja aizstāsiet sākotnējo transkriptu, iespējams, jums būs vēlreiz jānorāda, kā sauc runātājus."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Paturēt sākotnējo"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Aizstāt sākotnējo"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Transkripts ir mainījies, tāpēc nekas netika aizstāts."
+
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Saite"

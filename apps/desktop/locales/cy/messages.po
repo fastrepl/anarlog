@@ -11595,6 +11595,34 @@ msgstr "Dim ond gydag openrouter.ai, eu.openrouter.ai neu us.openrouter.ai y mae
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Diffoddodd eich gweinyddwr TG Google Antigravity."
 
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Amnewid y trawsgrifiad gwreiddiol?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Mae'r trawsgrifiad newydd yn barod, ond nid yw'n glir ble mae'r bobl hyn yn siarad:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "Mae'r trawsgrifiad newydd yn barod, ond doedd Anarlog ddim yn gallu darllen rhan o'r gwreiddiol."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Os amnewidiwch y gwreiddiol, efallai y bydd angen ichi ychwanegu enwau'r siaradwyr eto."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Cadw'r gwreiddiol"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Amnewid y gwreiddiol"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Mae'r trawsgrifiad wedi newid, felly ni chafodd dim ei amnewid."
+
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Dolen"

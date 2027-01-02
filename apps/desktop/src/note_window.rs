@@ -427,6 +427,13 @@ impl NoteWindow {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .note
+            .update(cx, |note, _| note.ignores_held_escape(event))
+        {
+            cx.stop_propagation();
+            return;
+        }
         if !self.input_blocked() {
             return;
         }

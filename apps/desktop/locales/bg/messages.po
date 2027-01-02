@@ -11491,6 +11491,34 @@ msgstr "„Глас“ споделя ключа за OpenRouter от „AI мо
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "ИТ администраторът ви е изключил Google Antigravity."
 
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Да се замени ли първоначалната транскрипция?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Новата транскрипция е готова, но не е ясно къде говорят тези хора:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "Новата транскрипция е готова, но Anarlog не можа да прочете част от оригинала."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Ако замените оригинала, може да се наложи отново да добавите имената на говорещите."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Запазване на оригинала"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Замяна на оригинала"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Транскрипцията е променена, затова нищо не беше заменено."
+
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Връзка"

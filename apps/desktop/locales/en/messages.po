@@ -8181,6 +8181,34 @@ msgstr "New format from your examples. It is not used until you save it."
 msgid "Restore previous format"
 msgstr "Restore previous format"
 
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Replace the original transcript?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "The new transcript is ready, but it isn't clear where these people speak:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "The new transcript is ready, but Anarlog couldn't read part of the original."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "If you replace the original, you may need to add speaker names again."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Keep original"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Replace original"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "The transcript changed, so nothing was replaced."
+
 #: src/application/lock.rs
 msgid "open Anarlog"
 msgstr "open Anarlog"

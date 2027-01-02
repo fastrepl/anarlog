@@ -9,6 +9,7 @@ pub(super) mod meeting_records;
 mod memo;
 mod summary;
 mod tab_slide;
+mod unmatched_names;
 mod versions;
 
 pub use meeting_info::Clock;
@@ -270,6 +271,8 @@ pub struct NoteView {
     folder_picker: Entity<FolderPicker>,
     folder_open: bool,
     home: home::HomeState,
+    names_escape: bool,
+    unmatched_names: Option<unmatched_names::UnmatchedNamesDialog>,
     clock: Clock,
     day: Option<chrono::NaiveDate>,
     floating_bar_enabled: bool,
@@ -973,6 +976,8 @@ impl NoteView {
             folder_picker,
             folder_open: false,
             home: Default::default(),
+            names_escape: false,
+            unmatched_names: None,
             clock: Clock::default(),
             day: None,
             floating_bar_enabled: true,
@@ -1509,6 +1514,9 @@ impl NoteView {
             .is_some_and(|session| Uploads::global(cx).read(cx).retrying(session));
         if retrying != self.retrying {
             self.retrying = retrying;
+            cx.notify();
+        }
+        if self.asks_about_names(cx) != self.unmatched_names.is_some() {
             cx.notify();
         }
         if batch != self.batch {
@@ -3517,7 +3525,12 @@ impl NoteView {
             "h" => true,
             _ => return false,
         };
-        if !modifiers.secondary(cx) || modifiers.shift || modifiers.alt || !self.searchable(cx) {
+        if !modifiers.secondary(cx)
+            || modifiers.shift
+            || modifiers.alt
+            || self.unmatched_names.is_some()
+            || !self.searchable(cx)
+        {
             return false;
         }
         self.find.update(cx, |find, cx| {
@@ -3534,6 +3547,7 @@ impl NoteView {
         if self.load_phase.is_opening()
             || !self.searchable(cx)
             || self.tab_menu.is_some()
+            || self.unmatched_names.is_some()
             || self.is_choosing_home()
         {
             return None;
@@ -5192,15 +5206,9 @@ impl Drop for NoteView {
 
 impl Render for NoteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.title_actions[self.shown_title_actions().len()..]
-            .iter()
-            .any(|action| action.is_focused(window))
-        {
-            self.title
-                .update(cx, |title, cx| title.focus_at_end(window, cx));
-        }
         let summary = self.current.as_ref().map(|session| &session.summary);
         if let Some(gate) = super::note_lock::gate(summary, window, cx) {
+            self.unmatched_names = None;
             return match &self.title_bar {
                 Some(leading) => div()
                     .size_full()
@@ -5217,6 +5225,14 @@ impl Render for NoteView {
         }
         self.details.lock_row =
             summary.and_then(|summary| super::note_lock::menu_row(&summary.id, cx));
+        self.sync_unmatched_names(window, cx);
+        if self.title_actions[self.shown_title_actions().len()..]
+            .iter()
+            .any(|action| action.is_focused(window))
+        {
+            self.title
+                .update(cx, |title, cx| title.focus_at_end(window, cx));
+        }
         self.update_keep_open(cx);
         let colors = theme(window);
         let full_width = self.full_width;
@@ -5268,6 +5284,7 @@ impl Render for NoteView {
                     .into_any_element()
             }),
         };
+        self.keep_names_question_focused(window, cx);
         for summary in self.summary_editors.values() {
             summary.editor.update(cx, |editor, cx| {
                 editor.set_title_date(title_date.clone(), cx)
@@ -5336,9 +5353,11 @@ impl Render for NoteView {
             }))
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let modifiers = event.keystroke.modifiers;
-                let handled = if this.tab_held.is_some() && event.keystroke.key == "tab"
-                    || event.keystroke.key == "escape" && this.dismiss_live_transcript(cx)
-                {
+                let handled = if this.tab_held.is_some() && event.keystroke.key == "tab" {
+                    true
+                } else if this.unmatched_names.is_some() {
+                    false
+                } else if event.keystroke.key == "escape" && this.dismiss_live_transcript(cx) {
                     true
                 } else if event.keystroke.key == "tab"
                     && !modifiers.control
@@ -5507,6 +5526,7 @@ impl Render for NoteView {
             )
             .children(self.history_dialog(colors, window, cx))
             .children(self.home_dialog(colors, window, cx))
+            .children(self.unmatched_names_dialog(colors, window, cx))
     }
 }
 

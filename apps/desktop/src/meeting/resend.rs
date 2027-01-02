@@ -16,6 +16,7 @@ const REMOVE: &str = "UPDATE app_settings SET value_json = (SELECT json_group_ar
 const KEEP_SAVED: &str = "UPDATE app_settings SET value_json = (SELECT json_group_array(value) FROM json_each(app_settings.value_json) WHERE value = ?2) WHERE id = ?1";
 const DROP_EMPTY: &str =
     "DELETE FROM app_settings WHERE id = ? AND json_array_length(value_json) = 0";
+const DROP_ANSWERED: &str = "DELETE FROM app_settings WHERE id = ? AND (json_array_length(value_json) = 0 OR NOT EXISTS (SELECT 1 FROM app_settings WHERE id = ?))";
 
 #[derive(Default)]
 struct Unstored {
@@ -112,6 +113,28 @@ fn settle_where(runtime: &RuntimeHandle, session: &SessionId, settles: impl Fn(&
     if unstored.is_empty() {
         sessions.remove(session.0.as_ref());
     }
+}
+
+pub(super) fn answered_saved_audio(runtime: &RuntimeHandle, session: &SessionId) {
+    let id = setting(&session.0);
+    write(
+        runtime,
+        vec![
+            statement(
+                REMOVE,
+                vec![json!(id), json!(json!([SAVED_AUDIO]).to_string())],
+                None,
+            ),
+            statement(
+                DROP_ANSWERED,
+                vec![
+                    json!(id),
+                    json!(format!("capture_lifecycle_pending:{}", session.0)),
+                ],
+                None,
+            ),
+        ],
+    );
 }
 
 pub(super) fn keep_saved_audio(session: &SessionId) -> [TransactionStatement; 2] {
@@ -246,7 +269,7 @@ pub(super) async fn clear_saved_audio(
         .execute(&mut *transaction)
         .await
         .map_err(failure)?;
-    sqlx::query("DELETE FROM app_settings WHERE id = ? AND (json_array_length(value_json) = 0 OR NOT EXISTS (SELECT 1 FROM app_settings WHERE id = ?))")
+    sqlx::query(DROP_ANSWERED)
         .bind(&id)
         .bind(format!("capture_lifecycle_pending:{session}"))
         .execute(transaction)
@@ -257,7 +280,7 @@ pub(super) async fn clear_saved_audio(
 
 pub(super) enum Retry {
     Capture,
-    SavedAudio,
+    SavedAudio { words: Result<u64> },
 }
 
 pub(super) fn release(
@@ -286,25 +309,32 @@ pub(super) fn release(
             .await
             .map_err(failure)?
             .rows_affected();
+        let mut words = None;
+        let mut still_waiting = Some(UNFINISHED);
         if captures == 0 {
-            sqlx::query("DELETE FROM app_settings WHERE id = ?")
+            let current = super::upload::current_words(&services, &id).await;
+            still_waiting = current.is_err().then_some(SAVED_AUDIO);
+            words = Some(current);
+        }
+        if let Some(audio) = still_waiting {
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json")
                 .bind(setting(&id))
+                .bind(json!([audio]).to_string())
                 .execute(pool)
                 .await
                 .map_err(failure)?;
         } else {
-            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json")
+            sqlx::query("DELETE FROM app_settings WHERE id = ?")
                 .bind(setting(&id))
-                .bind(json!([UNFINISHED]).to_string())
                 .execute(pool)
                 .await
                 .map_err(failure)?;
         }
         let mut sessions = unstored_audio();
         let retrying = &mut sessions.entry(id.to_string()).or_default().retrying;
-        if captures == 0 {
+        if let Some(words) = words {
             *retrying = BTreeSet::from([SAVED_AUDIO.to_owned()]);
-            return Ok(Some(Retry::SavedAudio));
+            return Ok(Some(Retry::SavedAudio { words }));
         }
         let stored = stored.and_then(|stored| serde_json::from_str::<Vec<String>>(&stored).ok());
         retrying.extend(stored.unwrap_or_default());
@@ -423,6 +453,46 @@ mod tests {
             waiting(&runtime, &session).await.unwrap(),
             "a Retry that the app quit during must wait to be pressed again"
         );
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_saved_recording_keeps_its_retry_when_the_original_cannot_be_read() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("resend.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = runtime
+            .create_note("Budget".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        sent(&session, SAVED_AUDIO);
+        hold(&runtime, &session);
+        runtime
+            .submit(|services| async move {
+                sqlx::query("ALTER TABLE transcripts RENAME TO moved_transcripts")
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let released = release(&runtime, &session).unwrap().receive().await;
+        assert!(matches!(
+            released,
+            Ok(Some(Retry::SavedAudio { words: Err(_) }))
+        ));
+        forget(&session);
+        assert!(waiting(&runtime, &session).await.unwrap());
         runtime.shutdown().await.unwrap();
     }
 }

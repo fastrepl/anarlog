@@ -11483,6 +11483,34 @@ msgstr "Sekcja Głos udostępnia klucz OpenRouter z sekcji Modele AI tylko adres
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Administrator IT wyłączył Google Antigravity."
 
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Zastąpić oryginalną transkrypcję?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Nowa transkrypcja jest gotowa, ale nie jest jasne, gdzie mówią te osoby:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "Nowa transkrypcja jest gotowa, ale Anarlog nie mógł odczytać części oryginału."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Jeśli zastąpisz oryginał, może być konieczne ponowne dodanie imion mówców."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Zachowaj oryginał"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Zastąp oryginał"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Transkrypcja uległa zmianie, więc niczego nie zastąpiono."
+
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Link"

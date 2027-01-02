@@ -11500,6 +11500,34 @@ msgstr "Konuşma tanıma, “Yapay zekâ” bölümündeki OpenRouter anahtarın
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "BT yöneticiniz Google Antigravity'yi kapattı."
 
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Özgün transkript yenisiyle değiştirilsin mi?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Yeni transkript hazır, ancak bu kişilerin nerede konuştuğu belli değil:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "Yeni transkript hazır, ancak Anarlog özgün transkriptin bir kısmını okuyamadı."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Özgün transkripti yenisiyle değiştirirseniz konuşmacı adlarını yeniden eklemeniz gerekebilir."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Özgünü koru"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Yenisiyle değiştir"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Transkript değişti, bu nedenle yerine yenisi konmadı."
+
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Bağlantı"

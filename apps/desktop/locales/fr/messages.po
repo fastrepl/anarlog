@@ -11769,6 +11769,34 @@ msgstr "Voix ne partage la clé OpenRouter d'Intelligence qu'avec openrouter.ai,
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "Votre administrateur informatique a désactivé Google Antigravity."
 
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Remplacer la transcription d'origine ?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "La nouvelle transcription est prête, mais on ne sait pas exactement où ces personnes parlent :"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "La nouvelle transcription est prête, mais Anarlog n'a pas pu lire une partie de l'originale."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Si vous remplacez l'originale, vous devrez peut-être ajouter à nouveau les noms des intervenants."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Conserver l'originale"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Remplacer l'originale"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "La transcription a changé, rien n'a donc été remplacé."
+
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Lien"

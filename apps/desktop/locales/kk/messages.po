@@ -11483,6 +11483,34 @@ msgstr "«Дауыс» бөлімі «Интеллект» бөлімінің Op
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT әкімшіңіз Google Antigravity агентін өшірген."
 
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Бастапқы транскриптті алмастыру керек пе?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Жаңа транскрипт дайын, бірақ бұл адамдардың қай жерде сөйлейтіні анық емес:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "Жаңа транскрипт дайын, бірақ Anarlog түпнұсқаның бір бөлігін оқи алмады."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Түпнұсқаны алмастырсаңыз, сөйлеушілердің есімдерін қайта қосуыңыз керек болуы мүмкін."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Түпнұсқаны қалдыру"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Түпнұсқаны алмастыру"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Транскрипт өзгерген, сондықтан ештеңе алмастырылмады."
+
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Сілтеме"

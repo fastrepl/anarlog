@@ -11966,6 +11966,34 @@ msgstr "Veu comparteix la clau d'OpenRouter d'Intel·ligència només amb openro
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "L'administrador de TI ha desactivat Google Antigravity."
 
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Vols substituir la transcripció original?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "La transcripció nova està a punt, però no queda clar on parlen aquestes persones:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "La transcripció nova està a punt, però l'Anarlog no ha pogut llegir una part de l'original."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Si substitueixes l'original, pot ser que hagis de tornar a afegir els noms dels interlocutors."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Conserva l'original"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Substitueix l'original"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "La transcripció ha canviat, de manera que no s'ha substituït res."
+
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Enllaç"

@@ -11491,6 +11491,34 @@ msgstr "Ovoz Intellekt bo'limidagi OpenRouter kalitidan faqat openrouter.ai, eu.
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT administratoringiz Google Antigravity'ni o'chirib qo'ygan."
 
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Asl transkript almashtirilsinmi?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Yangi transkript tayyor, lekin bu odamlar qayerda gapirayotgani aniq emas:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "Yangi transkript tayyor, lekin Anarlog asl nusxaning bir qismini o'qiy olmadi."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Asl nusxani almashtirsangiz, so'zlovchilarning ismlarini qayta qo'shishingiz kerak bo'lishi mumkin."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Asl nusxani saqlash"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Asl nusxani almashtirish"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Transkript o'zgargan, shuning uchun hech narsa almashtirilmadi."
+
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Havola"

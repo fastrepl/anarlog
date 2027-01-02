@@ -11544,6 +11544,34 @@ msgstr "음성은 AI 설정의 OpenRouter 키를 openrouter.ai, eu.openrouter.ai
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "IT 관리자가 Google Antigravity를 사용 중지했어요."
 
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "원래 전사본을 바꿀까요?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "새 전사본이 준비됐지만, 이 사람들이 어디서 말하는지 확실하지 않아요:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "새 전사본이 준비됐지만, 원래 전사본의 일부를 읽을 수 없어요."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "원래 전사본을 바꾸면 화자 이름을 다시 지정해야 할 수도 있어요."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "원래 전사본 유지"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "원래 전사본 바꾸기"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "전사본이 변경되어 아무것도 바꾸지 않았어요."
+
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "링크"

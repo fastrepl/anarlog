@@ -11483,6 +11483,34 @@ msgstr "“Nitq” bölməsi “İntellekt”dəki OpenRouter açarından yalnı
 msgid "Your IT administrator turned off Google Antigravity."
 msgstr "İT administratorunuz Google Antigravity-ni söndürüb."
 
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace the original transcript?"
+msgstr "Orijinal transkript əvəz edilsin?"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but it isn't clear where these people speak:"
+msgstr "Yeni transkript hazırdır, amma bu şəxslərin harada danışdığı aydın deyil:"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "The new transcript is ready, but Anarlog couldn't read part of the original."
+msgstr "Yeni transkript hazırdır, amma Anarlog orijinalın bir hissəsini oxuya bilmədi."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "If you replace the original, you may need to add speaker names again."
+msgstr "Orijinalı əvəz etsəniz, danışanların adlarını yenidən əlavə etməli ola bilərsiniz."
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Keep original"
+msgstr "Orijinalı saxlayın"
+
+#: src/workspace/open_note/unmatched_names.rs
+msgid "Replace original"
+msgstr "Orijinalı əvəz edin"
+
+#: src/meeting/upload.rs
+msgid "The transcript changed, so nothing was replaced."
+msgstr "Transkript dəyişib, ona görə heç nə əvəz edilmədi."
+
 #: src/editor/pane/toolbar.rs
 msgid "Link"
 msgstr "Keçid"
