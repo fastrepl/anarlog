@@ -9636,6 +9636,7 @@ mod tests {
         answer: Arc<std::sync::atomic::AtomicBool>,
         answer_one: Arc<std::sync::atomic::AtomicBool>,
         refuse: Arc<std::sync::atomic::AtomicBool>,
+        cut: Arc<std::sync::atomic::AtomicBool>,
     }
 
     fn held_transcriber() -> HeldTranscriber {
@@ -9649,23 +9650,26 @@ mod tests {
             answer: Arc::default(),
             answer_one: Arc::default(),
             refuse: Arc::default(),
+            cut: Arc::default(),
         };
-        let (requests, dropped, answer, answer_one, refuse) = (
+        let (requests, dropped, answer, answer_one, refuse, cut) = (
             held.requests.clone(),
             held.dropped.clone(),
             held.answer.clone(),
             held.answer_one.clone(),
             held.refuse.clone(),
+            held.cut.clone(),
         );
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
-                let (requests, dropped, answer, answer_one, refuse) = (
+                let (requests, dropped, answer, answer_one, refuse, cut) = (
                     requests.clone(),
                     dropped.clone(),
                     answer.clone(),
                     answer_one.clone(),
                     refuse.clone(),
+                    cut.clone(),
                 );
                 std::thread::spawn(move || {
                     let (mut request, mut buffer) = (Vec::new(), [0; 4096]);
@@ -9718,6 +9722,11 @@ mod tests {
                         }] }] }
                     })
                     .to_string();
+                    let body = if cut.load(Ordering::SeqCst) {
+                        String::new()
+                    } else {
+                        body
+                    };
                     let status = if refuse.load(Ordering::SeqCst) {
                         "401 Unauthorized"
                     } else {
@@ -10493,6 +10502,139 @@ mod tests {
                 })
             });
             let _ = futures::executor::block_on(fixture.runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn an_on_device_transcription_resumed_by_undo_or_retry_runs_once(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::{
+            resend,
+            upload::{Job, Uploads},
+        };
+
+        if crate::product::local::whisper::unavailable().is_some() {
+            return;
+        }
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        for undone in [true, false] {
+            let fixture = open_app_with_detached_note(cx);
+            let (note, runtime) = (fixture.session_id.clone(), fixture.runtime.clone());
+            let engine = held_transcriber();
+            engine.cut.store(true, Ordering::SeqCst);
+            for (key, value) in [
+                ("current_stt_provider", "local_file"),
+                ("current_stt_model", "whisper-small"),
+            ] {
+                let params = vec![json!(key), json!(json!(value).to_string())];
+                futures::executor::block_on(
+                    runtime
+                        .submit(move |services| async move {
+                            services
+                                .executor
+                                .execute(
+                                    "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES (?, ?)".into(),
+                                    params,
+                                )
+                                .await
+                                .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                        })
+                        .unwrap()
+                        .receive(),
+                )
+                .unwrap();
+            }
+            install_capture(
+                &fixture,
+                Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+                cx,
+            );
+            let uploads = cx.update(|cx| {
+                let url = engine.url.clone();
+                cx.set_global(crate::meeting::config::ProviderServices {
+                    runtime: runtime.clone(),
+                    api_url: engine.url.clone(),
+                    cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+                    local: Arc::new(move |_| {
+                        let url = url.clone();
+                        Box::pin(async move { Ok(url) })
+                    }),
+                    on_device: Arc::new(|| Box::pin(async { Default::default() })),
+                    secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+                    secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+                    subscription_coordinator: Default::default(),
+                    antigravity: None,
+                });
+                Uploads::global(cx)
+            });
+            let vault = cx.read(|cx| cx.global::<crate::meeting::MeetingServices>().vault.clone());
+            let directory = crate::meeting::retention::session_directory(&vault, &note).unwrap();
+            std::fs::create_dir_all(&directory).unwrap();
+            let mut wav = hound::WavWriter::create(
+                directory.join("audio.wav"),
+                hound::WavSpec {
+                    channels: 1,
+                    sample_rate: 16_000,
+                    bits_per_sample: 16,
+                    sample_format: hound::SampleFormat::Int,
+                },
+            )
+            .unwrap();
+            for _ in 0..3_200 {
+                wav.write_sample(0i16).unwrap();
+            }
+            wav.finalize().unwrap();
+
+            let requests = || engine.requests.load(Ordering::SeqCst);
+            let earlier = usize::from(undone);
+            if undone {
+                uploads.update(cx, |uploads, cx| {
+                    uploads.retranscribe(&runtime, note.clone(), None, cx)
+                });
+                wait_until(cx, |_| requests() == 1);
+                let workspace = cx.read(|cx| fixture.app_entity.read(cx).workspace.clone());
+                workspace.update(cx, |workspace, cx| {
+                    workspace.handle_note(
+                        &crate::workspace::OpenNote::Delete(Arc::from([note.clone()])),
+                        cx,
+                    )
+                });
+                wait_until(cx, |_| engine.dropped.load(Ordering::SeqCst) == 1);
+                let mut visual = gpui::VisualTestContext::from_window(fixture.main_window, cx);
+                assert!(visual.update(|window, cx| {
+                    crate::application::toasts::trigger_action(
+                        &format!("undo-delete:{}", note.0),
+                        window,
+                        cx,
+                    )
+                }));
+            } else {
+                resend::sent(&note, resend::SAVED_AUDIO);
+                resend::hold(&runtime, &note);
+                uploads.update(cx, |uploads, cx| uploads.retry(&runtime, note.clone(), cx));
+            }
+            wait_until(cx, |_| requests() == earlier + 1);
+            engine.answer.store(true, Ordering::SeqCst);
+            wait_until(cx, |cx| {
+                uploads.read_with(cx, |uploads, _| {
+                    uploads.job(&note)
+                        == Some(&Job::Failed(
+                            "Progressive batch stream stopped without reporting completion.".into(),
+                        ))
+                })
+            });
+            assert_eq!(requests(), earlier + 1, "undone {undone}");
+
+            let _ = cx.update(|cx| {
+                let _ = cx.update_window(fixture.detached_window, |_, window, _| {
+                    window.remove_window()
+                });
+                cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+            });
+            let _ = futures::executor::block_on(runtime.shutdown());
         }
     }
 

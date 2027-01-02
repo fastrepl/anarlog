@@ -20,6 +20,7 @@ pub struct Target {
     pub model: String,
     pub base_url: String,
     pub api_key: String,
+    pub on_device: bool,
     pub replaced: Option<String>,
 }
 
@@ -168,6 +169,7 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
                 .await
             {
                 Ok(connection) => Some(Target {
+                    on_device: is_local(&connection.provider, &connection.model),
                     provider: batch.clone(),
                     model: connection.model,
                     base_url: connection.base_url,
@@ -198,6 +200,7 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
             .await
             .and_then(|connection| {
                 Some(Target {
+                    on_device: true,
                     provider: batch_provider(&connection.provider, &connection.model).ok()?,
                     model: connection.model,
                     base_url: connection.base_url,
@@ -216,6 +219,7 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
                 model: "cloud".into(),
                 base_url: format!("{}/stt", services.api_url.trim_end_matches('/')),
                 api_key: access.access_token,
+                on_device: false,
                 replaced: None,
             }),
             None if LOCAL_AVAILABLE => Some(Target {
@@ -223,6 +227,7 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
                 model: "soniqo-parakeet-batch".into(),
                 base_url: "soniqo://local".into(),
                 api_key: String::new(),
+                on_device: true,
                 replaced: None,
             }),
             None => None,
@@ -354,6 +359,7 @@ mod tests {
             model: model.into(),
             base_url: "https://example.test".into(),
             api_key: "key".into(),
+            on_device: false,
             replaced: None,
         }
     }

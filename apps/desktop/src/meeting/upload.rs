@@ -2,13 +2,19 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
-use anlg_listener2_core::{BatchEvent, BatchFailureKind, BatchParams, BatchRuntime, run_batch};
+use anlg_listener2_core::{
+    BatchEvent, BatchFailure, BatchFailureKind, BatchParams, BatchRunOutput, BatchRuntime,
+    run_batch,
+};
 use anlg_transcript::{
     BatchRefinementOutcome, BatchRefinementRequest, BatchRefinementSource,
     BatchTranscriptPromotion, StoredLiveTranscriptDelta, StoredSpeakerHint, StoredTranscriptWord,
 };
-use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, SessionId};
+use desktop_runtime::{
+    CancellationToken, Result, RuntimeHandle, RuntimeState, ServiceError, SessionId,
+};
 use futures::{
     StreamExt,
     channel::mpsc,
@@ -45,6 +51,11 @@ const NO_PROVIDER: &str =
 const MISSING_RECORDING: &str = "Recording not found. It may have been deleted.";
 const SYNTHETIC_TEXT_WORD_SECONDS: f64 = 0.4;
 const MIXED_CAPTURE: f64 = 2.;
+const ON_DEVICE_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+];
 
 pub const RETRY_TITLE: &str = "Transcription stopped";
 pub const RETRY_DESCRIPTION: &str = "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry.";
@@ -135,7 +146,7 @@ fn files(cx: &App) -> Rc<dyn Files> {
         .unwrap_or_else(|| Rc::new(SystemFiles))
 }
 
-pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
+pub fn provider_transcriber(services: ProviderServices, starts_over: bool) -> Transcriber {
     Arc::new(
         move |session: SessionId,
               path: PathBuf,
@@ -148,6 +159,7 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                 let requested = std::time::Instant::now();
                 let mut provider = None;
                 let mut kind = None;
+                let mut attempt = 1;
                 let result = async {
                     let request = crate::dictation::transcribe::Request {
                         preferences: config::preferences(&services.runtime).await?,
@@ -197,7 +209,7 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                     let output = tokio::select! {
                         biased;
                         _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
-                        result = run_batch(batch, params) => result.map_err(|error| match error.kind() {
+                        result = transcribe_batch(&services.runtime, batch, params, starts_over && target.on_device, &mut attempt) => result.map_err(|error| match error.kind() {
                             BatchFailureKind::Cancelled => ServiceError::Cancelled,
                             failed => {
                                 kind = Some(failed);
@@ -214,7 +226,13 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                 }
                 .await;
                 if let Err(error) = &result {
-                    report_provider_failure(error, provider.as_deref(), kind, requested.elapsed());
+                    report_provider_failure(
+                        error,
+                        provider.as_deref(),
+                        kind,
+                        attempt,
+                        requested.elapsed(),
+                    );
                 }
                 result
             })
@@ -222,16 +240,77 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
     )
 }
 
+async fn transcribe_batch(
+    runtime: &RuntimeHandle,
+    batch: Arc<Batch>,
+    params: BatchParams,
+    starts_over: bool,
+    attempt: &mut usize,
+) -> std::result::Result<BatchRunOutput, anlg_listener2_core::Error> {
+    let delays = if starts_over {
+        &ON_DEVICE_RETRY_DELAYS[..]
+    } else {
+        &[]
+    };
+    let mut delays = delays.iter();
+    let mut interrupted = None;
+    loop {
+        let error = match run_batch(batch.clone(), params.clone()).await {
+            Err(error) if was_interrupted(&error) => error,
+            Err(error) if engine_is_unavailable(&error) => interrupted.take().ok_or(error)?,
+            result => return result,
+        };
+        let Some(delay) = delays.next() else {
+            return Err(error);
+        };
+        tracing::warn!(
+            attempt = *attempt,
+            delay_seconds = delay.as_secs(),
+            "on_device_transcription_interrupted_retrying"
+        );
+        (batch.progress)(0.);
+        let mut state = runtime.state();
+        tokio::select! {
+            biased;
+            _ = state.wait_for(|state| !matches!(state, RuntimeState::Ready)) => return Err(error),
+            () = tokio::time::sleep(*delay) => {}
+        }
+        *attempt += 1;
+        interrupted = Some(error);
+    }
+}
+
+fn was_interrupted(error: &anlg_listener2_core::Error) -> bool {
+    matches!(
+        error,
+        anlg_listener2_core::Error::BatchFailed(
+            BatchFailure::ProgressiveStoppedWithoutCompletionSignal
+                | BatchFailure::ProgressiveStreamTimeout
+        )
+    )
+}
+
+fn engine_is_unavailable(error: &anlg_listener2_core::Error) -> bool {
+    matches!(
+        error,
+        anlg_listener2_core::Error::BatchFailed(BatchFailure::ProgressiveStartFailed {
+            kind: BatchFailureKind::RateLimited | BatchFailureKind::Network,
+            ..
+        })
+    )
+}
+
 fn report_provider_failure(
     error: &ServiceError,
     provider: Option<&str>,
     kind: Option<BatchFailureKind>,
-    latency: std::time::Duration,
+    attempt: usize,
+    latency: Duration,
 ) {
     if matches!(error, ServiceError::Cancelled) {
         return;
     }
-    let [failure_stage, error_code, retryable, attempt] = match kind {
+    let [failure_stage, error_code, retryable, _] = match kind {
         Some(kind) => crate::telemetry::failure_code_properties("provider", kind.as_str()),
         None => crate::telemetry::failure_properties(error, "provider"),
     };
@@ -244,7 +323,7 @@ fn report_provider_failure(
         failure_stage,
         error_code,
         retryable,
-        attempt,
+        ("attempt", json!(attempt)),
     ];
     if let Some(provider) = provider {
         properties.push(("provider", json!(provider)));
@@ -1343,6 +1422,16 @@ impl Global for UploadsGlobal {}
 
 impl EventEmitter<UploadEvent> for Uploads {}
 
+fn transcriber(starts_over: bool, cx: &App) -> Result<Transcriber> {
+    if let Some(global) = cx.try_global::<TranscriberGlobal>() {
+        return Ok(global.0.clone());
+    }
+    let services = cx
+        .try_global::<ProviderServices>()
+        .ok_or_else(|| failure(NO_PROVIDER))?;
+    Ok(provider_transcriber(services.clone(), starts_over))
+}
+
 struct Host {
     runtime: RuntimeHandle,
     directory: PathBuf,
@@ -1355,19 +1444,11 @@ impl Host {
         let services = cx
             .try_global::<MeetingServices>()
             .ok_or_else(|| failure("Meetings are still starting. Try again in a moment."))?;
-        let transcriber = match cx.try_global::<TranscriberGlobal>() {
-            Some(global) => global.0.clone(),
-            None => provider_transcriber(
-                cx.try_global::<ProviderServices>()
-                    .ok_or_else(|| failure(NO_PROVIDER))?
-                    .clone(),
-            ),
-        };
         Ok(Self {
             runtime: runtime.clone(),
             directory: session_directory(&services.vault, session)?,
             activities: services.capture.activities.clone(),
-            transcriber,
+            transcriber: transcriber(true, cx)?,
         })
     }
 }
@@ -1878,13 +1959,20 @@ impl Uploads {
             );
             return;
         };
+        let once = activity
+            .is_some()
+            .then(|| transcriber(false, cx).ok())
+            .flatten();
         self.start(
             runtime,
             session,
             Phase::Transcribing,
             true,
             cx,
-            move |host, session, updates, cancellation| {
+            move |mut host, session, updates, cancellation| {
+                if let Some(once) = once {
+                    host.transcriber = once;
+                }
                 Box::pin(async move {
                     let _lease = match activity {
                         Some(activity) => {

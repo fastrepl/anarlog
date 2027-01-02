@@ -220,6 +220,7 @@ gpui = { git = "https://github.com/fastrepl/zed", rev = "8f2f1337a96cbe87af8ba3d
 gpui_platform = { git = "https://github.com/fastrepl/zed", rev = "8f2f1337a96cbe87af8ba3da9fb50b2c27308ce6", features = ["font-kit", "test-support"] }
 raw-window-handle = "0.6"
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite = { workspace = true }
 wiremock = { workspace = true }
 

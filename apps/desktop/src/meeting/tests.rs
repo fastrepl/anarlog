@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use anlg_listener_core::LiveTranscriptDelta;
 use anlg_transcript::{FinalizedWord, WordState};
@@ -4324,6 +4325,259 @@ fn silent_chunk(path: &std::path::Path) {
     writer.finalize().unwrap();
 }
 
+#[derive(Clone, Copy, Debug)]
+enum SpeechReply {
+    Cut,
+    Silent,
+    Dropped,
+    Busy,
+    Refused,
+    Empty,
+    Words,
+}
+
+async fn scripted_speech_server(
+    replies: &'static [SpeechReply],
+) -> (NetworkFixture, Arc<std::sync::Mutex<Vec<Vec<u8>>>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let uploads = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let received = uploads.clone();
+    let task = tokio::spawn(async move {
+        let mut silent = Vec::new();
+        for reply in replies {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut data = Vec::new();
+            loop {
+                let count = stream.read_buf(&mut data).await.unwrap();
+                assert!(count > 0);
+                let Some(end) = data.windows(4).position(|window| window == b"\r\n\r\n") else {
+                    continue;
+                };
+                let header = String::from_utf8_lossy(&data[..end]).to_ascii_lowercase();
+                let body = &data[end + 4..];
+                let complete = match header
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                {
+                    Some(length) => body.len() == length.parse::<usize>().unwrap(),
+                    None => body.ends_with(b"0\r\n\r\n"),
+                };
+                if complete {
+                    received.lock().unwrap().push(body.to_vec());
+                    break;
+                }
+            }
+            let words = |words: &[&str]| {
+                let words: Vec<_> = words
+                    .iter()
+                    .enumerate()
+                    .map(|(index, word)| json!({"word": word, "start": index, "end": index + 1, "confidence": 1.0}))
+                    .collect();
+                json!({"metadata": {}, "results": {"channels": [{"alternatives": [{"transcript": "", "confidence": 1.0, "words": words}]}]}})
+            };
+            let progress = "event: progress\ndata: {\"type\":\"transcript.text.delta\",\"delta\":\"half\",\"percentage\":0.6}\n\n";
+            let (status, body) = match reply {
+                SpeechReply::Cut | SpeechReply::Silent => ("200 OK", progress.to_owned()),
+                SpeechReply::Dropped => continue,
+                SpeechReply::Busy => ("429 Too Many Requests", "batch_busy".to_owned()),
+                SpeechReply::Refused => ("400 Bad Request", "timeout".to_owned()),
+                SpeechReply::Empty => {
+                    ("200 OK", format!("event: result\ndata: {}\n\n", words(&[])))
+                }
+                SpeechReply::Words => (
+                    "200 OK",
+                    format!("event: result\ndata: {}\n\n", words(&["whole", "call"])),
+                ),
+            };
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{body}"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            if matches!(reply, SpeechReply::Silent) {
+                silent.push(stream);
+            }
+        }
+        std::future::pending::<()>().await
+    });
+    (NetworkFixture { url, task }, uploads)
+}
+
+async fn speech_fixture(provider: &str, model: &str, url: &str) -> (Fixture, PathBuf) {
+    let fixture = Fixture::new().await;
+    fixture
+        .setting("current_stt_provider", json!(provider))
+        .await;
+    fixture.setting("current_stt_model", json!(model)).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting(
+            &format!("ai_provider:stt:{provider}"),
+            json!({"base_url": url}),
+        )
+        .await;
+    let audio = fixture.directory.join("call.wav");
+    silent_chunk(&audio);
+    (fixture, audio)
+}
+
+#[tokio::test]
+async fn only_an_interrupted_on_device_transcription_starts_over_by_itself() {
+    use SpeechReply::{Busy, Cut, Dropped, Empty, Refused, Silent, Words};
+
+    const LOCAL: (&str, &str) = ("local_file", "whisper-small");
+    const STOPPED: &str = "Progressive batch stream stopped without reporting completion.";
+    const TIMED_OUT: &str = "Timed out waiting for progressive batch stream response.";
+    const NO_SPEECH: &str = "No speech was detected in the audio.";
+    const CONNECTION: &str =
+        "Connection timed out. Please check your internet connection and try again.";
+    const RATE_LIMIT: &str = "Rate limit exceeded. Wait a few minutes or check your provider plan's quota, then try again.";
+
+    let rows: [(_, &'static [SpeechReply], usize, Option<&str>); 15] = [
+        (LOCAL, &[Cut, Words], 2, None),
+        (LOCAL, &[Silent, Busy, Cut, Words], 4, None),
+        (LOCAL, &[Cut, Cut, Cut, Cut, Words], 4, Some(STOPPED)),
+        (
+            LOCAL,
+            &[Silent, Silent, Silent, Silent, Words],
+            4,
+            Some(TIMED_OUT),
+        ),
+        (
+            LOCAL,
+            &[Silent, Busy, Busy, Busy, Words],
+            4,
+            Some(TIMED_OUT),
+        ),
+        (LOCAL, &[Silent, Dropped, Busy, Words], 4, None),
+        (
+            LOCAL,
+            &[Silent, Dropped, Dropped, Dropped, Words],
+            4,
+            Some(TIMED_OUT),
+        ),
+        (LOCAL, &[Cut, Refused, Words], 2, Some(CONNECTION)),
+        (LOCAL, &[Cut, Empty, Words], 2, Some(NO_SPEECH)),
+        (LOCAL, &[Refused, Words], 1, Some(CONNECTION)),
+        (LOCAL, &[Busy, Words], 1, Some(RATE_LIMIT)),
+        (
+            ("openai", "gpt-transcribe"),
+            &[Cut, Words],
+            1,
+            Some(STOPPED),
+        ),
+        (
+            ("openai", "gpt-transcribe"),
+            &[Silent, Words],
+            1,
+            Some(TIMED_OUT),
+        ),
+        (
+            ("whispercpp", "whisper-small"),
+            &[Cut, Words],
+            1,
+            Some(STOPPED),
+        ),
+        (("custom", "local-file"), &[Cut, Words], 1, Some(STOPPED)),
+    ];
+    for ((provider, model), replies, requests, failure) in rows {
+        if (provider == "local_file" || model == "local-file")
+            && crate::product::local::whisper::unavailable().is_some()
+        {
+            continue;
+        }
+        let (server, uploads) = scripted_speech_server(replies).await;
+        let (fixture, audio) = speech_fixture(provider, model, &server.url).await;
+        tokio::time::pause();
+        let result = super::upload::transcribe(
+            &fixture.runtime,
+            fixture.session.clone(),
+            audio,
+            super::upload::provider_transcriber(fixture.providers(&server.url), true),
+            Arc::new(|_| {}),
+            Arc::new(|_| {}),
+            CancellationToken::new(),
+        )
+        .await;
+        tokio::time::resume();
+        let case = format!("{provider} {replies:?}");
+        assert_eq!(
+            result.err().map(|error| error.to_string()).as_deref(),
+            failure,
+            "{case}"
+        );
+        let uploads = uploads.lock().unwrap().clone();
+        assert_eq!(uploads.len(), requests, "{case}");
+        if provider == "local_file" {
+            assert!(uploads.iter().all(|upload| upload == &uploads[0]), "{case}");
+        }
+        let saved = fixture
+            .sql(
+                "SELECT json_array_length(words_json) AS words FROM transcripts WHERE session_id = ? AND deleted_at IS NULL AND json_array_length(words_json) > 0",
+                vec![json!(fixture.session)],
+            )
+            .await;
+        let expected = if failure.is_none() {
+            vec![json!({"words": 2})]
+        } else {
+            vec![]
+        };
+        assert_eq!(saved, expected, "{case}");
+        fixture.close().await;
+    }
+}
+
+#[tokio::test]
+async fn an_interrupted_transcription_that_is_stopped_or_quit_does_not_start_over() {
+    if crate::product::local::whisper::unavailable().is_some() {
+        return;
+    }
+    for quit in [false, true] {
+        let (server, uploads) =
+            scripted_speech_server(&[SpeechReply::Cut, SpeechReply::Words]).await;
+        let (fixture, audio) = speech_fixture("local_file", "whisper-small", &server.url).await;
+        let cancellation = CancellationToken::new();
+        let waiting = Arc::new(tokio::sync::Notify::new());
+        let notify = waiting.clone();
+        let transcription =
+            super::upload::provider_transcriber(fixture.providers(&server.url), true)(
+                fixture.session.clone(),
+                audio,
+                Arc::new(move |percentage| {
+                    if percentage == 0. {
+                        notify.notify_one();
+                    }
+                }),
+                Arc::new(|_| {}),
+                cancellation.clone(),
+            );
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+            tokio::join!(transcription, async {
+                waiting.notified().await;
+                if quit {
+                    fixture.runtime.shutdown().await.unwrap();
+                } else {
+                    cancellation.cancel();
+                }
+            })
+        })
+        .await
+        .expect("the wait must end at once");
+        assert_eq!(
+            matches!(result, Err(ServiceError::Cancelled)),
+            !quit,
+            "{:?}",
+            result.err()
+        );
+        assert_eq!(uploads.lock().unwrap().len(), 1);
+    }
+}
+
 #[tokio::test]
 async fn dont_save_startup_recovery_transcribes_every_chunk_page_before_deleting_audio() {
     let fixture = Fixture::new().await;
@@ -5600,7 +5854,7 @@ async fn startup_recovery_preserves_uploaded_audio_when_cleaning_orphaned_dont_s
             &fixture.runtime,
             fixture.session.clone(),
             imported_path.clone(),
-            super::upload::provider_transcriber(fixture.providers(&server.url)),
+            super::upload::provider_transcriber(fixture.providers(&server.url), true),
             Arc::new(|_| {}),
             Arc::new(|_| {}),
             CancellationToken::new(),
