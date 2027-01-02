@@ -164,6 +164,13 @@ pub(crate) async fn handle_auth_webhook(state: &AppState, payload: NangoAuthWebh
             return Ok(());
         };
 
+        if payload.operation == AuthOperation::Creation
+            && super::duplicate::merge_into_existing_connection(state, end_user_id, &payload)
+                .await?
+        {
+            return Ok(());
+        }
+
         state
             .supabase
             .upsert_connection(

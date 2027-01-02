@@ -173,6 +173,25 @@ impl NangoClient {
         connection_id: impl std::fmt::Display,
         provider_config_key: impl std::fmt::Display,
     ) -> Result<Connection, crate::Error> {
+        self.fetch_connection(connection_id, provider_config_key, false)
+            .await
+    }
+
+    pub async fn get_connection_with_refresh_token(
+        &self,
+        connection_id: impl std::fmt::Display,
+        provider_config_key: impl std::fmt::Display,
+    ) -> Result<Connection, crate::Error> {
+        self.fetch_connection(connection_id, provider_config_key, true)
+            .await
+    }
+
+    async fn fetch_connection(
+        &self,
+        connection_id: impl std::fmt::Display,
+        provider_config_key: impl std::fmt::Display,
+        include_refresh_token: bool,
+    ) -> Result<Connection, crate::Error> {
         let mut url = self.api_base.clone();
         url.set_path(&format!("/connections/{}", connection_id));
         append_query(
@@ -180,6 +199,9 @@ impl NangoClient {
             "provider_config_key",
             &provider_config_key.to_string(),
         );
+        if include_refresh_token {
+            append_query(&mut url, "refresh_token", "true");
+        }
 
         let response = self.client.get(url).send().await?;
         parse_response(response).await
