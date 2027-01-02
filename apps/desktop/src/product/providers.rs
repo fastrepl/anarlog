@@ -4930,6 +4930,7 @@ impl ProviderView {
         let key_saved = crate::i18n::t_resolved("Key saved", cx);
         let remove_key = crate::i18n::t_resolved("Remove key", cx);
         let save = crate::i18n::t_resolved("Save", cx);
+        let discard = crate::i18n::t_resolved("Discard", cx);
         let connected = self.connected(info);
         let managed = self.card_managed(id);
         let inline = inline_key(info);
@@ -5247,7 +5248,35 @@ impl ProviderView {
                                 cx,
                             ))
                         })
-                        .child(controls::description("Press Return to save.", colors))
+                        .when(!managed && self.adding != Some(id) && card_edited, |view| {
+                            view.child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .justify_end()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("provider-address-discard", ButtonVariant::Outline, colors)
+                                            .label(discard.text)
+                                            .a11y_language(discard.locale)
+                                            .disabled(saving)
+                                            .debug_selector(|| "provider-address-discard".into())
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.restore_card(cx);
+                                                this.status.clear();
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("provider-address-save", ButtonVariant::Primary, colors)
+                                            .label(save.text)
+                                            .a11y_language(save.locale)
+                                            .disabled(self.busy(cx))
+                                            .debug_selector(|| "provider-address-save".into())
+                                            .on_click(cx.listener(|this, _, _, cx| this.save_provider(cx))),
+                                    ),
+                            )
+                        })
                         .when(gateway_key, |view| {
                             view.child(
                                 div()
@@ -8659,6 +8688,51 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    #[gpui::test]
+    fn invalid_provider_address_can_be_discarded(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        seed(
+            &fixture,
+            vec![(
+                "ai_provider:llm:openrouter",
+                json!({"type": "llm", "base_url": openrouter::DEFAULT_BASE, "api_key": ""}),
+            )],
+        );
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        click(cx, "provider-address-openrouter");
+
+        let original = view.read_with(cx, |view, cx| view.base.read(cx).buffer.text.clone());
+        assert!(!original.is_empty());
+        view.update(cx, |view, cx| {
+            view.base.update(cx, |input, cx| {
+                input.set_text(String::new(), cx);
+                cx.emit(InputEvent::Changed);
+            });
+        });
+        redraw(cx);
+        view.update(cx, |view, cx| {
+            assert!(view.has_unsaved_besides_adding(cx));
+            view.select_kind(ProviderKind::Stt, cx);
+            assert!(view.kind == ProviderKind::Llm);
+        });
+        assert!(cx.debug_bounds("provider-address-save").is_some());
+        click(cx, "provider-address-discard");
+        view.read_with(cx, |view, cx| {
+            assert_eq!(view.base.read(cx).buffer.text, original);
+            assert!(!view.has_unsaved_besides_adding(cx));
+        });
+        view.update(cx, |view, cx| {
+            view.select_kind(ProviderKind::Stt, cx);
+            assert!(view.kind == ProviderKind::Stt);
+        });
+        drop(view);
+        fixture.shutdown();
     }
 
     #[gpui::test]
