@@ -6,6 +6,8 @@
 
 <p><b>The local-first, open-source AI notepad for meetings.</b></p>
 
+<p><b>English</b> · <a href="README.tr.md">Türkçe</a></p>
+
 <p>
     <a href="https://anarlog.so">Website</a>
     &nbsp;•&nbsp;
