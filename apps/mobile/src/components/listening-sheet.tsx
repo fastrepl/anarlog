@@ -30,7 +30,10 @@ function formatDuration(ms: number): string {
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
-function statusLabel(phase: RecorderPhase): string {
+function statusLabel(
+  phase: RecorderPhase,
+  failure: RecorderFailure | null,
+): string {
   switch (phase) {
     case "recording":
       return "Listening";
@@ -39,7 +42,9 @@ function statusLabel(phase: RecorderPhase): string {
     case "saving":
       return "Saving…";
     case "unavailable":
-      return "Microphone access needed";
+      return failure === "notification_permission_denied"
+        ? "Notification access needed"
+        : "Microphone access needed";
     case "save_error":
       return "Not saved yet";
     case "error":
@@ -82,7 +87,7 @@ export function ListeningSheet({
     : recoverable
       ? onRetry
       : onStop;
-  const label = statusLabel(phase);
+  const label = statusLabel(phase, failure);
   const elapsed =
     phase === "recording" || phase === "stalled"
       ? formatDuration(durationMs)
