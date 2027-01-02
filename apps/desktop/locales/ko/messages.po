@@ -11482,7 +11482,7 @@ msgstr "시작 {0}분 전"
 
 #: src/meeting/config.rs
 msgid "{0} The audio is saved, so you can transcribe it after the meeting."
-msgstr "{0} 오디오는 저장되어 있으니 회의가 끝난 후 텍스트로 변환할 수 있어요."
+msgstr "{0} 오디오는 저장됐어요. 회의 후 텍스트로 변환할 수 있어요."
 
 #: src
 msgid "{agent} was not found on this machine."
