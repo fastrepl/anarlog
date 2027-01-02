@@ -15,7 +15,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "Transcript too short to summarize ({characters}/{minimum} characters minimum)",
-                "요약하기에는 전사 내용이 너무 짧아요 (현재 {characters}자, 최소 {minimum}자)",
+                "요약하기에는 대화 내용이 너무 짧아요 (현재 {characters}자, 최소 {minimum}자)",
             ),
             ("Summary", "요약"),
             ("Generate summary", "요약 생성"),
@@ -85,15 +85,18 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
                 "온디바이스 전사 모델이 아직 다운로드되지 않았습니다. 설정에서 다운로드하세요.",
             ),
-            ("Recording without a transcript", "전사본 없는 녹음"),
+            (
+                "Recording without a transcript",
+                "녹음만 있고 텍스트는 없어요",
+            ),
             (
                 "Recording saved without a transcript",
-                "전사본 없이 녹음이 저장됨",
+                "녹음은 저장됐지만 텍스트로 변환되지 않았어요",
             ),
-            ("Transcribe now", "지금 전사"),
+            ("Transcribe now", "지금 텍스트로 변환"),
             (
                 "Transcribe this audio, or upload a transcript file.",
-                "이 오디오를 전사하거나 전사본 파일을 업로드하세요.",
+                "음성을 텍스트로 변환하거나 대화 내용 파일을 올리세요.",
             ),
             (
                 "{0} The audio is saved, so you can transcribe it after the meeting.",
@@ -2186,7 +2189,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Mute", "Выключить звук"),
             (
                 "New accounts start with a free Pro trial for transcripts and summaries.",
-                "Для новых учётных записей доступен бесплатный пробный период Pro с транскрипцией и конспектами.",
+                "Для новых учётных записей доступен бесплатный пробный период Pro с расшифровками и конспектами.",
             ),
             ("No CRM selected yet.", "CRM ещё не выбрана."),
             ("No templates found.", "Шаблоны не найдены."),
