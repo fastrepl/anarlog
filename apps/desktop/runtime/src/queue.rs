@@ -112,16 +112,20 @@ pub(crate) async fn run_with_limits(
         ShutdownPhase::StopServices,
     ] {
         let mut phase_tasks = JoinSet::new();
+        let mut running = Vec::new();
         while participants
             .first()
             .is_some_and(|participant| participant.phase == phase)
         {
-            let participant = participants.remove(0).run;
-            phase_tasks.spawn(async move {
-                AssertUnwindSafe(async move { participant().await })
+            let Participant {
+                registered_at, run, ..
+            } = participants.remove(0);
+            let task = phase_tasks.spawn(async move {
+                AssertUnwindSafe(async move { run().await })
                     .catch_unwind()
                     .await
             });
+            running.push((registered_at, task));
         }
         if phase_tasks.is_empty() {
             continue;
@@ -153,6 +157,11 @@ pub(crate) async fn run_with_limits(
                             .reset(tokio::time::Instant::now() + limits.phase_cap_extension(phase));
                     } else {
                         let timed_out = phase_tasks.len();
+                        let stalled = running
+                            .iter()
+                            .filter(|(_, task)| !task.is_finished())
+                            .map(|(registered_at, _)| registered_at.to_string())
+                            .collect::<Vec<_>>();
                         phase_tasks.abort_all();
                         let _ = tokio::time::timeout(limits.abort_drain_timeout, async {
                             while let Some(joined) = phase_tasks.join_next().await {
@@ -168,6 +177,7 @@ pub(crate) async fn run_with_limits(
                             ?phase,
                             timed_out,
                             unaborted,
+                            ?stalled,
                             "shutdown phase exceeded hard cap; aborting remaining participants"
                         );
                         errors.push(format!(

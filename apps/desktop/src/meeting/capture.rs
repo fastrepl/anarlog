@@ -7437,6 +7437,26 @@ impl CaptureService {
         abandoned
     }
 
+    pub fn set_discarded(&self, sessions: &[SessionId], deleted_at: Option<Arc<str>>) {
+        if let Some(group) = self.persistence_group() {
+            group.set_discarded(sessions, deleted_at);
+        }
+    }
+
+    pub fn confirm_discarded(&self, sessions: &[SessionId]) {
+        if let Some(group) = self.persistence_group() {
+            group.confirm_discarded(sessions);
+        }
+    }
+
+    pub(crate) fn persistence_group(&self) -> Option<PersistenceGroup> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .persistence_group
+            .clone()
+    }
+
     pub fn devices(&self) -> Result<oneshot::Receiver<Result<Devices>>> {
         let (reply, receive) = oneshot::channel();
         self.sender

@@ -1,5 +1,5 @@
 use serde_json::value::RawValue;
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 
 const LEGACY_MAIN_VALUES_ID: &str = "legacy_main_values_document";
 const LEGACY_SETTINGS_ID: &str = "legacy_settings_document";
@@ -33,81 +33,83 @@ pub async fn update_ignored_calendar_item(
     ignored: bool,
     now: &str,
 ) -> Result<(), String> {
-    let setting_id = kind.setting_id();
-    let key_field = kind.key_field();
-    let ids = [setting_id, LEGACY_MAIN_VALUES_ID, LEGACY_SETTINGS_ID];
-
     for _attempt in 0..5 {
         let mut transaction = pool
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(|error| error.to_string())?;
-
-        let attempt = async {
-            let rows = crate::list_app_setting_rows(&mut transaction, &ids)
+        if write_ignored_calendar_item(&mut transaction, kind, item_id, ignored, now).await? {
+            return transaction
+                .commit()
                 .await
-                .map_err(|error| error.to_string())?;
-            let direct = rows.iter().find(|row| row.id == setting_id);
-            let current = resolve_setting_list(&rows, setting_id);
-            let mut entries = current;
-            entries.retain(|raw| raw_key_field(raw, key_field).as_deref() != Some(item_id));
-            if ignored {
-                entries.push(
-                    RawValue::from_string(format!(
-                        "{{{}:{},\"last_seen\":{}}}",
-                        serde_json::to_string(key_field).map_err(|e| e.to_string())?,
-                        serde_json::to_string(item_id).map_err(|e| e.to_string())?,
-                        serde_json::to_string(now).map_err(|e| e.to_string())?,
-                    ))
-                    .map_err(|error| error.to_string())?,
-                );
-            }
-            let next_json = format!(
-                "[{}]",
-                entries
-                    .iter()
-                    .map(|raw| raw.get().to_string())
-                    .collect::<Vec<_>>()
-                    .join(",")
-            );
-
-            let updated = if let Some(direct) = direct {
-                crate::update_app_setting_value(
-                    &mut transaction,
-                    setting_id,
-                    &next_json,
-                    now,
-                    &direct.value_json,
-                )
-                .await
-                .map_err(|error| error.to_string())?
-            } else {
-                crate::insert_app_setting(&mut transaction, setting_id, &next_json, now)
-                    .await
-                    .map_err(|error| error.to_string())?
-            };
-            Ok::<u64, String>(updated)
+                .map_err(|error| error.to_string());
         }
-        .await;
-
-        match attempt {
-            Ok(1) => {
-                return transaction
-                    .commit()
-                    .await
-                    .map_err(|error| error.to_string());
-            }
-            Ok(_) => {
-                let _ = transaction.rollback().await;
-            }
-            Err(error) => {
-                let _ = transaction.rollback().await;
-                return Err(error);
-            }
-        }
+        transaction
+            .rollback()
+            .await
+            .map_err(|error| error.to_string())?;
     }
 
-    Err(format!("Setting {setting_id} changed too frequently"))
+    Err(format!(
+        "Setting {} changed too frequently",
+        kind.setting_id()
+    ))
+}
+
+pub async fn write_ignored_calendar_item(
+    connection: &mut SqliteConnection,
+    kind: IgnoredCalendarItemKind,
+    item_id: &str,
+    ignored: bool,
+    now: &str,
+) -> Result<bool, String> {
+    let setting_id = kind.setting_id();
+    let key_field = kind.key_field();
+    let ids = [setting_id, LEGACY_MAIN_VALUES_ID, LEGACY_SETTINGS_ID];
+
+    let rows = crate::list_app_setting_rows(&mut *connection, &ids)
+        .await
+        .map_err(|error| error.to_string())?;
+    let direct = rows.iter().find(|row| row.id == setting_id);
+    let current = resolve_setting_list(&rows, setting_id);
+    let mut entries = current;
+    entries.retain(|raw| raw_key_field(raw, key_field).as_deref() != Some(item_id));
+    if ignored {
+        entries.push(
+            RawValue::from_string(format!(
+                "{{{}:{},\"last_seen\":{}}}",
+                serde_json::to_string(key_field).map_err(|e| e.to_string())?,
+                serde_json::to_string(item_id).map_err(|e| e.to_string())?,
+                serde_json::to_string(now).map_err(|e| e.to_string())?,
+            ))
+            .map_err(|error| error.to_string())?,
+        );
+    }
+    let next_json = format!(
+        "[{}]",
+        entries
+            .iter()
+            .map(|raw| raw.get().to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+
+    let updated = if let Some(direct) = direct {
+        crate::update_app_setting_value(
+            &mut *connection,
+            setting_id,
+            &next_json,
+            now,
+            &direct.value_json,
+        )
+        .await
+        .map_err(|error| error.to_string())?
+    } else {
+        crate::insert_app_setting(&mut *connection, setting_id, &next_json, now)
+            .await
+            .map_err(|error| error.to_string())?
+    };
+    Ok(updated == 1)
 }
 
 fn raw_key_field(raw: &RawValue, key_field: &str) -> Option<String> {

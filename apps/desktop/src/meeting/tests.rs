@@ -7508,6 +7508,215 @@ async fn timed_out_retirement_frees_active_cap_and_still_drains_on_shutdown() {
 }
 
 #[tokio::test]
+async fn quitting_gives_up_only_on_a_deleted_notes_unsaved_words() {
+    let fixture = Fixture::new().await;
+    let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
+        .await
+        .unwrap();
+    let lease = group
+        .transcript(&fixture.runtime, fixture.transcript.clone())
+        .await
+        .unwrap();
+    let mut error = lease.handle().error.clone();
+    let set_deleted = async |deleted: Option<&str>| {
+        fixture
+            .sql(
+                "UPDATE sessions SET deleted_at = ? WHERE id = ?",
+                vec![json!(deleted), json!(fixture.session)],
+            )
+            .await;
+    };
+
+    set_deleted(Some("deleted")).await;
+    lease.push(delta("undone", "kept", 1_000)).await.unwrap();
+    error.wait_for(Option::is_some).await.unwrap();
+    set_deleted(None).await;
+    lease.flush().await.unwrap();
+    let saved = fixture
+        .store
+        .snapshot(fixture.transcript.clone())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(saved.words.len(), 1);
+
+    error.mark_unchanged();
+    set_deleted(Some("deleted")).await;
+    group.set_discarded(
+        std::slice::from_ref(&fixture.session),
+        Some("deleted".into()),
+    );
+    group.confirm_discarded(std::slice::from_ref(&fixture.session));
+    lease
+        .push(delta("deleted", "unwanted", 2_000))
+        .await
+        .unwrap();
+    error.wait_for(Option::is_some).await.unwrap();
+    drop(lease);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn quitting_reports_unsaved_words_unless_their_note_was_deleted_here() {
+    let quit = async |refuse: &[&str], confirmed: Option<&str>| {
+        let fixture = Fixture::new().await;
+        let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
+            .await
+            .unwrap();
+        let lease = group
+            .transcript(&fixture.runtime, fixture.transcript.clone())
+            .await
+            .unwrap();
+        for change in refuse {
+            fixture.sql(change, Vec::new()).await;
+        }
+        group.set_discarded(
+            std::slice::from_ref(&fixture.session),
+            confirmed.map(Into::into),
+        );
+        group.confirm_discarded(std::slice::from_ref(&fixture.session));
+        lease.push(delta("word", "kept", 1_000)).await.unwrap();
+        fixture.runtime.shutdown().await
+    };
+    let (deleted_elsewhere, replaced, missing_transcript, missing_note, moved, deleted_again) = tokio::join!(
+        quit(&["UPDATE sessions SET deleted_at = 'deleted'"], None),
+        quit(
+            &["UPDATE transcripts SET deleted_at = 'replaced'"],
+            Some("deleted")
+        ),
+        quit(&["DELETE FROM transcripts"], Some("deleted")),
+        quit(&["DELETE FROM sessions"], Some("deleted")),
+        quit(
+            &[
+                "INSERT INTO sessions (id, title, locked) VALUES ('kept', 'Kept', 1)",
+                "UPDATE transcripts SET session_id = 'kept'",
+                "UPDATE sessions SET deleted_at = 'deleted' WHERE id != 'kept'",
+            ],
+            Some("deleted"),
+        ),
+        quit(
+            &["UPDATE sessions SET deleted_at = 'elsewhere'"],
+            Some("deleted"),
+        ),
+    );
+    assert!(deleted_elsewhere.is_err());
+    assert!(replaced.is_err());
+    assert!(missing_transcript.is_err());
+    assert!(missing_note.is_err());
+    assert!(moved.is_err());
+    assert!(deleted_again.is_err());
+}
+
+#[tokio::test]
+async fn quitting_reports_words_recorded_after_a_deleted_note_came_back() {
+    let quit = async |confirmed_before_recording: bool| {
+        let fixture = Fixture::new().await;
+        let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
+            .await
+            .unwrap();
+        let session = std::slice::from_ref(&fixture.session);
+        group.set_discarded(session, Some("deleted".into()));
+        if confirmed_before_recording {
+            group.confirm_discarded(session);
+        }
+        let lease = group
+            .transcript(&fixture.runtime, fixture.transcript.clone())
+            .await
+            .unwrap();
+        group.confirm_discarded(session);
+        fixture
+            .sql("UPDATE sessions SET deleted_at = 'deleted'", Vec::new())
+            .await;
+        lease.push(delta("word", "kept", 1_000)).await.unwrap();
+        fixture.runtime.shutdown().await
+    };
+    let (confirmed_first, recorded_first) = tokio::join!(quit(true), quit(false));
+    assert!(confirmed_first.is_err());
+    assert!(recorded_first.is_err());
+}
+
+#[tokio::test]
+async fn a_note_locked_while_recording_takes_only_its_own_recordings_words() {
+    let fixture = Fixture::new().await;
+    let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
+        .await
+        .unwrap();
+    let lease = group
+        .transcript(&fixture.runtime, fixture.transcript.clone())
+        .await
+        .unwrap();
+    let set_locked = async |locked: bool| {
+        fixture
+            .sql(
+                "UPDATE sessions SET locked = ? WHERE id = ?",
+                vec![json!(locked), json!(fixture.session)],
+            )
+            .await;
+    };
+    let read = async || {
+        fixture
+            .store
+            .snapshot(fixture.transcript.clone())
+            .unwrap()
+            .receive()
+            .await
+    };
+    set_locked(true).await;
+    lease.push(delta("word", "recorded", 1_000)).await.unwrap();
+    lease.flush().await.unwrap();
+    assert!(read().await.is_err());
+    let edit = fixture
+        .store
+        .journal(
+            fixture.transcript.clone(),
+            "edit".into(),
+            delta("edit", "edit", 2_000),
+        )
+        .unwrap()
+        .receive()
+        .await;
+    assert!(edit.is_err());
+
+    set_locked(false).await;
+    assert_eq!(read().await.unwrap().words.len(), 1);
+    drop(lease);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn words_follow_a_transcript_moved_to_an_opened_locked_note() {
+    let fixture = Fixture::new().await;
+    let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
+        .await
+        .unwrap();
+    let lease = group
+        .transcript(&fixture.runtime, fixture.transcript.clone())
+        .await
+        .unwrap();
+    let target = uuid::Uuid::new_v4().to_string();
+    fixture
+        .sql(
+            "INSERT INTO sessions (id, title, locked) VALUES (?, 'Target', 1)",
+            vec![json!(target)],
+        )
+        .await;
+    fixture
+        .sql("UPDATE transcripts SET session_id = ?", vec![json!(target)])
+        .await;
+
+    lease.push(delta("word", "moved", 1_000)).await.unwrap();
+    let mut error = lease.handle().error.clone();
+    error.wait_for(Option::is_some).await.unwrap();
+
+    super::access::open(&target);
+    lease.flush().await.unwrap();
+    super::access::close(&target);
+    drop(lease);
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn live_flush_never_acquires_admission_or_blocks_try_push_with_busy() {
     use std::sync::atomic::AtomicUsize;
 

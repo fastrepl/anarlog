@@ -1,11 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use anlg_listener_core::LiveTranscriptDelta;
 use anlg_transcript::WordState;
-use desktop_runtime::{Result, RuntimeHandle, ServiceError, Services};
+use desktop_runtime::{Result, RuntimeHandle, ServiceError, Services, SessionId};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch};
 
 use super::model::{MAX_TEXT, MAX_WORDS, failure, validate_delta};
@@ -17,6 +17,12 @@ pub const FLUSH_TIMEOUT: Duration = Duration::from_secs(20);
 const CHANNEL_LAG_MS: i64 = 90_000;
 
 type FinalEnds = Arc<Mutex<BTreeMap<i32, i64>>>;
+type Discarded = Arc<Mutex<HashMap<SessionId, Deletion>>>;
+
+struct Deletion {
+    at: Arc<str>,
+    confirmed: bool,
+}
 
 struct Entry {
     delta: LiveTranscriptDelta,
@@ -115,9 +121,20 @@ pub struct Persistence {
 }
 
 impl Persistence {
-    async fn spawn(runtime: &RuntimeHandle, transcript: Arc<str>) -> Result<Self> {
+    async fn spawn(
+        runtime: &RuntimeHandle,
+        transcript: Arc<str>,
+        discarded: Discarded,
+    ) -> Result<Self> {
         runtime
             .submit(move |services| async move {
+                let session = store::recording_session(&services, &transcript).await?;
+                if let Some(session) = &session {
+                    discarded
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .remove(session);
+                }
                 let (sender, receiver) = mpsc::channel(16);
                 let (error, state) = watch::channel(None);
                 let admission = Arc::new(Admission::new());
@@ -126,6 +143,8 @@ impl Persistence {
                 tokio::spawn(run(
                     services,
                     transcript,
+                    session,
+                    discarded,
                     receiver,
                     error,
                     admission.clone(),
@@ -148,7 +167,7 @@ impl Persistence {
     }
 
     pub async fn install(runtime: &RuntimeHandle, transcript: Arc<str>) -> Result<Self> {
-        let handle = Self::spawn(runtime, transcript).await?;
+        let handle = Self::spawn(runtime, transcript, Discarded::default()).await?;
         let flush = handle.clone();
         runtime
             .register_flush(Box::new(move || {
@@ -457,6 +476,7 @@ impl PersistenceRetirer {
 
 #[derive(Clone, Default)]
 pub struct PersistenceGroup {
+    discarded: Discarded,
     members: Arc<Mutex<Vec<GroupMember>>>,
     next_id: Arc<AtomicU64>,
 }
@@ -472,6 +492,38 @@ impl PersistenceGroup {
             .receive()
             .await?;
         Ok(group)
+    }
+
+    pub fn set_discarded(&self, sessions: &[SessionId], deleted_at: Option<Arc<str>>) {
+        let mut discarded = self
+            .discarded
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        for session in sessions {
+            if let Some(deleted_at) = &deleted_at {
+                discarded.insert(
+                    session.clone(),
+                    Deletion {
+                        at: deleted_at.clone(),
+                        confirmed: false,
+                    },
+                );
+            } else {
+                discarded.remove(session);
+            }
+        }
+    }
+
+    pub fn confirm_discarded(&self, sessions: &[SessionId]) {
+        let mut discarded = self
+            .discarded
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        for session in sessions {
+            if let Some(deletion) = discarded.get_mut(session) {
+                deletion.confirmed = true;
+            }
+        }
     }
 
     async fn flush_all(&self) -> Result<()> {
@@ -507,7 +559,7 @@ impl PersistenceGroup {
         if !has_room(&self.prune()) {
             return Err(ServiceError::Busy);
         }
-        let handle = Persistence::spawn(runtime, transcript).await?;
+        let handle = Persistence::spawn(runtime, transcript, self.discarded.clone()).await?;
         let mut members = self.prune();
         if !has_room(&members) {
             handle.close_immediately();
@@ -583,15 +635,51 @@ pub fn coalesce(deltas: impl IntoIterator<Item = LiveTranscriptDelta>) -> LiveTr
     }
 }
 
+async fn given_up_at_quit(
+    services: &Services,
+    transcript: &str,
+    session: Option<&SessionId>,
+    discarded: &Discarded,
+) -> bool {
+    let Some(session) = session else {
+        return false;
+    };
+    if !services.shutdown_requested.is_cancelled() {
+        return false;
+    }
+    let deleted_at = discarded
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get(session)
+        .filter(|deletion| deletion.confirmed)
+        .map(|deletion| deletion.at.clone());
+    let Some(deleted_at) = deleted_at else {
+        return false;
+    };
+    matches!(
+        store::was_note_deleted(services, transcript, session, &deleted_at).await,
+        Ok(true)
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn run(
     services: Services,
     transcript: Arc<str>,
+    session: Option<SessionId>,
+    discarded: Discarded,
     mut receiver: mpsc::Receiver<Command>,
     errors: watch::Sender<Option<ServiceError>>,
     admission: Arc<Admission>,
     pending_entries: Arc<AtomicUsize>,
     final_ends: FinalEnds,
 ) {
+    let access = || {
+        session
+            .as_ref()
+            .map_or_else(super::access::param, super::access::including)
+    };
+    let mut quitting = false;
     while let Some(first) = receiver.recv().await {
         let mut entries = Vec::new();
         let mut barrier = None;
@@ -622,7 +710,7 @@ async fn run(
             }));
             let mut backoff = Duration::from_millis(250);
             loop {
-                let write = store::journal(&services, &transcript, &operation, &delta);
+                let write = store::journal(&services, &transcript, &operation, &delta, access());
                 tokio::pin!(write);
                 let result = match tokio::time::timeout(WRITE_TIMEOUT, &mut write).await {
                     Ok(result) => result,
@@ -648,10 +736,30 @@ async fn run(
                         }
                         break;
                     }
+                    Err(_)
+                        if given_up_at_quit(
+                            &services,
+                            &transcript,
+                            session.as_ref(),
+                            &discarded,
+                        )
+                        .await =>
+                    {
+                        tracing::info!("stopped saving words for a deleted note at quit");
+                        pending_entries.fetch_sub(entry_count, Ordering::Release);
+                        break;
+                    }
                     Err(error) => {
                         errors.send_replace(Some(error));
-                        tokio::time::sleep(backoff).await;
-                        backoff = (backoff * 2).min(Duration::from_secs(5));
+                        tokio::select! {
+                            _ = tokio::time::sleep(backoff) => {
+                                backoff = (backoff * 2).min(Duration::from_secs(5));
+                            }
+                            _ = services.shutdown_requested.cancelled(), if !quitting => {
+                                quitting = true;
+                                backoff = Duration::from_millis(250);
+                            }
+                        }
                     }
                 }
             }
@@ -660,8 +768,9 @@ async fn run(
         if let Some(reply) = barrier {
             let result = async {
                 for _ in 0..5 {
-                    let snapshot = store::load(&services, transcript.clone()).await?;
-                    match store::save(&services, snapshot).await {
+                    let snapshot =
+                        store::load_snapshot(&services, transcript.clone(), true, access()).await?;
+                    match store::save_with_access(&services, snapshot, access()).await {
                         Err(ServiceError::Conflict) => continue,
                         result => return result,
                     }
@@ -669,6 +778,15 @@ async fn run(
                 Err(ServiceError::Conflict)
             }
             .await;
+            let result = match result {
+                Err(_)
+                    if given_up_at_quit(&services, &transcript, session.as_ref(), &discarded)
+                        .await =>
+                {
+                    Ok(())
+                }
+                result => result,
+            };
             if let Err(error) = &result {
                 errors.send_replace(Some(error.clone()));
             } else if admission.phase() == Phase::Retired

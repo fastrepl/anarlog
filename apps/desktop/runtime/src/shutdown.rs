@@ -1,5 +1,6 @@
 use std::{
     any::Any,
+    panic::Location,
     sync::{Arc, Weak},
     time::Duration,
 };
@@ -35,6 +36,7 @@ impl ShutdownPhase {
 
 pub(crate) struct Participant {
     pub(crate) phase: ShutdownPhase,
+    pub(crate) registered_at: &'static Location<'static>,
     owner: Option<Weak<dyn Any + Send + Sync>>,
     pub(crate) run: FlushParticipant,
 }
@@ -48,6 +50,7 @@ impl Participant {
 }
 
 impl RuntimeHandle {
+    #[track_caller]
     pub fn register_shutdown(
         &self,
         phase: ShutdownPhase,
@@ -55,11 +58,13 @@ impl RuntimeHandle {
     ) -> Result<Reply<()>> {
         self.register(Participant {
             phase,
+            registered_at: Location::caller(),
             owner: None,
             run: participant,
         })
     }
 
+    #[track_caller]
     pub fn register_owned_flush<T: Any + Send + Sync>(
         &self,
         owner: &Arc<T>,
@@ -68,6 +73,7 @@ impl RuntimeHandle {
         let owner: Weak<dyn Any + Send + Sync> = Arc::downgrade(owner) as Weak<T>;
         self.register(Participant {
             phase: ShutdownPhase::ApplicationState,
+            registered_at: Location::caller(),
             owner: Some(owner),
             run: participant,
         })
