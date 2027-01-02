@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
-use crate::{Error, agent::Agent, release};
+use crate::{Error, agent, release};
 
 const MIN_VERSION: (u64, u64, u64) = (1, 5, 1);
 const AGENT_NAME: &str = "antigravity-acp";
@@ -108,7 +108,7 @@ async fn identify(
 ) -> Result<(String, String), Error> {
     let cwd = tempfile::tempdir()
         .map_err(|error| Error::Failed(format!("Couldn't prepare Google Antigravity: {error}")))?;
-    let agent = Agent::spawn(runtime, profile, cwd.path(), None)?;
+    let agent = agent::spawn(runtime, profile, cwd.path(), None)?;
     let reply = tokio::time::timeout(
         Duration::from_secs(60),
         crate::initialize(&agent, client_version),

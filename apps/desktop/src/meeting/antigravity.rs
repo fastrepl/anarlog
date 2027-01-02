@@ -52,7 +52,7 @@ pub async fn resolve(
     })
 }
 
-fn prompt(request: &Request) -> (String, String) {
+pub(super) fn prompt(request: &Request) -> (String, String) {
     let mut instructions = Vec::new();
     let mut turns = Vec::new();
     for message in &request.messages {
@@ -94,7 +94,7 @@ fn prompt(request: &Request) -> (String, String) {
     (instructions.join("\n\n"), prompt)
 }
 
-fn unfence(text: &str) -> String {
+pub(super) fn unfence(text: &str) -> String {
     let trimmed = text.trim();
     trimmed
         .strip_prefix("```json")
