@@ -6388,7 +6388,7 @@ msgstr "Restartēšana pēc {0} s"
 #: src/editor/transcript.rs
 #: src/meeting/floating.rs
 msgid "Recording without a transcript"
-msgstr "Ierakstīšana bez transkripta"
+msgstr "Ir tikai audio ieraksts, bez transkripta"
 
 #: src/application/notifications.rs
 msgid "Recording saved without a transcript"
@@ -6549,11 +6549,11 @@ msgstr "Šī lietotne nevarēja ievietot tekstu. Kopējiet pēdējo diktējumu s
 
 #: src/dictation/insertion/linux.rs
 msgid "Could not verify the inserted dictation. Review the field or copy the transcript from Settings > Dictation."
-msgstr "Neizdevās pārbaudīt ievietoto diktējumu. Pārskatiet lauku vai kopējiet transkriptu sadaļā Iestatījumi > Diktēšana."
+msgstr "Neizdevās pārbaudīt ievietoto diktējumu. Pārskatiet lauku vai kopējiet pēdējo diktējumu sadaļā Iestatījumi > Diktēšana."
 
 #: src/dictation/insertion/linux.rs
 msgid "The app did not insert the full dictation. Review the field or copy the transcript from Settings > Dictation."
-msgstr "Lietotne neievietoja visu diktējumu. Pārskatiet lauku vai kopējiet transkriptu sadaļā Iestatījumi > Diktēšana."
+msgstr "Lietotne neievietoja visu diktējumu. Pārskatiet lauku vai kopējiet pēdējo diktējumu sadaļā Iestatījumi > Diktēšana."
 
 #: src/dictation/insertion/windows.rs
 msgid "The focused text field changed. Copy your last dictation from Settings > Dictation."

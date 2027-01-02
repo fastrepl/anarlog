@@ -39,7 +39,7 @@ msgstr "라벨 편집"
 
 #: src/workspace/open_note/summary.rs
 msgid "Finalizing transcript..."
-msgstr "전사본 마무리 중..."
+msgstr "텍스트 변환을 마무리하는 중..."
 
 #: src/product/pages.rs
 msgid "Full width"
@@ -131,7 +131,7 @@ msgstr "이미 결제 중인 플랜으로 로그인하세요. 요청은 해당 �
 
 #: src/meeting/upload.rs
 msgid "Some audio may already have been sent to your transcription provider, so Anarlog won't send it again unless you retry."
-msgstr "오디오 일부가 사용 중인 전사 제공업체로 이미 전송됐을 수 있어요. 그래서 직접 다시 시도하지 않는 한 Anarlog가 그 오디오를 다시 보내지 않아요."
+msgstr "오디오 일부가 사용 중인 음성 인식 제공업체로 이미 전송됐을 수 있어요. 그래서 직접 다시 시도하지 않는 한 Anarlog가 그 오디오를 다시 보내지 않아요."
 
 #: src/product/providers.rs
 msgid "Subscription"
@@ -143,7 +143,7 @@ msgstr "구독"
 
 #: src/meeting/upload.rs
 msgid "Transcription stopped"
-msgstr "전사가 중지됐어요"
+msgstr "텍스트 변환이 중지됐어요"
 
 #. placeholder {0}: group.sessionIds.length
 #: src/sidebar/toast/undo-delete-toast.tsx
@@ -334,11 +334,11 @@ msgstr "기록이 조금 더 필요해요"
 
 #: src/automations/starters.tsx
 msgid "A Markdown file or Google document with the meeting summary and transcript."
-msgstr "회의 요약과 전사본이 담긴 Markdown 파일 또는 Google 문서"
+msgstr "회의 요약과 대화 내용이 담긴 Markdown 파일 또는 Google 문서"
 
 #: src/automations/starters.tsx
 msgid "A Markdown file with the note, summary, and transcript."
-msgstr "노트, 요약, 전사본이 담긴 Markdown 파일"
+msgstr "노트, 요약, 대화 내용이 담긴 Markdown 파일"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "a month ago"
@@ -830,7 +830,7 @@ msgstr "Apple 캘린더 접근 권한이 꺼져 있어요"
 
 #: src/product/pages.rs
 msgid "Applies to recordings and imported audio or transcripts. You can still generate summaries manually."
-msgstr "녹음과 가져온 오디오 또는 전사본에 적용돼요. 요약은 계속 직접 생성할 수 있어요."
+msgstr "녹음과 가져온 오디오 또는 대화 내용에 적용돼요. 요약은 계속 직접 생성할 수 있어요."
 
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "Apply to all"
@@ -988,7 +988,7 @@ msgstr "기본 URL"
 
 #: src/settings/stats/insights.tsx
 msgid "Based on captured conversations, including imported transcripts. Each conversation is counted once, on its first capture day in the selected period, using your calendar timezone. Deleted conversations are excluded."
-msgstr "가져온 전사본을 포함해 기록된 대화를 기준으로 해요. 각 대화는 캘린더 시간대를 기준으로 선택한 기간 안에서 처음 기록된 날에 한 번만 집계돼요. 삭제한 대화는 제외돼요."
+msgstr "기록한 대화와 가져온 대화를 모두 포함해요. 각 대화는 캘린더 시간대를 기준으로 선택한 기간 안에서 처음 기록된 날에 한 번만 집계돼요. 삭제한 대화는 제외돼요."
 
 #: src/chat/components/body/empty.tsx
 msgid "Based on the conversation so far, suggest a few questions I could ask next."
@@ -1272,7 +1272,7 @@ msgstr "팀 선택"
 
 #: src/settings/ai/stt/local-file-model.tsx
 msgid "Choose a transcription model"
-msgstr "전사 모델 선택"
+msgstr "음성 인식 모델 선택"
 
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Choose at least one section to export."
@@ -1429,11 +1429,11 @@ msgstr "{0} 획득"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Collected badges stay yours on this device, even when you delete a note or take a break. Imported transcripts count; the welcome demo doesn't."
-msgstr "획득한 배지는 노트를 삭제하거나 잠시 쉬어도 이 기기에 그대로 남아요. 가져온 전사본은 집계되지만, 환영 데모는 집계되지 않아요."
+msgstr "획득한 배지는 노트를 삭제하거나 잠시 쉬어도 이 기기에 그대로 남아요. 가져온 대화도 집계되지만, 환영 데모는 집계되지 않아요."
 
 #: src/automations/starters.tsx
 msgid "Combine metadata, summary, notes, and transcript."
-msgstr "메타데이터, 요약, 노트, 전사본을 합쳐요."
+msgstr "메타데이터, 요약, 노트, 대화 내용을 합쳐요."
 
 #: src/task/resource-view.tsx
 msgid "comment"
@@ -1759,7 +1759,7 @@ msgstr "음성 입력을 시작하지 못했어요"
 
 #: src/chat/components/input/use-dictation.ts
 msgid "Could not transcribe voice input"
-msgstr "음성 입력을 전사하지 못했어요"
+msgstr "음성 입력을 텍스트로 변환하지 못했어요"
 
 #: src/session-sharing/management-panel.tsx
 msgid "Could not update general access."
@@ -2089,7 +2089,7 @@ msgstr "받아쓰기 단축키"
 
 #: src/product/pages.rs
 msgid "Dictation uses the model you pick in Voice. If that model can't transcribe a dictation, Pro accounts may fall back to Pro cloud transcription."
-msgstr "받아쓰기는 음성 설정에서 선택한 모델을 사용해요. 이 모델로 받아쓰기를 전사할 수 없으면 Pro 계정에서는 Pro 클라우드 전사로 대신 처리할 수 있어요."
+msgstr "받아쓰기는 음성 설정에서 선택한 모델을 사용해요. 이 모델로 말한 내용을 텍스트로 변환할 수 없으면 Pro 계정에서는 Pro 클라우드 음성 인식으로 대신 처리할 수 있어요."
 
 #: src/settings/dictation.tsx
 #: src/settings/dictionary/index.tsx
@@ -2348,7 +2348,7 @@ msgstr "일정 알림"
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
-msgstr "이 자동화를 활성화한 뒤 요약되는 모든 노트는 요약과 전사본이 담긴 파일 하나로, 선택한 형식에 맞춰 여기에 저장돼요. Anarlog가 열려 있어야 해요."
+msgstr "이 자동화를 활성화한 뒤 요약되는 모든 노트는 요약과 대화 내용이 담긴 파일 하나로, 선택한 형식에 맞춰 여기에 저장돼요. Anarlog가 열려 있어야 해요."
 
 #: src/folders/sidebar.tsx
 msgid "Everyone in {name}"
@@ -2571,7 +2571,7 @@ msgstr ""
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "Generating transcript..."
-msgstr "전사본을 생성하는 중..."
+msgstr "음성을 텍스트로 변환하는 중..."
 
 #: src/settings/referrals.tsx
 msgid "Get one free month when a friend signs up through your link and starts their free trial. Invite up to 3 friends. Each friend gets 30 days of Pro free."
@@ -2716,7 +2716,7 @@ msgstr "기록 {0}/{1}"
 #: src/settings/stats/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Hours transcribed"
-msgstr "전사한 시간"
+msgstr "기록된 대화 시간"
 
 #: src/settings/ai/llm/select.tsx
 msgid "How much the model thinks before answering. Default leaves it to the provider."
@@ -2748,7 +2748,7 @@ msgstr "친구가 내 링크로 가입하고 무료 체험을 시작했는데도
 
 #: src/onboarding/index.tsx
 msgid "Import notes and transcripts from the meeting apps you already use."
-msgstr "이미 사용 중인 회의 앱에서 노트와 전사본을 가져오세요."
+msgstr "이미 사용 중인 회의 앱에서 노트와 대화 내용을 가져오세요."
 
 #. placeholder {0}: result.imported
 #. placeholder {1}: result.matched
@@ -3108,7 +3108,7 @@ msgstr "실시간"
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Live transcript preview"
-msgstr "실시간 전사 미리보기"
+msgstr "받아쓴 내용 실시간 미리보기"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Living Library"
@@ -3261,7 +3261,7 @@ msgstr "MCP 서버"
 #. placeholder {0}: number.format(stats.timedConversations)
 #: src/settings/stats/insights.tsx
 msgid "Median transcribed time. Conversations with timing: {0}."
-msgstr "전사된 시간의 중앙값이에요. 시간 정보가 있는 대화: {0}개."
+msgstr "기록된 대화 길이의 중앙값이에요. 시간 정보가 있는 대화: {0}개."
 
 #: src/settings/ai/llm/select.tsx
 msgid "Medium"
@@ -3682,7 +3682,7 @@ msgstr "아직 템플릿 없음"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "No transcript available"
-msgstr "전사본이 없어요"
+msgstr "표시할 대화 내용이 없어요"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "None"
@@ -3807,7 +3807,7 @@ msgstr "온디바이스 모델은 텍스트가 표시되기까지 준비하는 �
 
 #: src/settings/general/billing.tsx
 msgid "On-device transcription, recordings, and your own keys."
-msgstr "온디바이스 전사, 녹음, 내 키 사용."
+msgstr "온디바이스 음성 인식, 녹음, 내 키 사용."
 
 #: src/folders/folder-editor.tsx
 #: src/settings/general/default-share-access.tsx
@@ -4073,7 +4073,7 @@ msgstr "요약이나 동기화가 끝나면 소리 재생"
 
 #: src/product/pages.rs
 msgid "Play or pause the recording in Transcript"
-msgstr "전사본에서 녹음 재생 또는 일시 중지"
+msgstr "'대화 내용' 탭에서 녹음 재생 또는 일시 중지"
 
 #: src/settings/team/index.tsx
 msgid "Policies"
@@ -4212,11 +4212,11 @@ msgstr "인용"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "Re-transcribe"
-msgstr "다시 전사"
+msgstr "텍스트로 다시 변환"
 
 #: src/session/components/note-input/transcript/actions.ts
 msgid "Re-transcription failed"
-msgstr "재전사 실패"
+msgstr "텍스트로 다시 변환하지 못했어요"
 
 #: src/settings/general/notification.tsx
 msgid "Ready"
@@ -4236,7 +4236,7 @@ msgstr "추론 강도"
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Reasoning models think through the transcript before writing."
-msgstr "추론 모델은 글을 쓰기 전에 전사본을 차근차근 검토해요."
+msgstr "추론 모델은 글을 쓰기 전에 대화 내용을 차근차근 검토해요."
 
 #: src/chat/components/body/empty.tsx
 msgid "Recap the last 5 minutes."
@@ -4597,7 +4597,7 @@ msgstr "초안 저장"
 
 #: src/automations/starters.tsx
 msgid "Save meeting summaries and transcripts to a Google Drive folder."
-msgstr "회의 요약과 전사본을 Google Drive 폴더에 저장해요."
+msgstr "회의 요약과 대화 내용을 Google Drive 폴더에 저장해요."
 
 #: src/automations/starters.tsx
 msgid "Save meetings to Google Drive"
@@ -4625,7 +4625,7 @@ msgstr "회의 채팅을 메모에 저장"
 
 #: src/automations/starters.tsx
 msgid "Save the summary and transcript to the selected folder."
-msgstr "요약과 전사본을 선택한 폴더에 저장해요."
+msgstr "요약과 대화 내용을 선택한 폴더에 저장해요."
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Save this key in a password manager. New devices can usually be approved from another device; this key is your fallback and will not be shown again."
@@ -5047,7 +5047,7 @@ msgstr "다시 로그인"
 
 #: src/settings/general/account.tsx
 msgid "Sign in for cloud transcription, AI models, and sharing."
-msgstr "로그인하면 클라우드 전사, AI 모델, 공유 기능을 사용할 수 있어요."
+msgstr "로그인하면 클라우드 음성 인식, AI 모델, 공유 기능을 사용할 수 있어요."
 
 #: src/settings/todo/github.tsx
 msgid "Sign in for private repo access."
@@ -5214,7 +5214,7 @@ msgstr "다른 대상을 추가하세요. 단계는 위에서 아래로 실행�
 
 #: src/session/components/note-input/enhanced/config-error.tsx
 msgid "Start a Pro trial or add your own LLM API key to generate a summary from this transcript."
-msgstr "이 전사본으로 요약을 생성하려면 Pro 체험을 시작하거나 본인의 LLM API 키를 추가하세요."
+msgstr "이 대화 내용으로 요약을 생성하려면 Pro 체험을 시작하거나 본인의 LLM API 키를 추가하세요."
 
 #: src/settings/general/app-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -5328,7 +5328,7 @@ msgstr "공유 중지"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "Stop transcription"
-msgstr "전사 중지"
+msgstr "텍스트 변환 중지"
 
 #: src/settings/general/meeting-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -5619,7 +5619,7 @@ msgstr "이 Outlook 계정에는 사용 가능한 클라우드 사서함이 필�
 
 #: src/meeting/live.rs
 msgid "This recording started with on-device transcription."
-msgstr "이 녹음은 온디바이스 전사로 시작되었어요."
+msgstr "이 녹음은 온디바이스 음성 인식으로 시작됐어요."
 
 #: src/settings/plan-gate.tsx
 msgid "This requires Anarlog Pro"
@@ -5656,22 +5656,22 @@ msgstr ""
 
 #: src/chat/components/input/index.tsx
 msgid "Transcribing voice input"
-msgstr "음성 입력을 전사하는 중"
+msgstr "음성 입력을 텍스트로 변환하는 중"
 
 #: src/chat/components/input/index.tsx
 #: src/settings/dictation.tsx
 msgid "Transcribing…"
-msgstr "전사하는 중…"
+msgstr "텍스트로 변환하는 중…"
 
 #: src/session/components/note-input/header-transcript.tsx
 #: src/session/components/outer-header/overflow/export-modal.tsx
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Transcript"
-msgstr "전사본"
+msgstr "대화 내용"
 
 #: src/workspace/open_note/summary.rs
 msgid "Transcript is still being written."
-msgstr "전사본을 아직 작성하는 중이에요."
+msgstr "아직 음성을 텍스트로 변환하고 있어요."
 
 #: src/workspace/open_note/summary.rs
 msgid "Transcript too short to summarize ({characters}/{minimum} characters minimum)"
@@ -5680,16 +5680,16 @@ msgstr ""
 #: src/settings/ai/stt/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Transcription"
-msgstr "전사"
+msgstr "음성 인식"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 #: src/stt/useRunBatch.ts
 msgid "Transcription failed"
-msgstr "전사 실패"
+msgstr "텍스트로 변환하지 못했어요"
 
 #: src/sidebar/toast/registry.tsx
 msgid "Transcription provider needed"
-msgstr "전사 제공업체가 필요해요"
+msgstr "음성 인식 제공업체가 필요해요"
 
 #: src/templates/template-icon-picker.tsx
 msgid "Travel & Places"
@@ -5910,7 +5910,7 @@ msgstr "오디오 업로드"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "Upload audio or a transcript file to populate this note."
-msgstr "오디오나 전사본 파일을 업로드해 이 노트를 채우세요."
+msgstr "오디오나 대화 내용 파일을 업로드하면 이 노트에서 대화 내용을 볼 수 있어요."
 
 #: src/automations/starters.tsx
 msgid "Upload to Google Drive folder"
@@ -5919,7 +5919,7 @@ msgstr "Google Drive 폴더에 업로드"
 #: src/session/components/note-input/transcript/screens/empty.tsx
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Upload transcript"
-msgstr "전사본 업로드"
+msgstr "대화 내용 파일 업로드"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Uploads meeting content for remote access while Anarlog is closed."
@@ -5985,7 +5985,7 @@ msgstr "회사 이메일 사용"
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
-msgstr "앱, 전사본, 요약에 사용돼요"
+msgstr "앱, 대화 내용, 요약에 사용돼요"
 
 #: src/settings/team/index.tsx
 msgid "Verify domain"
@@ -6044,7 +6044,7 @@ msgstr "회의 녹음이 끝날 때까지 기다려요."
 
 #: src/automations/starters.tsx
 msgid "Wait until the transcript and note are complete."
-msgstr "전사본과 노트가 완성될 때까지 기다려요."
+msgstr "대화 내용과 노트가 완성될 때까지 기다려요."
 
 #: src/settings/sync/index.tsx
 msgid "Waiting for an existing device"
@@ -6263,11 +6263,11 @@ msgstr "IT 관리자가 이 기기에서 AI 요약과 채팅을 꺼 두었어요
 
 #: src/billing/trial-ended-dialog.tsx
 msgid "Your notes and recordings are safe. Free local transcription still works. Upgrade anytime to keep Pro features."
-msgstr "노트와 녹음은 안전하게 보관돼요. 무료 로컬 전사도 계속 사용할 수 있어요. 언제든지 업그레이드해 Pro 기능을 다시 사용하세요."
+msgstr "노트와 녹음은 안전하게 보관돼요. 무료 로컬 음성 인식도 계속 사용할 수 있어요. 언제든지 업그레이드해 Pro 기능을 다시 사용하세요."
 
 #: src/billing/trial-ended-dialog.tsx
 msgid "Your notes and recordings are safe. Upgrade anytime to keep cloud transcription and Pro features, or configure your own transcription provider."
-msgstr "노트와 녹음은 안전하게 보관돼요. 언제든지 업그레이드해 클라우드 전사와 Pro 기능을 다시 사용하거나, 사용할 전사 제공업체를 직접 설정하세요."
+msgstr "노트와 녹음은 안전하게 보관돼요. 언제든지 업그레이드해 클라우드 음성 인식과 Pro 기능을 다시 사용하거나, 사용할 음성 인식 제공업체를 직접 설정하세요."
 
 #: src/settings/sync/index.tsx
 msgid "Your notes remain available locally. Try again in a moment."
@@ -6438,7 +6438,7 @@ msgstr "팀에서 사용하는 이메일 도메인을 각각 추가한 다음 DN
 
 #: src
 msgid "Add this language in System Settings > General > Language & Region to transcribe it with Apple Speech."
-msgstr "Apple Speech로 이 언어를 전사하려면 시스템 설정 > 일반 > 언어 및 지역에서 이 언어를 추가하세요."
+msgstr "Apple Speech로 이 언어를 인식하려면 시스템 설정 > 일반 > 언어 및 지역에서 이 언어를 추가하세요."
 
 #: src/product/cloud/teams_view.rs
 msgid "Add this TXT record to the DNS for {0}, then select Check again. DNS changes can take a few minutes to show up."
@@ -6491,19 +6491,19 @@ msgstr "Anarlog가 현재 ChatGPT 연결을 확인하지 못해 해당 로그인
 
 #: src
 msgid "Anarlog couldn't compress this recording for transcription."
-msgstr "Anarlog가 전사를 위해 이 녹음을 압축하지 못했어요."
+msgstr "Anarlog가 이 녹음을 텍스트로 변환할 수 있게 압축하지 못했어요."
 
 #: src
 msgid "Anarlog couldn't prepare this large recording for transcription."
-msgstr "Anarlog가 이 대용량 녹음을 전사용으로 준비하지 못했어요."
+msgstr "Anarlog가 이 대용량 녹음을 텍스트로 변환할 수 있게 준비하지 못했어요."
 
 #: src
 msgid "Anarlog couldn't prepare this recording for transcription."
-msgstr "Anarlog가 이 녹음을 전사용으로 준비하지 못했어요."
+msgstr "Anarlog가 이 녹음을 텍스트로 변환할 수 있게 준비하지 못했어요."
 
 #: src
 msgid "Anarlog couldn't split this recording for transcription."
-msgstr "Anarlog가 전사를 위해 이 녹음을 분할하지 못했어요."
+msgstr "Anarlog가 이 녹음을 텍스트로 변환할 수 있게 나누지 못했어요."
 
 #: src/platform/macos_instance.rs
 msgid "Anarlog did not release the library before relaunch"
@@ -6523,7 +6523,7 @@ msgstr "Anarlog 업데이트가 필요해요"
 
 #: src/product/onboarding/view/sections.rs
 msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus {pane} to read meeting controls and visible chat."
-msgstr "Anarlog가 회의를 전사하려면 마이크와 시스템 오디오 권한이 필요하고, 회의 컨트롤과 화면에 보이는 채팅을 읽으려면 {pane} 권한도 필요해요."
+msgstr "Anarlog가 회의 음성을 텍스트로 변환하려면 마이크와 시스템 오디오 권한이 필요하고, 회의 컨트롤과 화면에 보이는 채팅을 읽으려면 {pane} 권한도 필요해요."
 
 #: src/workspace/automation_runner.rs
 msgid "Anarlog quit before this step"
@@ -6547,11 +6547,11 @@ msgstr "Anarlog가 해당 ChatGPT 로그인에서 로그아웃했어요."
 
 #: src/meeting/config.rs
 msgid "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings."
-msgstr "Anarlog 전사를 사용하려면 활성 플랜이나 체험이 필요해요. 설정에서 온디바이스 전사나 본인의 API 키를 선택하세요."
+msgstr "Anarlog 음성 인식을 사용하려면 활성 플랜이나 체험이 필요해요. 설정에서 온디바이스 음성 인식이나 본인의 API 키를 선택하세요."
 
 #: src/meeting/config.rs
 msgid "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings."
-msgstr "Anarlog 전사를 사용하려면 로그인해야 해요. 로그인하거나 설정에서 다른 제공업체를 선택하세요."
+msgstr "Anarlog 음성 인식을 사용하려면 로그인해야 해요. 로그인하거나 설정에서 다른 제공업체를 선택하세요."
 
 #: src/meeting/schedule/auto_stop.rs
 msgid "Anarlog will stop recording in {seconds} seconds."
@@ -6637,7 +6637,7 @@ msgstr "Apple Speech는 시스템 설정에 추가된 언어만 설치할 수 �
 
 #: src
 msgid "Apple Speech can only transcribe languages added in System Settings; none of yours are supported."
-msgstr "Apple Speech는 시스템 설정에 추가된 언어만 전사할 수 있는데, 선택한 언어 중 지원되는 언어가 없어요."
+msgstr "Apple Speech는 시스템 설정에 추가된 언어만 인식할 수 있는데, 선택한 언어 중 지원되는 언어가 없어요."
 
 #: src
 msgid "Apple Speech does not support this language."
@@ -6746,7 +6746,7 @@ msgstr "첨부 파일은 512 MB보다 작아야 해요"
 
 #: src/product/trial.rs
 msgid "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers."
-msgstr "오디오와 전사본은 미국에 있는 Anarlog 서버와 Anarlog의 AI 제공업체에서 처리돼요."
+msgstr "오디오와 대화 내용은 미국에 있는 Anarlog 서버와 Anarlog의 AI 제공업체에서 처리돼요."
 
 #: src
 msgid "Audio file not found. The recording may have been moved or deleted."
@@ -6813,7 +6813,7 @@ msgstr "벵골어"
 
 #: src
 msgid "Batch transcription with on-device speaker labels for 25 European languages."
-msgstr "유럽 언어 25개를 일괄 전사하고 기기에서 화자를 구분해요."
+msgstr "유럽의 25개 언어를 지원해요. 녹음이 끝나면 음성을 텍스트로 변환하고 기기에서 화자를 구분해요."
 
 #: src/workspace/automations/mod.rs
 msgid "Before a meeting starts"
@@ -7086,7 +7086,7 @@ msgstr "정리 필요"
 
 #: src/editor/transcript.rs
 msgid "Clear transcript"
-msgstr "전사본 지우기"
+msgstr "대화 내용 지우기"
 
 #: src/dictation/insertion.rs
 #: src/dictation/mod.rs
@@ -7115,7 +7115,7 @@ msgstr "닫기를 보류했어요. 먼저 이 노트의 충돌 해결이나 복�
 
 #: src/note_window.rs
 msgid "Close paused; review transcript draft: {error}"
-msgstr "닫기를 보류했어요. 전사본 초안을 검토하세요: {error}"
+msgstr "창을 아직 닫지 않았어요. 대화 내용 초안을 확인하세요: {error}"
 
 #: src/note_window.rs
 msgid "Close paused; the title was not saved."
@@ -7163,7 +7163,7 @@ msgstr "클라우드 동기화 (기기 무제한)"
 
 #: src/product/account_view.rs
 msgid "Cloud Transcription"
-msgstr "클라우드 전사"
+msgstr "클라우드 음성 인식"
 
 #: src/chat/markdown.rs
 #: src/dictation/shortcut.rs
@@ -7283,7 +7283,7 @@ msgstr "암호화 동기화를 구성하지 못했어요"
 
 #: src
 msgid "Could not connect to the transcription service. Please check your internet connection."
-msgstr "전사 서비스에 연결하지 못했어요. 인터넷 연결을 확인해 주세요."
+msgstr "음성 인식 서비스에 연결하지 못했어요. 인터넷 연결을 확인해 주세요."
 
 #: src/meeting/subscription/chatgpt_plan.rs
 msgid "Could not connect your ChatGPT plan."
@@ -7658,7 +7658,7 @@ msgstr "이 설정을 변경하지 못했어요."
 
 #: src/dictation/insertion/linux.rs
 msgid "Could not verify the inserted dictation. Review the field or copy the transcript from Settings > Dictation."
-msgstr "입력된 받아쓰기를 확인하지 못했어요. 입력란을 확인하거나 설정 > 받아쓰기에서 전사본을 복사하세요."
+msgstr "받아쓴 내용이 제대로 입력됐는지 확인하지 못했어요. 입력란을 확인하거나 설정 > 받아쓰기에서 마지막 받아쓰기를 복사하세요."
 
 #: src/platform/shortcuts.rs
 msgid "Could not watch desktop shortcut session: {error}"
@@ -7930,7 +7930,7 @@ msgstr "도메인"
 
 #: src/meeting/capture.rs
 msgid "Don’t save audio is still waiting for transcription; it is kept for recovery."
-msgstr "'저장 안 함'으로 설정된 오디오가 아직 전사를 기다리고 있어요. 복구를 위해 보관돼요."
+msgstr "‘저장 안 함’을 선택했지만 아직 텍스트 변환을 기다리는 중이에요. 복구를 위해 오디오를 보관하고 있어요."
 
 #: src/product/local/models.rs
 msgid "Download the model with Add model before starting it"
@@ -8018,7 +8018,7 @@ msgstr "시스템 설정에서 Anarlog의 화면 녹화를 허용하세요"
 
 #: src/product/local/developers_view.rs
 msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
-msgstr "활성화하면 회의 제목, 노트, 요약, 참석자, 할 일, 전사본의 별도 사본이 서버에서 읽을 수 있는 형태로 업로드돼요. 이 기기에만 보관된 노트는 업로드되거나 업데이트되지 않아요. 단, 노트를 이 기기에만 보관하도록 옮기기 전에 업로드된 사본은 노트를 삭제하거나 이 기능을 끌 때까지 남아 있을 수 있어요. 일반 클라우드 동기화는 계속 종단 간 암호화돼요. 이 기능을 끄면 서버에서 읽을 수 있는 사본이 삭제돼요."
+msgstr "활성화하면 회의 제목, 노트, 요약, 참석자, 할 일, 대화 내용의 별도 사본이 서버에서 읽을 수 있는 형태로 업로드돼요. 이 기기에만 보관된 노트는 업로드되거나 업데이트되지 않아요. 단, 노트를 이 기기에만 보관하도록 옮기기 전에 업로드된 사본은 노트를 삭제하거나 이 기능을 끌 때까지 남아 있을 수 있어요. 일반 클라우드 동기화는 계속 종단 간 암호화돼요. 이 기능을 끄면 서버에서 읽을 수 있는 사본이 삭제돼요."
 
 #: src/product/account_view.rs
 msgid "End-to-end encryption (E2EE)"
@@ -8180,7 +8180,7 @@ msgstr "제안된 요약 편집을 저장하지 못했어요."
 
 #: src
 msgid "Failed to start transcription (internal task error)."
-msgstr "전사를 시작하지 못했어요(내부 작업 오류)."
+msgstr "텍스트 변환을 시작하지 못했어요(내부 작업 오류)."
 
 #: src/product/locale.rs
 msgid "Filipino"
@@ -8213,7 +8213,7 @@ msgstr "워크스페이스를 전환하기 전에 현재 변경을 완료하거�
 
 #: src/meeting/store.rs
 msgid "Finish or discard the pending recording before clearing its transcript."
-msgstr "전사본을 지우기 전에 대기 중인 녹음을 완료하거나 폐기하세요."
+msgstr "대화 내용을 지우기 전에 대기 중인 녹음을 완료하거나 폐기하세요."
 
 #: src/application.rs
 #: src/application/automation.rs
@@ -8330,7 +8330,7 @@ msgstr "요약, 완료되지 않은 할 일, 참석자 이메일 또는 이름�
 
 #: src
 msgid "Gemini did not complete this transcription. Please retry the recording."
-msgstr "Gemini가 이 전사를 완료하지 않았어요. 이 녹음의 전사를 다시 시도해 주세요."
+msgstr "Gemini가 이 녹음을 텍스트로 끝까지 변환하지 않았어요. 이 녹음을 다시 변환해 주세요."
 
 #: src/workspace/automations/mod.rs
 msgid "Generate a brief from past notes and CRM context before calendar meetings start."
@@ -8490,7 +8490,7 @@ msgstr "힌디어"
 
 #: src/product/account_view.rs
 msgid "Hosted transcription, AI, dictation, sync, and collaboration for individuals and teams."
-msgstr "개인과 팀을 위한 호스팅 전사, AI, 받아쓰기, 동기화, 협업."
+msgstr "개인과 팀을 위한 호스팅 음성 인식, AI, 받아쓰기, 동기화, 협업."
 
 #: src/editor/html.rs
 msgid "HTML clipboard exceeds 1 MiB"
@@ -8696,11 +8696,11 @@ msgstr "잘못된 식별자"
 
 #: src/meeting/model.rs
 msgid "Invalid live transcript word."
-msgstr "실시간 전사 단어가 잘못됐어요."
+msgstr "실시간 대화 내용에 올바르지 않은 단어 데이터가 있어요."
 
 #: src
 msgid "Invalid local transcription model: Model file is unavailable: {error}"
-msgstr "잘못된 로컬 전사 모델: 모델 파일을 사용할 수 없어요: {error}"
+msgstr "잘못된 로컬 음성 인식 모델: 모델 파일을 사용할 수 없어요: {error}"
 
 #: src
 msgid "Invalid or unsupported deep link"
@@ -8748,7 +8748,7 @@ msgstr "도구 인수가 잘못됐어요."
 
 #: src/meeting/model.rs
 msgid "Invalid transcript word; original data preserved."
-msgstr "전사본 단어가 잘못됐어요. 원본 데이터는 보존돼요."
+msgstr "대화 내용에 올바르지 않은 단어 데이터가 있어요. 원본 데이터는 보존돼요."
 
 #: src/meeting/provider.rs
 msgid "Invalid UTF-8 provider event."
@@ -8760,7 +8760,7 @@ msgstr "참석자 시간대:"
 
 #: src/workspace/open_note/home.rs
 msgid "It stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
-msgstr "동기화가 중지되고 다른 기기에서 삭제돼요. 암호화된 이전 사본은 한동안 동기화 기록에 남아 있을 수 있어요. 켜 둔 AI, 전사, 연동 기능은 계속 이 노트를 사용해요."
+msgstr "동기화가 중지되고 다른 기기에서 삭제돼요. 암호화된 이전 사본은 한동안 동기화 기록에 남아 있을 수 있어요. 켜 둔 AI, 음성 인식, 연동 기능은 계속 이 노트를 사용해요."
 
 #: src/product/locale.rs
 #: src/product/provider_catalog.rs
@@ -8769,7 +8769,7 @@ msgstr "이탈리아어"
 
 #: src/workspace/open_note/home.rs
 msgid "Its recordings and files are deleted from cloud backup first, which can't be undone. The copies on this device stay, and the note moves once that's done. It then stops syncing and is removed from your other devices. Earlier encrypted copies can stay in sync history for a while. AI, transcription and integrations you've turned on still use it."
-msgstr "먼저 이 노트의 녹음과 파일이 클라우드 백업에서 삭제되며, 이 작업은 되돌릴 수 없어요. 이 기기에 있는 사본은 그대로 남고, 삭제가 끝나면 노트가 이동해요. 그다음 동기화가 중지되고 다른 기기에서 삭제돼요. 암호화된 이전 사본은 한동안 동기화 기록에 남아 있을 수 있어요. 켜 둔 AI, 전사, 연동 기능은 계속 이 노트를 사용해요."
+msgstr "먼저 이 노트의 녹음과 파일이 클라우드 백업에서 삭제되며, 이 작업은 되돌릴 수 없어요. 이 기기에 있는 사본은 그대로 남고, 삭제가 끝나면 노트가 이동해요. 그다음 동기화가 중지되고 다른 기기에서 삭제돼요. 암호화된 이전 사본은 한동안 동기화 기록에 남아 있을 수 있어요. 켜 둔 AI, 음성 인식, 연동 기능은 계속 이 노트를 사용해요."
 
 #: src/product/locale.rs
 #: src/product/provider_catalog.rs
@@ -8857,7 +8857,7 @@ msgstr "LiteLLM에서 이 경로나 모델을 찾지 못했어요. 경로 접두
 
 #: src
 msgid "LiteLLM couldn't find this route or transcription model."
-msgstr "LiteLLM에서 이 경로나 전사 모델을 찾지 못했어요."
+msgstr "LiteLLM에서 이 경로나 음성 인식 모델을 찾지 못했어요."
 
 #: src/meeting/litellm.rs
 msgid "LiteLLM didn't accept the virtual key. Check it in Settings → Intelligence."
@@ -8873,7 +8873,7 @@ msgstr "LiteLLM이 이 모델에 대한 요청을 거부했어요(HTTP 400). 게
 
 #: src
 msgid "LiteLLM rejected the transcription request."
-msgstr "LiteLLM이 전사 요청을 거부했어요."
+msgstr "LiteLLM이 음성 인식 요청을 거부했어요."
 
 #: src/product/locale.rs
 msgid "Lithuanian"
@@ -8894,7 +8894,7 @@ msgstr "로컬 녹음 및 오디오 플레이어"
 
 #: src
 msgid "Local transcription supports at most {max} audio channels; the recording declares {count}."
-msgstr "로컬 전사는 오디오 채널을 최대 {max}개까지 지원하지만, 이 녹음에는 {count}개가 지정되어 있어요."
+msgstr "로컬 음성 인식은 오디오 채널을 최대 {max}개까지 지원하지만, 이 녹음에는 {count}개가 지정되어 있어요."
 
 #: src/application/lock.rs
 #: src/meeting/store.rs
@@ -9076,7 +9076,7 @@ msgstr "도구 호출 인덱스가 없어요."
 
 #: src/product/providers.rs
 msgid "Model file saved. Meetings are transcribed on this device after recording."
-msgstr "모델 파일을 저장했어요. 회의는 녹음이 끝난 뒤 이 기기에서 전사돼요."
+msgstr "모델 파일을 저장했어요. 회의 음성은 녹음이 끝난 뒤 이 기기에서 텍스트로 변환돼요."
 
 #: src/product/local/whisper.rs
 msgid "Model filename is not valid UTF-8"
@@ -9120,7 +9120,7 @@ msgstr "이 PC로 이동 중"
 
 #: src
 msgid "Multilingual batch transcription."
-msgstr "여러 언어를 일괄 전사해요."
+msgstr "녹음이 끝나면 여러 언어의 음성을 텍스트로 변환해요."
 
 #: src/product/onboarding/view/sections.rs
 msgid "Mute"
@@ -9128,7 +9128,7 @@ msgstr "음소거"
 
 #: src
 msgid "Native Bedrock endpoints require AWS bidirectional streaming. Enter an OpenAI-compatible transcription gateway URL."
-msgstr "Bedrock 네이티브 엔드포인트에는 AWS 양방향 스트리밍이 필요해요. OpenAI 호환 전사 게이트웨이 URL을 입력하세요."
+msgstr "Bedrock 네이티브 엔드포인트에는 AWS 양방향 스트리밍이 필요해요. OpenAI 호환 음성 인식 게이트웨이 URL을 입력하세요."
 
 #: src/editor/clipboard.rs
 msgid "Native range is outside document"
@@ -9155,7 +9155,7 @@ msgstr "새로 만들기"
 
 #: src/product/onboarding/view/sections.rs
 msgid "New accounts start with a free Pro trial for transcripts and summaries."
-msgstr "새 계정은 전사와 요약을 사용할 수 있는 Pro 무료 체험으로 시작해요."
+msgstr "새 계정은 음성을 텍스트로 변환하고 요약할 수 있는 Pro 무료 체험으로 시작해요."
 
 #: src/product/cloud/device_approval_view.rs
 msgid "New device approved"
@@ -9213,7 +9213,7 @@ msgstr "템플릿을 찾을 수 없어요."
 
 #: src/workspace/open_note/summary.rs
 msgid "No transcript recorded"
-msgstr "기록된 전사본이 없어요"
+msgstr "기록된 대화 내용이 없어요"
 
 #: src/product/local/data.rs
 msgid "No valid caption segments found"
@@ -9257,7 +9257,7 @@ msgstr "이 빌드에서는 사용할 수 없음"
 
 #: src/workspace/open_note/summary.rs
 msgid "Not enough transcript recorded to summarize."
-msgstr "요약하기에 기록된 전사본이 충분하지 않아요."
+msgstr "요약하기에는 기록된 대화 내용이 충분하지 않아요."
 
 #: src/product/local/view.rs
 msgid "Not granted"
@@ -9328,7 +9328,7 @@ msgstr "번호 매기기 목록"
 
 #: src/meeting/config.rs
 msgid "NVIDIA Speech NIM live transcription supports at most one spoken language."
-msgstr "NVIDIA Speech NIM 실시간 전사는 음성 언어를 하나만 지원해요."
+msgstr "NVIDIA Speech NIM 실시간 음성 인식은 음성 언어를 하나만 지원해요."
 
 #: src/product/onboarding/view/sections.rs
 msgid "On-device AI uses Apple Speech and Apple Intelligence on this Mac, with no account."
@@ -9342,7 +9342,7 @@ msgstr "이 컴퓨터에서는 온디바이스 Whisper를 실행할 수 없어�
 #: src/product/local/models.rs
 #: src/product/local/whisper.rs
 msgid "On-device Whisper can't run on this computer: {message} Choose a cloud transcription provider instead"
-msgstr "이 컴퓨터에서는 온디바이스 Whisper를 실행할 수 없어요: {message} 대신 클라우드 전사 제공업체를 선택하세요"
+msgstr "이 컴퓨터에서는 온디바이스 Whisper를 실행할 수 없어요: {message} 대신 클라우드 음성 인식 제공업체를 선택하세요"
 
 #: src/editor/model.rs
 msgid "Only attachment or divider nodes can be removed here"
@@ -9460,11 +9460,11 @@ msgstr "개인"
 
 #: src/product/cloud/note_homes_view.rs
 msgid "Personal notes sync to your devices, end-to-end encrypted, while sync is on. Notes kept only on {device} aren't synced or backed up, though AI, transcription and integrations you've turned on still use them. Changing these doesn't move existing notes."
-msgstr "동기화가 켜져 있으면 개인 노트는 종단 간 암호화되어 내 기기 간에 동기화돼요. {device}에만 보관된 노트는 동기화되거나 백업되지 않지만, 켜 둔 AI, 전사, 연동 기능에서는 계속 사용돼요. 이 설정을 바꿔도 기존 노트는 이동하지 않아요."
+msgstr "동기화가 켜져 있으면 개인 노트는 종단 간 암호화되어 내 기기 간에 동기화돼요. {device}에만 보관된 노트는 동기화되거나 백업되지 않지만, 켜 둔 AI, 음성 인식, 연동 기능에서는 계속 사용돼요. 이 설정을 바꿔도 기존 노트는 이동하지 않아요."
 
 #: src/product/trial.rs
 msgid "Pick a transcription and AI provider in Settings, including ones that process data in the EU."
-msgstr "설정에서 전사 및 AI 제공업체를 선택할 수 있어요. EU에서 데이터를 처리하는 제공업체도 있어요."
+msgstr "설정에서 음성 인식 및 AI 제공업체를 선택할 수 있어요. EU에서 데이터를 처리하는 제공업체도 있어요."
 
 #: src/application.rs
 msgid "Pinned tabs are still saving; retry quit after the save completes."
@@ -9560,7 +9560,7 @@ msgstr "온디바이스 모델이나 내 API 키로 사용하는 비공개 로�
 
 #: src/product/trial.rs
 msgid "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it."
-msgstr "Pro에는 미국에서 운영되는 Anarlog Cloud의 전사와 요약이 포함돼요. 직접 선택하지 않으면 아무것도 전송되지 않아요."
+msgstr "Pro에는 미국에서 운영되는 Anarlog Cloud의 음성 인식과 요약이 포함돼요. 직접 선택하지 않으면 아무것도 전송되지 않아요."
 
 #: src
 msgid "Profile is already open in another process: {path}"
@@ -9735,11 +9735,11 @@ msgstr "요청 한도를 초과했어요. 몇 분 기다리거나 제공업체 �
 
 #: src
 msgid "Realtime transcription built into macOS 26."
-msgstr "macOS 26에 내장된 실시간 전사예요."
+msgstr "macOS 26에 내장된 실시간 음성 인식이에요."
 
 #: src
 msgid "Realtime transcription for 25 European languages."
-msgstr "유럽 언어 25개를 실시간으로 전사해요."
+msgstr "유럽 언어 25개를 지원하는 실시간 음성 인식이에요."
 
 #: src/product/providers.rs
 msgid "Reasoning effort saved."
@@ -9773,7 +9773,7 @@ msgstr "오디오가 저장되기 전에 녹음이 중지됐어요. 녹음은 �
 
 #: src/meeting/capture.rs
 msgid "Recording stopped with an incomplete transcript; its audio is kept for recovery."
-msgstr "전사본이 완전하지 않은 상태로 녹음이 중지됐어요. 오디오는 복구를 위해 보관돼요."
+msgstr "대화 내용이 일부 빠진 채 녹음이 중지됐어요. 복구할 수 있도록 오디오를 보관하고 있어요."
 
 #: src/product/cloud/view.rs
 #: src/product/service_view.rs
@@ -10396,7 +10396,7 @@ msgstr "태국어"
 
 #: src/dictation/insertion/linux.rs
 msgid "The app did not insert the full dictation. Review the field or copy the transcript from Settings > Dictation."
-msgstr "앱에 받아쓰기가 모두 입력되지 않았어요. 입력란을 확인하거나 설정 > 받아쓰기에서 전사본을 복사하세요."
+msgstr "받아쓴 내용을 모두 입력하지 못했어요. 입력란을 확인하거나 설정 > 받아쓰기에서 마지막 받아쓰기를 복사하세요."
 
 #: src/application_services.rs
 #: src/main.rs
@@ -10690,7 +10690,7 @@ msgstr "이 회의는 선택한 모델로 요약하기에 너무 길어요. 설�
 
 #: src/product/local/models.rs
 msgid "This model requires Apple Silicon; choose a cloud transcription provider on this platform"
-msgstr "이 모델은 Apple Silicon이 필요해요. 이 플랫폼에서는 클라우드 전사 제공업체를 선택하세요"
+msgstr "이 모델은 Apple Silicon이 필요해요. 이 플랫폼에서는 클라우드 음성 인식 제공업체를 선택하세요"
 
 #: src/editor/document.rs
 msgid "This node is preserved but cannot be edited"
@@ -10743,23 +10743,23 @@ msgstr "이 제안은 오래되었어요. 제안이 만들어진 후 회의가 �
 
 #: src/meeting/config.rs
 msgid "This provider needs saved audio for batch transcription. Choose a live provider for Don’t save."
-msgstr "이 제공업체는 일괄 전사에 저장된 오디오가 필요해요. '저장 안 함'을 사용하려면 실시간 제공업체를 선택하세요."
+msgstr "이 제공업체로 녹음을 텍스트로 변환하려면 저장된 오디오가 필요해요. '저장 안 함'을 사용하려면 실시간 제공업체를 선택하세요."
 
 #: src
 msgid "This recording has no audio to transcribe."
-msgstr "이 녹음에는 전사할 오디오가 없어요."
+msgstr "이 녹음에는 텍스트로 변환할 오디오가 없어요."
 
 #: src
 msgid "This recording is too large for cloud transcription. Convert it to MP3 and try again."
-msgstr "이 녹음은 클라우드 전사에 사용하기에 너무 커요. MP3로 변환한 후 다시 시도해 주세요."
+msgstr "이 녹음은 클라우드에서 텍스트로 변환하기에 너무 커요. MP3로 바꾼 후 다시 시도해 주세요."
 
 #: src
 msgid "This recording is too large for cloud transcription. Split it into smaller files and try again."
-msgstr "이 녹음은 클라우드 전사에 사용하기에 너무 커요. 더 작은 파일로 분할한 후 다시 시도해 주세요."
+msgstr "이 녹음은 클라우드에서 텍스트로 변환하기에 너무 커요. 더 작은 파일로 나눈 후 다시 시도해 주세요."
 
 #: src
 msgid "This recording is too large for the selected transcription provider. Try another provider or split the recording."
-msgstr "이 녹음은 선택한 전사 제공업체에서 처리하기에 너무 커요. 다른 제공업체를 사용하거나 녹음을 분할하세요."
+msgstr "이 녹음은 선택한 음성 인식 제공업체에서 처리하기에 너무 커요. 다른 제공업체를 사용하거나 녹음을 나누세요."
 
 #: src/meeting/recovery.rs
 msgid "This recording's recovery state changed; its audio was left untouched."
@@ -10884,43 +10884,43 @@ msgstr "transcribe.cpp GGUF 모델은 아직 지원되지 않아요. 대신 whis
 
 #: src/meeting/model.rs
 msgid "Transcript backlog exceeded its safe memory bounds."
-msgstr "전사본 백로그가 안전한 메모리 한도를 초과했어요."
+msgstr "처리를 기다리는 대화 내용이 너무 많아 안전한 메모리 한도를 초과했어요."
 
 #: src/editor/transcript.rs
 msgid "Transcript cleared"
-msgstr "전사본을 지웠어요"
+msgstr "대화 내용을 지웠어요"
 
 #: src/editor/transcript.rs
 msgid "Transcript copied to clipboard"
-msgstr "전사본을 클립보드에 복사했어요"
+msgstr "대화 내용을 클립보드에 복사했어요"
 
 #: src/meeting/store.rs
 msgid "Transcript exceeds the bounded snapshot limit; original preserved."
-msgstr "전사본이 스냅샷 크기 한도를 초과해요. 원본은 보존돼요."
+msgstr "대화 내용이 너무 커서 불러올 수 있는 한도를 초과했어요. 원본은 보존돼요."
 
 #: src/meeting/capture.rs
 msgid "Transcript is incomplete and this provider has no batch recovery adapter."
-msgstr "전사본이 완전하지 않으며 이 제공업체에는 일괄 복구 어댑터가 없어요."
+msgstr "대화 내용이 일부 빠져 있어요. 이 제공업체를 사용할 때는 앱이 녹음에서 빠진 내용을 복구할 수 없어요."
 
 #: src/product/local/data.rs
 msgid "Transcript must be text or segments; original file is unchanged"
-msgstr "전사본은 텍스트 또는 세그먼트여야 해요. 원본 파일은 변경되지 않았어요"
+msgstr "대화 내용은 텍스트이거나 구간별로 나뉜 형식이어야 해요. 원본 파일은 변경되지 않았어요"
 
 #: src/product/local/data.rs
 msgid "Transcript segment lacks text"
-msgstr "전사본 세그먼트에 텍스트가 없어요"
+msgstr "대화 내용에 텍스트가 없는 구간이 있어요"
 
 #: src/product/trial.rs
 msgid "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next."
-msgstr "전사와 요약이 이 Mac에서 실행되므로 처리를 위해 외부로 전송되는 데이터가 없어요. 다음 단계에서 온디바이스 모델을 선택하고 다운로드해요."
+msgstr "음성 인식과 요약이 이 Mac에서 실행되므로 처리를 위해 외부로 전송되는 데이터가 없어요. 다음 단계에서 온디바이스 모델을 선택하고 다운로드해요."
 
 #: src
 msgid "Transcription failed (internal task error)."
-msgstr "전사에 실패했어요(내부 작업 오류)."
+msgstr "텍스트로 변환하지 못했어요(내부 작업 오류)."
 
 #: src/meeting/config.rs
 msgid "Transcription isn't set up. Choose a provider in Settings."
-msgstr "전사가 설정되지 않았어요. 설정에서 제공업체를 선택하세요."
+msgstr "음성 인식 설정이 필요해요. 설정에서 제공업체를 선택하세요."
 
 #: src/product/insights.rs
 msgid "Tuesday"
@@ -10956,7 +10956,7 @@ msgstr "알 수 없는 구독 제공업체예요."
 
 #: src/product/account_view.rs
 msgid "Unlimited on-device transcription"
-msgstr "무제한 온디바이스 전사"
+msgstr "무제한 온디바이스 음성 인식"
 
 #: src/application/lock.rs
 msgid "unlock this note"
@@ -10976,7 +10976,7 @@ msgstr "이 노트의 폴더를 표시"
 
 #: src/meeting/store.rs
 msgid "Unlock this note before clearing its transcript."
-msgstr "전사본을 지우기 전에 이 노트의 잠금을 해제하세요."
+msgstr "대화 내용을 지우기 전에 이 노트의 잠금을 해제하세요."
 
 #: src/product/onboarding/view/sections.rs
 msgid "Unmute"
@@ -11086,7 +11086,7 @@ msgstr "api.scaleway.ai의 HTTPS 엔드포인트를 사용하세요."
 
 #: src/meeting/upload.rs
 msgid "Using a batch transcription provider"
-msgstr "일괄 전사 제공업체 사용 중"
+msgstr "녹음 후에 음성을 인식하는 서비스 사용 중"
 
 #: src/product/onboarding/view/sections.rs
 msgid "Using on-device AI"
@@ -11424,7 +11424,7 @@ msgstr "데스크톱에서 사용 중인 전역 단축키의 키 할당이 유�
 
 #: src/meeting/config.rs
 msgid "Your on-device transcription model isn't downloaded yet. Download it in Settings."
-msgstr "온디바이스 전사 모델을 아직 다운로드하지 않았어요. 설정에서 다운로드하세요."
+msgstr "온디바이스 음성 인식 모델을 아직 다운로드하지 않았어요. 설정에서 다운로드하세요."
 
 #: src
 msgid "Your OpenRouter credits or this key's spending limit ran out. Add credits or raise the key's limit on openrouter.ai."
@@ -11446,7 +11446,7 @@ msgstr "세션이 만료되었어요. 다시 로그인하세요"
 
 #: src/meeting/config.rs
 msgid "Your transcription provider needs an API key. Add it in Settings."
-msgstr "전사 제공업체에 API 키가 필요해요. 설정에서 추가하세요."
+msgstr "음성 인식 제공업체에 API 키가 필요해요. 설정에서 추가하세요."
 
 #: src/product/cloud/teams_view.rs
 msgid "{0} is verified."
@@ -11458,7 +11458,7 @@ msgstr "시작 {0}분 전"
 
 #: src/meeting/config.rs
 msgid "{0} The audio is saved, so you can transcribe it after the meeting."
-msgstr "{0} 오디오는 저장되어 있으니 회의가 끝난 후 전사할 수 있어요."
+msgstr "{0} 오디오는 저장되어 있으니 회의가 끝난 후 텍스트로 변환할 수 있어요."
 
 #: src
 msgid "{agent} was not found on this machine."
@@ -11502,15 +11502,15 @@ msgstr "{message} 현재 ChatGPT 연결은 변경되지 않았어요."
 
 #: src
 msgid "{model} is not available for batch transcription. Using on-device transcription instead."
-msgstr "{model} 모델은 일괄 전사에 사용할 수 없어서 대신 온디바이스 전사를 사용해요."
+msgstr "{model} 모델은 녹음된 음성을 변환하는 데 사용할 수 없어서 대신 온디바이스 음성 인식을 사용해요."
 
 #: src
 msgid "{model} is not available for batch transcription. Using Pro cloud transcription instead."
-msgstr "{model} 모델은 일괄 전사에 사용할 수 없어서 대신 Pro 클라우드 전사를 사용해요."
+msgstr "{model} 모델은 녹음된 음성을 변환하는 데 사용할 수 없어서 대신 Pro 클라우드 음성 인식을 사용해요."
 
 #: src
 msgid "{model} is not available for batch transcription. Using Soniqo batch transcription instead."
-msgstr "{model} 모델은 일괄 전사에 사용할 수 없어서 대신 Soniqo 일괄 전사를 사용해요."
+msgstr "{model} 모델은 녹음된 음성을 변환하는 데 사용할 수 없어서 대신 Soniqo 음성 인식을 사용해요."
 
 #: src/product/integrations.rs
 msgid "{name} sign-in timed out. Try again."
@@ -11522,7 +11522,7 @@ msgstr "{provider} 로그인이 취소되었지만 이전 설정을 복원하지
 
 #: src
 msgid "{provider} transcription timed out after {seconds} seconds."
-msgstr "{provider} 전사 시간이 {seconds}초를 초과했어요."
+msgstr "{provider} 음성 인식 시간이 {seconds}초를 초과했어요."
 
 #: src/workspace/open_note.rs
 msgid "{title} copied to clipboard"

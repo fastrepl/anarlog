@@ -1902,6 +1902,10 @@ fn status(
         )
 }
 
+fn failure_reason(error: &str, cx: &App) -> String {
+    crate::i18n::message_resolved(error, cx).0
+}
+
 fn waveform(colors: Theme) -> gpui::AnyElement {
     svg()
         .path("meeting/AudioWaveformIcon.svg")
@@ -1999,15 +2003,6 @@ enum TabAction {
     Retranscribe,
     ClearTranscript,
     DeleteRecording,
-}
-
-fn tab_menu_label(action: TabAction, label: &'static str, cx: &App) -> crate::i18n::LocalizedText {
-    match action {
-        TabAction::Copy | TabAction::ResumeListening | TabAction::Retranscribe => {
-            crate::i18n::t_resolved(label, cx)
-        }
-        _ => crate::i18n::LocalizedText::english(label),
-    }
 }
 
 fn transcript_text(segments: &[RenderedTranscriptSegment]) -> String {
@@ -3241,7 +3236,7 @@ impl Render for TranscriptView {
                             .text_color(colors.muted_foreground)
                             .into_any_element(),
                         crate::i18n::t("Transcription failed", cx),
-                        error,
+                        failure_reason(&error, cx),
                     )
                     .child(
                         div()
@@ -3276,7 +3271,10 @@ impl Render for TranscriptView {
                     .child(
                         div()
                             .mt_6()
+                            .max_w_full()
                             .flex()
+                            .flex_wrap()
+                            .justify_center()
                             .items_center()
                             .gap_2()
                             .map(|row| {
@@ -3879,9 +3877,8 @@ impl TranscriptView {
         let rows = self.tab_menu_items(cx);
         let items: Vec<_> = rows
             .iter()
-            .map(|(action, label, disabled)| {
-                resource_list::MenuItem::new(tab_menu_label(*action, label, cx).text)
-                    .disabled(*disabled)
+            .map(|(_, label, disabled)| {
+                resource_list::MenuItem::new(crate::i18n::t(label, cx)).disabled(*disabled)
             })
             .collect();
         if !resource_list::native_context_menu(
@@ -3958,7 +3955,7 @@ impl TranscriptView {
                         cx.notify();
                     }))
                     .children(items.into_iter().map(|(action, label, disabled)| {
-                        let resolved = tab_menu_label(action, label, cx);
+                        let resolved = crate::i18n::t_resolved(label, cx);
                         crate::i18n::locale_scope(
                             SharedString::from(format!("transcript-tab-menu-locale:{label}")),
                             resolved.locale,
@@ -5372,6 +5369,139 @@ mod tests {
             );
         });
         futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn in_a11y_window(
+        runtime: &RuntimeHandle,
+    ) -> (
+        crate::ui::a11y::TestA11yWindow<crate::i18n::LocalizedRoot<TranscriptView>>,
+        Entity<TranscriptView>,
+    ) {
+        let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let (runtime, built) = (runtime.clone(), slot.clone());
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(420.), px(600.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+            move |_, cx| {
+                let view = cx.new(|cx| TranscriptView::new(runtime, SessionId("s".into()), cx));
+                *built.borrow_mut() = Some(view.clone());
+                crate::i18n::LocalizedRoot::new(view, cx)
+            },
+        );
+        let view = slot.borrow().clone().unwrap();
+        (window, view)
+    }
+
+    #[gpui::test]
+    fn tab_menu_names_every_action_in_the_display_language(cx: &mut gpui::TestAppContext) {
+        use gpui::Role;
+
+        let (_directory, runtime, _, _, _) = editing(cx);
+        let (window, view) = in_a11y_window(&runtime);
+        let wait = |done: &dyn Fn(&TranscriptView) -> bool| {
+            crate::test_support::block_until("the transcript settle", || {
+                window.platform.dispatcher.run_until_parked();
+                window.app.update(|cx| done(view.read(cx)))
+            })
+        };
+        wait(&|view| !view.segments.is_empty());
+        window.update_view(|_, _, cx| {
+            view.update(cx, |view, cx| {
+                view.set_audio(Some(PathBuf::from("audio.wav")), cx);
+                view.tab_menu = Some(gpui::point(px(20.), px(20.)));
+                cx.notify();
+            })
+        });
+        for locale in crate::i18n::SUPPORTED_DISPLAY_LOCALES {
+            window.set_locale(locale);
+            let tree = window.draw_tree();
+            for label in ["Re-transcribe", "Clear transcript", "Delete recording"] {
+                let expected = crate::i18n::t_resolved_for(locale, label);
+                assert_eq!(
+                    tree.find(Role::MenuItem, expected.text)
+                        .effective_language(),
+                    Some(expected.locale),
+                    "{locale}: {label}"
+                );
+            }
+        }
+        window.set_locale("ko");
+        let tree = window.draw_tree();
+        tree.find(Role::MenuItem, "녹음 삭제");
+        window.press(tree.find(Role::MenuItem, "대화 내용 지우기").id);
+        wait(&|view| view.segments.is_empty() && !view.deleting);
+        assert!(window.app.update(|cx| view.read(cx).audio.is_some()));
+        drop(window);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn actions_for_a_recording_with_no_text_stay_inside_the_narrowest_note_window(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::Role;
+
+        let (_directory, runtime, _, _, _) = editing(cx);
+        sql(&runtime, "DELETE FROM transcripts WHERE id = 't'");
+        let (window, view) = in_a11y_window(&runtime);
+        crate::test_support::block_until("the transcript load", || {
+            window.platform.dispatcher.run_until_parked();
+            window.app.update(|cx| view.read(cx).loaded)
+        });
+        for audio in [Some(PathBuf::from("audio.wav")), None] {
+            let labels: &[&'static str] = if audio.is_some() {
+                &["Transcribe now", "Open Settings", "Upload transcript"]
+            } else {
+                &["Upload audio", "Upload transcript"]
+            };
+            window.update_view(|_, _, cx| view.update(cx, |view, cx| view.set_audio(audio, cx)));
+            for locale in crate::i18n::SUPPORTED_DISPLAY_LOCALES {
+                window.set_locale(locale);
+                let tree = window.draw_tree();
+                let buttons = tree.root().items(Role::Button);
+                let shown: Vec<_> = buttons.iter().map(|button| button.label()).collect();
+                let expected: Vec<_> = labels
+                    .iter()
+                    .map(|label| crate::i18n::t_resolved_for(locale, label).text)
+                    .collect();
+                assert_eq!(shown, expected, "{locale}");
+                for button in &buttons {
+                    let bounds = button.raw().bounds().unwrap();
+                    assert!(
+                        bounds.x0 >= 0. && bounds.x1 <= 420.,
+                        "{locale}: {} at {bounds:?}",
+                        button.label()
+                    );
+                }
+            }
+        }
+        drop(window);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn failure_reason_translates_the_apps_own_words_and_keeps_the_providers(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            cx.set_global(crate::i18n::LocaleState::new("ko"));
+            for (error, shown) in [
+                (
+                    "This recording has no audio to transcribe.",
+                    "이 녹음에는 텍스트로 변환할 오디오가 없어요.",
+                ),
+                (
+                    "Deepgram transcription timed out after 30 seconds.",
+                    "Deepgram 음성 인식 시간이 30초를 초과했어요.",
+                ),
+                ("upstream said: bad key 17", "upstream said: bad key 17"),
+            ] {
+                assert_eq!(failure_reason(error, cx), shown);
+            }
+            cx.set_global(crate::i18n::LocaleState::new("en"));
+            let error = "This recording has no audio to transcribe.";
+            assert_eq!(failure_reason(error, cx), error);
+        });
     }
 
     #[gpui::test]

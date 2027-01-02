@@ -2561,7 +2561,7 @@ mod tests {
         );
         assert_eq!(
             Shortfall::Characters(40).description("ko"),
-            "요약하기에는 전사 내용이 너무 짧아요 (현재 40자, 최소 160자)"
+            "요약하기에는 대화 내용이 너무 짧아요 (현재 40자, 최소 160자)"
         );
         for locale in [
             "ko", "ja", "es", "fr", "de", "zh", "pt", "it", "ru", "ar", "nl", "pl", "tr", "vi",

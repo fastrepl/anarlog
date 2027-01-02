@@ -218,11 +218,11 @@ msgstr "Нужно чуть больше истории"
 
 #: src/automations/starters.tsx
 msgid "A Markdown file or Google document with the meeting summary and transcript."
-msgstr "Файл Markdown или документ Google с конспектом и транскрипцией встречи."
+msgstr "Файл Markdown или документ Google с конспектом и расшифровкой встречи."
 
 #: src/automations/starters.tsx
 msgid "A Markdown file with the note, summary, and transcript."
-msgstr "Файл Markdown с заметками, конспектом и транскрипцией."
+msgstr "Файл Markdown с заметками, конспектом и расшифровкой."
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "a month ago"
@@ -868,7 +868,7 @@ msgstr "Базовый URL"
 
 #: src/settings/stats/insights.tsx
 msgid "Based on captured conversations, including imported transcripts. Each conversation is counted once, on its first capture day in the selected period, using your calendar timezone. Deleted conversations are excluded."
-msgstr "По записанным разговорам, включая импортированные транскрипции. Каждый разговор учитывается один раз — в первый день записи в выбранном периоде, в часовом поясе календаря. Удалённые разговоры не учитываются."
+msgstr "По записанным разговорам, включая импортированные расшифровки. Каждый разговор учитывается один раз — в первый день записи в выбранном периоде, в часовом поясе календаря. Удалённые разговоры не учитываются."
 
 #: src/chat/components/body/empty.tsx
 msgid "Based on the conversation so far, suggest a few questions I could ask next."
@@ -1309,11 +1309,11 @@ msgstr "Получено {0}"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Collected badges stay yours on this device, even when you delete a note or take a break. Imported transcripts count; the welcome demo doesn't."
-msgstr "Полученные значки сохраняются на этом устройстве, даже если вы удалите заметку или сделаете перерыв. Импортированные транскрипции учитываются, приветственный пример — нет."
+msgstr "Полученные значки сохраняются на этом устройстве, даже если вы удалите заметку или сделаете перерыв. Импортированные расшифровки учитываются, приветственный пример — нет."
 
 #: src/automations/starters.tsx
 msgid "Combine metadata, summary, notes, and transcript."
-msgstr "Объединить метаданные, конспект, заметки и транскрипцию."
+msgstr "Объединить метаданные, конспект, заметки и расшифровку."
 
 #: src/task/resource-view.tsx
 msgid "comment"
@@ -2224,7 +2224,7 @@ msgstr "Уведомления о событиях"
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
-msgstr "Каждая встреча, для которой создан конспект после включения этого сценария, сохраняется здесь одним файлом с конспектом и транскрипцией в выбранном формате. Anarlog должен быть открыт."
+msgstr "Каждая заметка, для которой создан конспект после включения этого сценария, сохраняется здесь одним файлом с конспектом и расшифровкой в выбранном формате. Anarlog должен быть открыт."
 
 #: src/folders/sidebar.tsx
 msgid "Everyone in {name}"
@@ -2447,7 +2447,7 @@ msgstr "Создать конспект"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "Generating transcript..."
-msgstr "Создаём транскрипцию…"
+msgstr "Создаём расшифровку…"
 
 #: src/settings/referrals.tsx
 msgid "Get one free month when a friend signs up through your link and starts their free trial. Invite up to 3 friends. Each friend gets 30 days of Pro free."
@@ -2624,7 +2624,7 @@ msgstr "Если друг зарегистрировался по вашей с�
 
 #: src/onboarding/index.tsx
 msgid "Import notes and transcripts from the meeting apps you already use."
-msgstr "Импортируйте заметки и транскрипции из приложений для встреч, которыми уже пользуетесь."
+msgstr "Импортируйте заметки и расшифровки из приложений для встреч, которыми уже пользуетесь."
 
 #. placeholder {0}: result.imported
 #. placeholder {1}: result.matched
@@ -2984,7 +2984,7 @@ msgstr "В реальном времени"
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Live transcript preview"
-msgstr "Предпросмотр текущей транскрипции"
+msgstr "Предпросмотр текста в реальном времени"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Living Library"
@@ -3558,7 +3558,7 @@ msgstr "Шаблонов пока нет"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "No transcript available"
-msgstr "Транскрипция недоступна"
+msgstr "Расшифровки нет"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "None"
@@ -3945,7 +3945,7 @@ msgstr "Звуковой сигнал после создания конспек
 
 #: src/product/pages.rs
 msgid "Play or pause the recording in Transcript"
-msgstr "Воспроизведение и пауза на вкладке «Транскрипция»"
+msgstr "Воспроизведение и пауза на вкладке «Расшифровка»"
 
 #: src/settings/team/index.tsx
 msgid "Policies"
@@ -4108,7 +4108,7 @@ msgstr "Глубина рассуждений"
 
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Reasoning models think through the transcript before writing."
-msgstr "Модели с рассуждениями анализируют транскрипцию перед написанием."
+msgstr "Модели с рассуждениями анализируют расшифровку перед написанием."
 
 #: src/chat/components/body/empty.tsx
 msgid "Recap the last 5 minutes."
@@ -4469,7 +4469,7 @@ msgstr "Сохранить черновик"
 
 #: src/automations/starters.tsx
 msgid "Save meeting summaries and transcripts to a Google Drive folder."
-msgstr "Сохранять конспекты и транскрипции встреч в папку Google Drive."
+msgstr "Сохранять конспекты и расшифровки встреч в папку Google Drive."
 
 #: src/automations/starters.tsx
 msgid "Save meetings to Google Drive"
@@ -4497,7 +4497,7 @@ msgstr "Сохранять чат встречи в «Мои заметки»"
 
 #: src/automations/starters.tsx
 msgid "Save the summary and transcript to the selected folder."
-msgstr "Сохранить конспект и транскрипцию в выбранную папку."
+msgstr "Сохранить конспект и расшифровку в выбранную папку."
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Save this key in a password manager. New devices can usually be approved from another device; this key is your fallback and will not be shown again."
@@ -5086,7 +5086,7 @@ msgstr "Добавьте ещё одно назначение. Шаги выпо
 
 #: src/session/components/note-input/enhanced/config-error.tsx
 msgid "Start a Pro trial or add your own LLM API key to generate a summary from this transcript."
-msgstr "Начните пробный период Pro или добавьте собственный ключ API языковой модели, чтобы создать конспект по этой транскрипции."
+msgstr "Начните пробный период Pro или добавьте собственный ключ API языковой модели, чтобы создать конспект по этой расшифровке."
 
 #: src/settings/general/app-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -5531,11 +5531,11 @@ msgstr "Распознаём…"
 #: src/session/components/outer-header/overflow/export-modal.tsx
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Transcript"
-msgstr "Транскрипция"
+msgstr "Расшифровка"
 
 #: src/workspace/open_note/summary.rs
 msgid "Transcript is still being written."
-msgstr "Транскрипция ещё не готова."
+msgstr "Расшифровка ещё не готова."
 
 #: src/settings/ai/stt/index.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -5770,7 +5770,7 @@ msgstr "Загрузить аудио"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "Upload audio or a transcript file to populate this note."
-msgstr "Загрузите аудио или файл транскрипции, чтобы наполнить эту заметку."
+msgstr "Загрузите аудио или файл с расшифровкой, чтобы добавить расшифровку в эту заметку."
 
 #: src/automations/starters.tsx
 msgid "Upload to Google Drive folder"
@@ -5779,7 +5779,7 @@ msgstr "Загрузить в папку Google Drive"
 #: src/session/components/note-input/transcript/screens/empty.tsx
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Upload transcript"
-msgstr "Загрузить транскрипцию"
+msgstr "Загрузить расшифровку"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Uploads meeting content for remote access while Anarlog is closed."
@@ -5845,7 +5845,7 @@ msgstr "Использовать рабочую почту"
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
-msgstr "Используется для интерфейса, транскрипций и конспектов"
+msgstr "Используется для интерфейса, расшифровок и конспектов"
 
 #: src/settings/team/index.tsx
 msgid "Verify domain"
@@ -5904,7 +5904,7 @@ msgstr "Дождитесь окончания записи встречи."
 
 #: src/automations/starters.tsx
 msgid "Wait until the transcript and note are complete."
-msgstr "Дождитесь завершения транскрипции и заметки."
+msgstr "Дождитесь завершения расшифровки и заметки."
 
 #: src/settings/sync/index.tsx
 msgid "Waiting for an existing device"
@@ -6257,7 +6257,7 @@ msgstr "Изменить конспект"
 
 #: src/product/local/developers_view.rs
 msgid "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Notes kept only on this device aren't uploaded or updated; a copy uploaded before a note moved there can stay until you delete the note or turn this off. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."
-msgstr "При включении на сервер загружается отдельная копия, которую сервер может прочитать: названия встреч, заметки, конспекты, участники, задачи и транскрипции. Заметки, которые хранятся только на этом устройстве, не загружаются и не обновляются; копия, загруженная до переноса заметки на устройство, может остаться на сервере, пока вы не удалите заметку или не выключите эту функцию. Обычная облачная синхронизация по-прежнему защищена сквозным шифрованием. При выключении копии, доступные серверу, удаляются."
+msgstr "При включении на сервер загружается отдельная копия, которую сервер может прочитать: названия встреч, заметки, конспекты, участники, задачи и расшифровки. Заметки, которые хранятся только на этом устройстве, не загружаются и не обновляются; копия, загруженная до переноса заметки на устройство, может остаться на сервере, пока вы не удалите заметку или не выключите эту функцию. Обычная облачная синхронизация по-прежнему защищена сквозным шифрованием. При выключении копии, доступные серверу, удаляются."
 
 #: src/product/sharing/popover.rs
 msgid "Ends the email with \"Made with Anarlog\" and a download link."
@@ -6429,7 +6429,7 @@ msgstr "Автоматически создавать конспекты вст�
 
 #: src/product/pages.rs
 msgid "Applies to recordings and imported audio or transcripts. You can still generate summaries manually."
-msgstr "Применяется к записям, а также к импортированному аудио и транскрипциям. Конспект по-прежнему можно создать вручную."
+msgstr "Применяется к записям, а также к импортированному аудио и расшифровкам. Конспект по-прежнему можно создать вручную."
 
 #: src/chat/tools_view.rs
 msgid "The summary changed after this edit, so its changes can't be shown. Its version history keeps earlier versions."
@@ -6649,15 +6649,15 @@ msgstr "Модель распознавания речи на устройств
 
 #: src/application/notifications.rs
 msgid "Recording without a transcript"
-msgstr "Запись без транскрипции"
+msgstr "Запись без расшифровки"
 
 #: src/application/notifications.rs
 msgid "Recording saved without a transcript"
-msgstr "Запись сохранена без транскрипции"
+msgstr "Запись сохранена без расшифровки"
 
 #: src/editor/transcript.rs
 msgid "Transcribe this audio, or upload a transcript file."
-msgstr "Распознайте речь в этом аудио или загрузите файл транскрипции."
+msgstr "Распознайте речь в этом аудио или загрузите файл с расшифровкой."
 
 #: src/meeting/config.rs
 msgid "{0} The audio is saved, so you can transcribe it after the meeting."
@@ -6676,7 +6676,7 @@ msgstr "Также удалить ключ восстановления с эт�
 
 #: src/product/trial.rs
 msgid "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers."
-msgstr "Аудио и транскрипции обрабатываются на серверах Anarlog в США, а также ИИ-провайдерами Anarlog."
+msgstr "Аудио и расшифровки обрабатываются на серверах Anarlog в США, а также ИИ-провайдерами Anarlog."
 
 #: src/workspace/navigation.rs
 msgid "Note"
@@ -6700,11 +6700,11 @@ msgstr "Добро пожаловать"
 
 #: src/workspace/open_note/summary.rs
 msgid "Transcript too short to summarize ({characters}/{minimum} characters minimum)"
-msgstr "Транскрипция слишком короткая для конспекта ({characters} симв., нужно не меньше {minimum})"
+msgstr "Расшифровка слишком короткая для конспекта ({characters} симв., нужно не меньше {minimum})"
 
 #: src/editor/transcript.rs
 msgid "Clear transcript"
-msgstr "Очистить транскрипцию"
+msgstr "Очистить расшифровку"
 
 #: src/editor/transcript.rs
 msgid "Delete recording"
@@ -7200,11 +7200,11 @@ msgstr "Это сочетание клавиш уже используется �
 
 #: src/editor/transcript.rs
 msgid "Transcript cleared"
-msgstr "Транскрипция очищена"
+msgstr "Расшифровка очищена"
 
 #: src/editor/transcript.rs
 msgid "Transcript copied to clipboard"
-msgstr "Транскрипция скопирована в буфер обмена"
+msgstr "Расшифровка скопирована в буфер обмена"
 
 msgid "Unsupported: {reason}"
 msgstr "Не поддерживается: {reason}"
@@ -7876,7 +7876,7 @@ msgstr "Изменить метку"
 
 #: src/workspace/open_note/summary.rs
 msgid "Finalizing transcript..."
-msgstr "Завершаем транскрипцию…"
+msgstr "Завершаем расшифровку…"
 
 #: src/product/pages.rs
 msgid "Full width"
@@ -7963,7 +7963,7 @@ msgstr "Закрытие приостановлено: сначала завер
 
 #: src/note_window.rs:402
 msgid "Close paused; review transcript draft: {error}"
-msgstr "Закрытие приостановлено, проверьте черновик транскрипции: {error}"
+msgstr "Закрытие приостановлено, проверьте черновик расшифровки: {error}"
 
 #: src/note_window.rs:136
 msgid "Close paused; the title was not saved."
@@ -9530,7 +9530,7 @@ msgstr "Не удалось запустить распознавание реч
 
 #: src/meeting/store.rs:386
 msgid "Finish or discard the pending recording before clearing its transcript."
-msgstr "Прежде чем очищать транскрипцию, завершите или удалите ожидающую запись."
+msgstr "Прежде чем очищать расшифровку, завершите или удалите ожидающую запись."
 
 #: src/product/local/models.rs:297
 msgid "Finish the active recording before changing or resetting this model"
@@ -9713,7 +9713,7 @@ msgstr "Недопустимый идентификатор"
 
 #: src/meeting/model.rs:321
 msgid "Invalid live transcript word."
-msgstr "Недопустимое слово в транскрипции в реальном времени."
+msgstr "Некорректные данные слова в расшифровке в реальном времени."
 
 msgid "Invalid local transcription model: Model file is unavailable: {error}"
 msgstr "Недопустимая локальная модель распознавания речи: файл модели недоступен: {error}"
@@ -9755,7 +9755,7 @@ msgstr "Недопустимые аргументы инструмента."
 
 #: src/meeting/model.rs:66
 msgid "Invalid transcript word; original data preserved."
-msgstr "Недопустимое слово в транскрипции; исходные данные сохранены."
+msgstr "Некорректные данные слова в расшифровке; исходные данные сохранены."
 
 #: src/product/cloud/sync_view.rs:1058
 msgid "Library belongs to another account. Connect this local library explicitly"
@@ -9877,7 +9877,7 @@ msgstr "Нет ожидающего запроса на вход"
 
 #: src/workspace/open_note/summary.rs:160
 msgid "No transcript recorded"
-msgstr "Транскрипция не записана"
+msgstr "Записанной расшифровки нет"
 
 #: src/product/local/data.rs:918
 msgid "No valid caption segments found"
@@ -9885,7 +9885,7 @@ msgstr "Не найдено допустимых фрагментов субти
 
 #: src/workspace/open_note/summary.rs:162
 msgid "Not enough transcript recorded to summarize."
-msgstr "Записанной транскрипции недостаточно для конспекта."
+msgstr "Записанной расшифровки недостаточно для конспекта."
 
 msgid "Note folder is unavailable: {error}"
 msgstr "Папка заметок недоступна: {error}"
@@ -10133,7 +10133,7 @@ msgstr "Запись остановилась до сохранения звук
 
 #: src/meeting/capture.rs:8488
 msgid "Recording stopped with an incomplete transcript; its audio is kept for recovery."
-msgstr "Запись остановилась с неполной транскрипцией; её звук оставлен для восстановления."
+msgstr "Запись остановлена, но расшифровка неполная. Аудио сохранено для восстановления."
 
 msgid "Requires macOS 26 with Apple Intelligence."
 msgstr "Требуется macOS 26 с Apple Intelligence."
@@ -10583,23 +10583,23 @@ msgstr "Вывод инструмента превышает лимит конт
 
 #: src/meeting/model.rs:313
 msgid "Transcript backlog exceeded its safe memory bounds."
-msgstr "Очередь транскрипции превысила безопасный предел памяти."
+msgstr "Очередь расшифровки превысила безопасный предел памяти."
 
 #: src/meeting/store.rs:2111
 msgid "Transcript exceeds the bounded snapshot limit; original preserved."
-msgstr "Транскрипция превышает ограничение на размер снимка; оригинал сохранён."
+msgstr "Расшифровка превышает ограничение на размер снимка; оригинал сохранён."
 
 #: src/meeting/capture.rs:8696
 msgid "Transcript is incomplete and this provider has no batch recovery adapter."
-msgstr "Транскрипция неполная, а у этого провайдера нет адаптера пакетного восстановления."
+msgstr "Расшифровка неполная. При работе с этим провайдером приложение не может восстановить недостающую часть по записи."
 
 #: src/product/local/data.rs:851
 msgid "Transcript must be text or segments; original file is unchanged"
-msgstr "Транскрипция должна быть текстом или сегментами; исходный файл не изменён"
+msgstr "Расшифровка должна быть текстом или сегментами; исходный файл не изменён"
 
 #: src/product/local/data.rs:856
 msgid "Transcript segment lacks text"
-msgstr "В сегменте транскрипции нет текста"
+msgstr "В сегменте расшифровки нет текста"
 
 #: crates/listener2-core/src/batch/progressive/actor.rs:24
 msgid "Transcription failed (internal task error)."
@@ -10623,7 +10623,7 @@ msgstr "Неизвестный провайдер подписки."
 
 #: src/meeting/store.rs:371
 msgid "Unlock this note before clearing its transcript."
-msgstr "Разблокируйте эту заметку, прежде чем очищать её транскрипцию."
+msgstr "Разблокируйте эту заметку, прежде чем очищать её расшифровку."
 
 #: runtime/src/updater.rs:115
 msgid "Update deferred until the meeting ends"
