@@ -1321,3 +1321,14 @@ fn inline_math_with_newline_break_syntax_does_not_panic() {
         );
     }
 }
+
+#[test]
+fn reference_links_and_images_are_not_dropped() {
+    let input = "See [the Docs][Guide] and ![chart][c].\n\n[guide]: https://example.com/guide \"Guide\"\n[c]: chart.png\n";
+    let json = md_to_tiptap_json(input).unwrap();
+
+    assert_eq!(
+        tiptap_json_to_md(&json).unwrap(),
+        "See [the Docs](https://example.com/guide \"Guide\") and ![chart](chart.png).\n"
+    );
+}
