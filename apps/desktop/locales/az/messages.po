@@ -4298,6 +4298,30 @@ msgstr "Səs yazısı başlamadı. Yeni qeyd hələ hazır deyildi."
 msgid "Recording not found. It may have been deleted."
 msgstr "Səs yazısı tapılmadı. Ola bilsin, silinib."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Audioda nitq aşkarlanmadı."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Yeni transkripsiya əvvəlkindən xeyli qısadır. Yadda saxlanılmış transkript və səs yazısı olduğu kimi qaldı. Yenidən transkripsiya etməyə cəhd edin."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Transkripsiya dayandı və tamamlandığı təsdiqlənmədi."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Transkripsiya cavabı vaxtında gəlmədi."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo heç bir audio kanalı transkripsiya edə bilmədi (kanal sayı: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Görüş yoxdur və ya kilidlidir."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Səs yazısı xatırlatmaları"

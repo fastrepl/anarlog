@@ -4306,6 +4306,30 @@ msgstr "Yozib olish boshlanmadi. Yangi qayd hali tayyor emas edi."
 msgid "Recording not found. It may have been deleted."
 msgstr "Yozuv topilmadi. U o'chirilgan bo'lishi mumkin."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Audioda nutq aniqlanmadi."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Yangi transkripsiya avvalgisidan ancha qisqa. Saqlangan transkriptingiz va yozuvingiz o'zgarishsiz qoldirildi. Qayta transkripsiya qilib ko'ring."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Transkripsiya to'xtadi va tugagani tasdiqlanmadi."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Transkripsiya javobi o'z vaqtida kelmadi."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo birorta ham audio kanalni transkripsiya qila olmadi (kanallar soni: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Uchrashuv mavjud emas yoki qulflangan."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Yozib olish eslatmalari"

@@ -4306,6 +4306,30 @@ msgstr "Snemanje se ni začelo. Nov zapisek še ni bil pripravljen."
 msgid "Recording not found. It may have been deleted."
 msgstr "Posnetka ni bilo mogoče najti. Morda je bil izbrisan."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "V zvoku ni zaznan govor."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Nov prepis je veliko krajši od prejšnjega. Shranjeni prepis in posnetek sta ohranjena. Poskusite znova s transkripcijo."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Prepisovanje se je ustavilo brez potrditve, da je končano."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Odgovor s prepisom ni prispel pravočasno."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo ni uspel prepisati nobenega zvočnega kanala (število kanalov: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Sestanek manjka ali je zaklenjen."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Opomniki za snemanje"

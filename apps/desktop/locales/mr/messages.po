@@ -4258,6 +4258,30 @@ msgstr "रेकॉर्डिंग सुरू झाले नाही. �
 msgid "Recording not found. It may have been deleted."
 msgstr "रेकॉर्डिंग आढळले नाही. ते हटवले गेले असेल."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "ऑडिओमध्ये कोणतेही बोलणे आढळले नाही."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "नवीन ट्रान्सक्रिप्शन आधीच्यापेक्षा खूपच लहान आहे. तुमचे सेव्ह केलेले ट्रान्सक्रिप्ट आणि रेकॉर्डिंग तसेच ठेवले आहे. पुन्हा ट्रान्सक्राइब करून पहा."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "ट्रान्सक्रिप्शन थांबले आणि ते पूर्ण झाल्याची पुष्टी मिळाली नाही."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "ट्रान्सक्रिप्शनचा प्रतिसाद वेळेत मिळाला नाही."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo ला एकही ऑडिओ चॅनेल ट्रान्सक्राइब करता आले नाही (एकूण चॅनेल: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "मीटिंग उपलब्ध नाही किंवा लॉक आहे."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "रेकॉर्डिंग रिमाइंडर"

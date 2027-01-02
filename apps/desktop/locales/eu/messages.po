@@ -4035,6 +4035,30 @@ msgstr "Grabazioa ez da hasi. Ohar berria oraindik ez zegoen prest."
 msgid "Recording not found. It may have been deleted."
 msgstr "Ez da grabazioa aurkitu. Baliteke ezabatu izana."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Ez da ahotsik detektatu audioan."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Transkripzio berria aurrekoa baino askoz laburragoa da. Gordetako transkripzioa eta grabazioa mantendu dira. Saiatu berriro transkribatzen."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Transkripzioa gelditu egin da, amaitu dela berretsi gabe."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Transkripzioaren erantzuna ez da garaiz iritsi."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqok ezin izan du audio-kanal bat ere transkribatu (kanal kopurua: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Bilera falta da edo blokeatuta dago."
+
 #: src/product/pages.rs
 msgid "Recording shortcut"
 msgstr "Grabazioaren lasterbidea"

@@ -4258,6 +4258,30 @@ msgstr "Opptaket startet ikke. Det nye notatet var ikke klart ennå."
 msgid "Recording not found. It may have been deleted."
 msgstr "Fant ikke opptaket. Det kan ha blitt slettet."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Ingen tale ble oppdaget i lyden."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Den nye transkripsjonen er mye kortere enn den forrige. Den lagrede transkripsjonen og opptaket er beholdt. Prøv å transkribere på nytt."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Transkriberingen stoppet uten bekreftelse på at den var ferdig."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Svaret fra transkriberingen kom ikke i tide."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo klarte ikke å transkribere noen av lydkanalene (antall kanaler: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Møtet mangler eller er låst."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Opptakspåminnelser"

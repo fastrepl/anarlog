@@ -4306,6 +4306,30 @@ msgstr "Regjistrimi nuk filloi. Shënimi i ri nuk ishte ende gati."
 msgid "Recording not found. It may have been deleted."
 msgstr "Regjistrimi nuk u gjet. Mund të jetë fshirë."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Nuk u dallua e folur në audio."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Transkriptimi i ri është shumë më i shkurtër se i mëparshmi. Transkripti i ruajtur dhe regjistrimi u mbajtën. Provo ta transkriptosh përsëri."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Transkriptimi u ndal pa konfirmim se kishte përfunduar."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Përgjigjja e transkriptimit nuk mbërriti në kohë."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo nuk arriti të transkriptonte asnjë kanal audio (numri i kanaleve: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Takimi mungon ose është i kyçur."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Kujtuesit e regjistrimit"

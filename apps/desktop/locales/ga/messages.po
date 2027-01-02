@@ -4306,6 +4306,30 @@ msgstr "Níor thosaigh an taifeadadh. Ní raibh an nóta nua réidh fós."
 msgid "Recording not found. It may have been deleted."
 msgstr "Níor aimsíodh an taifeadadh. B'fhéidir gur scriosadh é."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Níor braitheadh aon chaint san fhuaim."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Tá an tras-scríbhinn nua i bhfad níos giorra ná an ceann roimhe. Coinníodh an tras-scríbhinn a sábháladh agus an taifeadadh. Triail an tras-scríobh arís."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Stop an tras-scríobh gan deimhniú go raibh sé críochnaithe."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Níor tháinig freagra an tras-scríofa in am."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Níor éirigh le Soniqo aon chainéal fuaime a thras-scríobh (líon na gcainéal: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Tá an cruinniú ar iarraidh nó faoi ghlas."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Meabhrúcháin taifeadta"

@@ -4250,6 +4250,30 @@ msgstr "Upptøkan byrjaði ikki. Nýggja notatið var ikki klárt enn."
 msgid "Recording not found. It may have been deleted."
 msgstr "Upptøkan varð ikki funnin. Hon er kanska strikað."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Eingin tala hoyrdist í ljóðinum."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Nýggja avskriftin er nógv styttri enn hin fyrra. Goymda avskriftin og upptøkan eru varðveittar. Royn at avskriva aftur."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Avskrivingin steðgaði uttan váttan um, at hon var liðug."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Svarið frá avskrivingini kom ikki í rættari tíð."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo kundi ikki avskriva nakra ljóðrás (tal av rásum: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Fundurin finst ikki ella er læstur."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Áminningar um upptøku"

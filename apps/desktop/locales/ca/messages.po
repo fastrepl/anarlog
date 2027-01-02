@@ -4306,6 +4306,30 @@ msgstr "La gravació no ha començat. La nota nova encara no estava a punt."
 msgid "Recording not found. It may have been deleted."
 msgstr "No s'ha trobat la gravació. Pot ser que s'hagi suprimit."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "No s'ha detectat cap veu a l'àudio."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "La transcripció nova és molt més curta que l'anterior. S'han conservat la transcripció desada i la gravació. Torna a provar de transcriure-la."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "La transcripció s'ha aturat sense cap confirmació que hagués acabat."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "La resposta de la transcripció no ha arribat a temps."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo no ha pogut transcriure cap canal d'àudio (canals: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "La reunió no existeix o està bloquejada."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Recordatoris de gravació"

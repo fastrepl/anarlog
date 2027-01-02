@@ -4043,6 +4043,30 @@ msgstr "D'Opnam huet net ugefaangen. Déi nei Notiz war nach net prett."
 msgid "Recording not found. It may have been deleted."
 msgstr "Opnam net fonnt. Si gouf vläicht geläscht."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Am Audio gouf keng Stëmm erkannt."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Déi nei Transkriptioun ass vill méi kuerz wéi déi virdrun. Äert gespäichert Transkript an d'Opnam goufe behalen. Probéiert nach eng Kéier ze transkribéieren."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "D'Transkriptioun huet opgehalen, ouni Bestätegung, datt se fäerdeg ass."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "D'Äntwert vun der Transkriptioun koum net zäitlech un."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo konnt keen eenzegen Audiokanal transkribéieren (Zuel vun de Kanäl: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "D'Reunioun feelt oder ass gespaart."
+
 #: src/product/pages.rs
 msgid "Recording shortcut"
 msgstr "Shortcut fir d'Ophuelen"

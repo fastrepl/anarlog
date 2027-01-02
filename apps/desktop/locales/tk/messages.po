@@ -4266,6 +4266,30 @@ msgstr "Ýazgy başlamady. Täze bellik entek taýýar däldi."
 msgid "Recording not found. It may have been deleted."
 msgstr "Ýazgy tapylmady. Ol pozulan bolmagy mümkin."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Audioda gürlenen söz eşidilmedi."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Täze transkripsiýa öňküden has gysga. Ýatda saklanan transkriptiňiz we ýazgyňyz üýtgedilmän galdyryldy. Gaýtadan transkripsiýa edip görüň."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Transkripsiýa togtady we tamamlanandygy tassyklanmady."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Transkripsiýa jogaby wagtynda gelmedi."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo hiç bir audio kanaly transkripsiýa edip bilmedi (kanal sany: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Duşuşyk ýok ýa-da gulply."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Ýazga almak barada ýatlatmalar"

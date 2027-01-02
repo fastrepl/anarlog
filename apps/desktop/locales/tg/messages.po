@@ -4298,6 +4298,30 @@ msgstr "Сабт оғоз нашуд. Ёддошти нав ҳанӯз омод�
 msgid "Recording not found. It may have been deleted."
 msgstr "Сабт ёфт нашуд. Шояд он нест карда шудааст."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Дар аудио нутқ ошкор нашуд."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Стенограммаи нав аз қаблӣ хеле кӯтоҳтар аст. Стенограммаи нигоҳдошташуда ва сабти шумо бетағйир монданд. Транскрипсияро аз нав санҷед."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Транскрипсия қатъ шуд ва анҷоми он тасдиқ нашуд."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Ҷавоби транскрипсия сари вақт нарасид."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo ягон канали аудиоро транскрипсия карда натавонист (шумораи каналҳо: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Вохӯрӣ вуҷуд надорад ё қулф аст."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Ёдовариҳои сабт"

@@ -4300,6 +4300,30 @@ msgstr "録音が始まりませんでした。新しいノートの準備がま
 msgid "Recording not found. It may have been deleted."
 msgstr "録音が見つかりません。削除された可能性があります。"
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "話し声を検出できませんでした。"
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "新しい文字起こしは前回より大幅に短くなりました。保存済みの文字起こしと録音はそのまま残っています。もう一度文字起こしをお試しください。"
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "文字起こしが止まり、完了したかどうかを確認できませんでした。"
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "時間内に応答がありませんでした。"
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqoで全{count}チャンネルの文字起こしに失敗しました。"
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "会議が見つからないか、ロック中です。"
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "録音リマインダー"

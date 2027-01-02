@@ -4351,6 +4351,30 @@ msgstr "Recording didn't start. The new note wasn't ready yet."
 msgid "Recording not found. It may have been deleted."
 msgstr "Recording not found. It may have been deleted."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "No speech was detected in the audio."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Progressive batch stream stopped without reporting completion."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Timed out waiting for progressive batch stream response."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo failed to transcribe all {count} audio channel(s)."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Meeting is missing or locked."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Recording reminders"

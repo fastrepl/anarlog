@@ -4298,6 +4298,30 @@ msgstr "Ni ddechreuodd y recordio. Doedd y nodyn newydd ddim yn barod eto."
 msgid "Recording not found. It may have been deleted."
 msgstr "Ni chanfuwyd y recordiad. Efallai ei fod wedi'i ddileu."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Ni chanfuwyd unrhyw leferydd yn y sain."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Mae'r trawsgrifiad newydd yn llawer byrrach na'r un blaenorol. Mae eich trawsgrifiad a gadwyd a'ch recordiad wedi'u cadw. Rhowch gynnig arall ar drawsgrifio."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Stopiodd y trawsgrifio heb gadarnhad ei fod wedi gorffen."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Ni ddaeth ymateb y trawsgrifio mewn pryd."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Methodd Soniqo â thrawsgrifio unrhyw sianel sain (nifer y sianeli: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Mae'r cyfarfod ar goll neu wedi'i gloi."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Nodiadau atgoffa recordio"

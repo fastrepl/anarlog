@@ -4172,6 +4172,30 @@ msgstr "Запись не началась. Новая заметка ещё н�
 msgid "Recording not found. It may have been deleted."
 msgstr "Запись не найдена. Возможно, она удалена."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Речь в аудио не обнаружена."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "При повторном распознавании получилось намного меньше текста. Сохранённая расшифровка и запись остались без изменений. Попробуйте распознать речь ещё раз."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Распознавание речи остановилось без подтверждения, что оно завершено."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "При распознавании речи ответ не пришёл вовремя."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo не удалось распознать речь ни в одном аудиоканале (всего каналов: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Встреча не найдена или заблокирована."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Напоминания о записи"
