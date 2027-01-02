@@ -94,6 +94,7 @@ pub struct TranscriptView {
     focus: FocusHandle,
     retry_focus: FocusHandle,
     uploads: Entity<Uploads>,
+    window: Option<gpui::AnyWindowHandle>,
     tab_menu: Option<Point<Pixels>>,
     text_menu: Option<Point<Pixels>>,
     selected: HashSet<String>,
@@ -330,6 +331,7 @@ impl TranscriptView {
             focus: cx.focus_handle(),
             retry_focus: cx.focus_handle(),
             uploads,
+            window: None,
             tab_menu: None,
             text_menu: None,
             selected: HashSet::new(),
@@ -458,6 +460,10 @@ impl TranscriptView {
             self.full_width = full_width;
             cx.notify();
         }
+    }
+
+    pub fn set_window(&mut self, window: gpui::AnyWindowHandle) {
+        self.window = Some(window);
     }
 
     pub fn set_audio(&mut self, audio: Option<PathBuf>, cx: &mut Context<Self>) {
@@ -4153,6 +4159,11 @@ impl TranscriptView {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn retranscribe_for_test(&mut self, cx: &mut Context<Self>) {
+        self.tab_action(TabAction::Retranscribe, cx);
+    }
+
     fn tab_action(&mut self, action: TabAction, cx: &mut Context<Self>) {
         let (runtime, session) = (self.runtime.clone(), self.session.clone());
         match action {
@@ -4167,9 +4178,12 @@ impl TranscriptView {
                 }
             }
             TabAction::ResumeListening => cx.emit(TranscriptEvent::ResumeListening),
-            TabAction::Retranscribe => self.uploads.update(cx, |uploads, cx| {
-                uploads.retranscribe(&runtime, session, cx)
-            }),
+            TabAction::Retranscribe => {
+                let window = self.window;
+                self.uploads.update(cx, |uploads, cx| {
+                    uploads.retranscribe(&runtime, session, window, cx)
+                })
+            }
             TabAction::ClearTranscript => {
                 let capture_active = cx
                     .try_global::<MeetingServices>()

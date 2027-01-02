@@ -204,6 +204,20 @@ impl NoteWindow {
         }
     }
 
+    pub(crate) fn is_showing(
+        window: gpui::AnyWindowHandle,
+        session: &SessionId,
+        cx: &gpui::App,
+    ) -> bool {
+        window
+            .downcast::<Self>()
+            .and_then(|window| window.read(cx).ok())
+            .is_some_and(|view| {
+                view.close_state == CloseState::Open
+                    && view.note.read(cx).session_id() == Some(session)
+            })
+    }
+
     fn is_closing(&self) -> bool {
         self.close_state == CloseState::Flushing
     }

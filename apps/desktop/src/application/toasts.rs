@@ -565,6 +565,28 @@ pub fn show_for(window: AnyWindowHandle, toast: Toast, cx: &mut App) {
     }
 }
 
+pub fn show_latest_for(window: Option<AnyWindowHandle>, toast: Toast, cx: &mut App) {
+    let main = cx.try_global::<ToastStore>().map(|store| store.0.clone());
+    let Some(target) = window
+        .and_then(|window| stack_of(window, cx))
+        .or_else(|| main.clone())
+    else {
+        return;
+    };
+    let others = cx
+        .try_global::<WindowStacks>()
+        .into_iter()
+        .flat_map(|stacks| &stacks.0)
+        .filter_map(|(_, stack)| stack.upgrade())
+        .chain(main)
+        .filter(|stack| *stack != target)
+        .collect::<Vec<_>>();
+    for stack in others {
+        stack.update(cx, |toasts, cx| toasts.close(toast.id.clone(), cx));
+    }
+    show_in(&target, toast, cx);
+}
+
 pub fn show(toast: Toast, cx: &mut App) {
     let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
         return;
@@ -1196,6 +1218,11 @@ pub(crate) fn time_left(id: &str, cx: &App) -> Option<Duration> {
 pub(crate) fn is_showing(id: &str, cx: &App) -> bool {
     cx.try_global::<ToastStore>()
         .is_some_and(|store| store.0.read(cx).showing(id))
+}
+
+#[cfg(test)]
+pub(crate) fn is_showing_in(window: AnyWindowHandle, id: &str, cx: &App) -> bool {
+    stack_of(window, cx).is_some_and(|stack| stack.read(cx).showing(id))
 }
 
 #[cfg(test)]

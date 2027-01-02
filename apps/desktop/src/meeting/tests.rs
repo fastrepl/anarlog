@@ -5595,17 +5595,19 @@ async fn startup_recovery_preserves_uploaded_audio_when_cleaning_orphaned_dont_s
         !directory.join(".delete-audio-on-stop").exists(),
         "importing replacement audio must clear a stale zero-retention live-capture marker"
     );
-    super::upload::transcribe(
-        &fixture.runtime,
-        fixture.session.clone(),
-        imported_path.clone(),
-        super::upload::provider_transcriber(fixture.providers(&server.url)),
-        Arc::new(|_| {}),
-        Arc::new(|_| {}),
-        CancellationToken::new(),
-    )
-    .await
-    .unwrap();
+    assert!(
+        super::upload::transcribe(
+            &fixture.runtime,
+            fixture.session.clone(),
+            imported_path.clone(),
+            super::upload::provider_transcriber(fixture.providers(&server.url)),
+            Arc::new(|_| {}),
+            Arc::new(|_| {}),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+    );
     let uploaded_bytes = std::fs::read(&imported_path).unwrap();
 
     std::fs::write(directory.join(".delete-audio-on-stop"), b"").unwrap();
