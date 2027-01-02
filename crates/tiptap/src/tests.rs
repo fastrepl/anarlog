@@ -1321,3 +1321,11 @@ fn inline_math_with_newline_break_syntax_does_not_panic() {
         );
     }
 }
+
+#[test]
+fn struck_text_exports_as_strikethrough() {
+    let input = "Ship ~~on Monday~~ on Friday\n\n- ~~old plan~~\n";
+    let json = md_to_tiptap_json(input).unwrap();
+
+    assert_eq!(tiptap_json_to_md(&json).unwrap(), input);
+}
