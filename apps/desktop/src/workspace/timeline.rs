@@ -79,12 +79,14 @@ macro_rules! event_query {
 }
 
 const EVENT_QUERY: &str = event_query!(
-    "AND julianday(e.started_at) < julianday(?2) AND (e.started_at, e.id) > (?3, ?4)
+    "AND julianday(CASE WHEN e.is_all_day = 1 THEN substr(e.started_at,1,10) ELSE e.started_at END) < julianday(?2)
+    AND (e.started_at, e.id) > (?3, ?4)
     ORDER BY e.started_at, e.id LIMIT ?5"
 );
 
 const LATER_QUERY: &str = event_query!(
-    "AND julianday(e.started_at) >= julianday(?2) AND (e.started_at, e.id) > (?3, ?4)
+    "AND julianday(CASE WHEN e.is_all_day = 1 THEN substr(e.started_at,1,10) ELSE e.started_at END) >= julianday(?2)
+    AND (e.started_at, e.id) > (?3, ?4)
     ORDER BY e.started_at, e.id LIMIT ?5"
 );
 
@@ -118,27 +120,36 @@ pub struct TimelineEvent {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EventWindow {
     pub events: Arc<[TimelineEvent]>,
+    pub spare: usize,
     pub connected: bool,
 }
 
 pub fn load_events(
     runtime: &RuntimeHandle,
     cancel: CancellationToken,
-    today: NaiveDate,
+    (today, end): (NaiveDate, DateTime<Utc>),
 ) -> Result<Reply<EventWindow>> {
     runtime.read(cancel, move |services| async move {
         let now = Utc::now();
         let horizon = now + TimeDelta::days(5);
-        let clock_change = TimeDelta::hours(2);
-        let sure = now + TimeDelta::days(3) - clock_change;
         let day_before = (horizon - TimeDelta::days(1)).to_rfc3339();
         let bounds = [today.to_string(), horizon.to_rfc3339()].map(Value::from);
         let lasting = |event: &TimelineEvent| {
             event.all_day || event.end.max(Some(event.start)) > Some(now + TimeDelta::hours(1))
         };
+        let last = today + chrono::Days::new(UPCOMING_DAYS);
+        let soon = |event: &TimelineEvent| {
+            if event.all_day {
+                event.start.date_naive() < last
+            } else {
+                event.start < end
+            }
+        };
         let mut events: Vec<TimelineEvent> = Vec::new();
         let mut next: [Option<TimelineEvent>; 2] = [None, None];
+        let mut brief: Vec<TimelineEvent> = Vec::new();
         let mut window = true;
+        let mut filled = false;
         let mut connected = true;
         let mut meeting: Option<DateTime<Utc>> = None;
         for (query, limit, start) in [
@@ -165,10 +176,8 @@ pub fn load_events(
                     .chain(meetings.map(|event| event.start))
                     .min();
                 let found = meeting.is_some_and(|meeting| {
-                    meeting < sure
-                        || page
-                            .last()
-                            .is_some_and(|event| event.start > meeting + TimeDelta::days(2))
+                    page.last()
+                        .is_some_and(|event| event.start > meeting + TimeDelta::days(2))
                 });
                 if connected && !found {
                     after = rows
@@ -179,31 +188,32 @@ pub fn load_events(
                     let next = &mut next[usize::from(event.all_day)];
                     if window || event.meeting {
                         events.push(event);
-                    } else if lasting(&event)
-                        && next.as_ref().is_none_or(|next| {
-                            (event.start, &event.title) < (next.start, &next.title)
-                        })
+                    } else if !lasting(&event) {
+                        brief.push(event);
+                    } else if next
+                        .as_ref()
+                        .is_none_or(|next| (event.start, &event.title) < (next.start, &next.title))
                     {
                         *next = Some(event);
                     }
                 }
-                window = false;
+                if window {
+                    filled = events.iter().any(|event| lasting(event) && soon(event));
+                    window = false;
+                }
             }
         }
-        let last = today + chrono::Days::new(UPCOMING_DAYS);
-        let soon = events.iter().any(|event| {
-            lasting(event)
-                && if event.all_day {
-                    event.start.date_naive() < last
-                } else {
-                    event.start < sure
-                }
-        });
-        if !soon {
-            events.extend(next.into_iter().flatten());
+        let next = next.into_iter().flatten();
+        if filled {
+            brief.extend(next.filter(soon));
+        } else {
+            events.extend(next);
         }
+        let spare = brief.len();
+        events.extend(brief);
         Ok(EventWindow {
             connected,
+            spare,
             events: events.into(),
         })
     })
@@ -717,9 +727,8 @@ pub fn build_for_locale(
     meetings_only: bool,
     keep_empty: impl Fn(&SessionId) -> bool,
 ) -> Timeline {
-    let today = local_time(now, timezone).date_naive();
+    let (today, upper) = upcoming_range(now, timezone);
     let last = today + chrono::Days::new(UPCOMING_DAYS);
-    let upper = day_start(last, timezone);
     let ahead = |item: &Item, all_day: bool| {
         if all_day {
             item.end.is_some_and(|end| end.date_naive() > today)
@@ -739,6 +748,7 @@ pub fn build_for_locale(
     let mut items = Vec::new();
     let mut upcoming = Vec::new();
     let mut later = Vec::new();
+    let mut spare = Vec::new();
     let mut past = Vec::new();
     for (index, session) in sessions.iter().enumerate() {
         let all_day = session.event_all_day;
@@ -785,11 +795,13 @@ pub fn build_for_locale(
         if (meetings_only && !event.meeting) || !ahead(&item, event.all_day) {
             continue;
         }
-        if soon(&item, event.all_day) {
+        if !soon(&item, event.all_day) {
+            later.push(item);
+        } else if index < events.events.len() - events.spare {
             upcoming.push(items.len());
             items.push(item);
         } else {
-            later.push(item);
+            spare.push(item);
         }
     }
     let title = |item: &Item| -> &str {
@@ -823,6 +835,14 @@ pub fn build_for_locale(
             .then_with(|| title(left).cmp(title(right)))
     };
     upcoming.sort_by(|&left, &right| order(&items[left], &items[right]));
+    if let Some(next) = spare.into_iter().min_by(order)
+        && upcoming
+            .first()
+            .is_none_or(|&first| order(&next, &items[first]).is_lt())
+    {
+        upcoming.insert(0, items.len());
+        items.push(next);
+    }
     if events.connected
         && upcoming.is_empty()
         && let Some(next) = later.into_iter().min_by(order)
@@ -900,6 +920,12 @@ pub fn build_for_locale(
     }
 }
 
+pub fn upcoming_range(now: DateTime<Utc>, timezone: Option<Tz>) -> (NaiveDate, DateTime<Utc>) {
+    let today = local_time(now, timezone).date_naive();
+    let end = day_start(today + chrono::Days::new(UPCOMING_DAYS), timezone);
+    (today, end)
+}
+
 fn day_start(day: NaiveDate, timezone: Option<Tz>) -> DateTime<Utc> {
     let midnight = day.and_hms_opt(0, 0, 0).unwrap();
     let local = match timezone {
@@ -959,7 +985,7 @@ mod tests {
     fn window(events: Vec<TimelineEvent>) -> EventWindow {
         EventWindow {
             events: events.into(),
-            connected: false,
+            ..EventWindow::default()
         }
     }
 
@@ -1042,6 +1068,7 @@ mod tests {
             let events = EventWindow {
                 events: events.into(),
                 connected: true,
+                ..EventWindow::default()
             };
             labels(&build(sessions, &events, now, timezone), sessions, &events)
         };
@@ -1210,18 +1237,18 @@ mod tests {
     }
 
     fn events_after(statements: &[&'static str]) -> Vec<String> {
-        events_on(Utc::now().date_naive(), statements)
+        events_on(upcoming_range(Utc::now(), UTC), statements)
     }
 
-    fn events_on(today: NaiveDate, statements: &[&'static str]) -> Vec<String> {
-        window_on(today, statements)
+    fn events_on(range: (NaiveDate, DateTime<Utc>), statements: &[&'static str]) -> Vec<String> {
+        window_on(range, statements)
             .events
             .iter()
             .map(|event| event.title.to_string())
             .collect()
     }
 
-    fn window_on(today: NaiveDate, statements: &[&str]) -> EventWindow {
+    fn window_on(range: (NaiveDate, DateTime<Utc>), statements: &[&str]) -> EventWindow {
         use futures::executor::block_on;
 
         let directory = tempfile::tempdir().unwrap();
@@ -1242,7 +1269,7 @@ mod tests {
             block_on(reply.unwrap().receive()).unwrap();
         }
         let events = block_on(
-            load_events(&runtime, CancellationToken::new(), today)
+            load_events(&runtime, CancellationToken::new(), range)
                 .unwrap()
                 .receive(),
         )
@@ -1252,10 +1279,19 @@ mod tests {
     }
 
     fn shown(events: &EventWindow, timezone: Tz, meetings_only: bool) -> Vec<String> {
+        shown_at(events, Utc::now(), timezone, meetings_only)
+    }
+
+    fn shown_at(
+        events: &EventWindow,
+        now: DateTime<Utc>,
+        timezone: Tz,
+        meetings_only: bool,
+    ) -> Vec<String> {
         let timeline = build_for_locale(
             &[],
             events,
-            Utc::now(),
+            now,
             Some(timezone),
             crate::i18n::SOURCE_LOCALE,
             meetings_only,
@@ -1273,7 +1309,7 @@ mod tests {
     #[test]
     fn meetings_only_upcoming_hides_personal_events_without_leaving_empty_days() {
         let events = window_on(
-            Utc::now().date_naive(),
+            upcoming_range(Utc::now(), UTC),
             &[
                 "INSERT INTO calendars (id, tracking_id_calendar, enabled, provider)
                  VALUES ('cal', 'me@example.com', 1, 'google')",
@@ -1344,6 +1380,7 @@ mod tests {
                 .cloned()
                 .collect(),
             connected: true,
+            ..EventWindow::default()
         };
         let timeline = build_for_locale(
             &[],
@@ -1360,7 +1397,7 @@ mod tests {
     #[test]
     fn the_next_meeting_is_found_past_a_long_run_of_events_that_do_not_count() {
         let events = window_on(
-            Utc::now().date_naive(),
+            upcoming_range(Utc::now(), UTC),
             &[
                 "INSERT INTO calendars (id, enabled) VALUES ('cal', 1)",
                 "INSERT INTO events (id, calendar_id, title, started_at, ended_at)
@@ -1414,7 +1451,7 @@ mod tests {
                  FROM n",
             ];
             statements.extend(meetings);
-            let window = window_on(Utc::now().date_naive(), &statements);
+            let window = window_on(upcoming_range(Utc::now(), UTC), &statements);
             shown(&window, chrono_tz::UTC, true)
         };
         assert_eq!(next(&[near, far]), ["Near"]);
@@ -1425,12 +1462,12 @@ mod tests {
     #[test]
     fn a_crowd_of_all_day_events_does_not_hide_the_day_before() {
         let zone = chrono_tz::America::Los_Angeles;
-        let today = Utc::now().with_timezone(&zone).date_naive();
+        let range = upcoming_range(Utc::now(), Some(zone));
         for days in [4, 8] {
-            let day = today + chrono::Days::new(days);
+            let day = range.0 + chrono::Days::new(days);
             let after = day + chrono::Days::new(1);
             let window = window_on(
-                today,
+                range,
                 &[
                     "INSERT INTO calendars (id, enabled) VALUES ('cal', 1)",
                     &format!(
@@ -1453,10 +1490,239 @@ mod tests {
     }
 
     #[test]
+    fn a_meeting_past_the_first_page_does_not_hide_an_earlier_event() {
+        let zone = chrono_tz::America::Los_Angeles;
+        let range = upcoming_range(Utc::now(), Some(zone));
+        let day = range.0 + chrono::Days::new(4);
+        let after = day + chrono::Days::new(1);
+        for (meetings, start, end, link, only_meetings) in [
+            (1, "01:00:00Z", "01:45:00Z", "", "Sync"),
+            (200, "15:00:00+14:00", "15:45:00+14:00", "", "Sync"),
+            (
+                200,
+                "15:00:00+14:00",
+                "15:45:00+14:00",
+                "https://meet.example/first",
+                "First",
+            ),
+        ] {
+            let window = window_on(
+                range,
+                &[
+                    "INSERT INTO calendars (id, enabled) VALUES ('cal', 1)",
+                    &format!(
+                        "INSERT INTO events (id, calendar_id, title, started_at, ended_at, is_all_day)
+                         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+                         SELECT 'day-' || i, 'cal', 'Holiday', '{day}', '{after}', 1 FROM n"
+                    ),
+                    &format!(
+                        "INSERT INTO events (id, calendar_id, title, meeting_link, started_at, ended_at)
+                         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {meetings})
+                         SELECT 'sync-' || i, 'cal', 'Sync', 'https://meet.example/sync',
+                            '{day}T02:00:00Z', '{day}T03:00:00Z' FROM n"
+                    ),
+                    &format!(
+                        "INSERT INTO events (id, calendar_id, title, meeting_link, started_at, ended_at)
+                         VALUES ('first', 'cal', 'First', '{link}', '{day}T{start}', '{day}T{end}')"
+                    ),
+                ],
+            );
+            assert_eq!(shown(&window, zone, false)[0], "First");
+            assert_eq!(shown(&window, zone, true)[0], only_meetings);
+        }
+    }
+
+    #[test]
+    fn a_meeting_ending_a_full_page_does_not_hide_an_earlier_one() {
+        let zone = chrono_tz::America::Los_Angeles;
+        let range = upcoming_range(Utc::now(), Some(zone));
+        let busy = range.0 + chrono::Days::new(2);
+        let day = range.0 + chrono::Days::new(3);
+        let window = window_on(
+            range,
+            &[
+                "INSERT INTO calendars (id, enabled) VALUES ('cal', 1)",
+                &format!(
+                    "INSERT INTO events (id, calendar_id, title, started_at, ended_at)
+                     WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 199)
+                     SELECT 'gym-' || i, 'cal', 'Gym', '{busy}T18:00:00Z', '{busy}T19:00:00Z' FROM n"
+                ),
+                &format!(
+                    "INSERT INTO events (id, calendar_id, title, meeting_link, started_at, ended_at)
+                     VALUES
+                        ('later', 'cal', 'Later', 'https://meet.example/later',
+                            '{day}T10:00:00-12:00', '{day}T11:00:00-12:00'),
+                        ('earlier', 'cal', 'Earlier', 'https://meet.example/earlier',
+                            '{day}T20:00:00Z', '{day}T21:00:00Z')"
+                ),
+            ],
+        );
+        assert_eq!(shown(&window, zone, true), ["Earlier", "Later"]);
+        assert_eq!(shown(&window, zone, false)[0], "Gym");
+    }
+
+    #[test]
+    fn a_full_page_gains_only_the_personal_event_that_comes_before_it() {
+        let zone = chrono_tz::America::Los_Angeles;
+        let range = upcoming_range(Utc::now(), Some(zone));
+        let day = range.0 + chrono::Days::new(2);
+        let after = day + chrono::Days::new(1);
+        let next = after + chrono::Days::new(1);
+        let early = format!("('early', 'cal', 'Early', '{day}T20:00:00Z', '{day}T21:00:00Z', 0)");
+        let evening =
+            format!("('evening', 'cal', 'Evening', '{after}T01:00:00Z', '{after}T02:00:00Z', 0)");
+        let tied = format!("('tied', 'cal', 'Page', '{after}T03:00:00Z', '{after}T04:00:00Z', 0)");
+        let late = format!("('late', 'cal', 'Late', '{after}T04:00:00Z', '{after}T05:00:00Z', 0)");
+        let today =
+            format!("('today', 'cal', 'Holiday', '{day}T23:59:59Z', '{after}T23:59:59Z', 1)");
+        let tomorrow = format!("('tomorrow', 'cal', 'Holiday', '{after}', '{next}', 1)");
+        for (rows, first) in [
+            (early.clone(), Some("Early")),
+            (format!("{early}, {today}"), Some("Holiday")),
+            (format!("{evening}, {tomorrow}"), Some("Evening")),
+            (tied, None),
+            (format!("{late}, {tomorrow}"), None),
+        ] {
+            for (link, meetings) in [("", 0), ("https://meet.example/page", 200)] {
+                let window = window_on(
+                    range,
+                    &[
+                        "INSERT INTO calendars (id, enabled) VALUES ('cal', 1)",
+                        &format!(
+                            "INSERT INTO events (id, calendar_id, title, meeting_link, started_at, ended_at)
+                             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+                             SELECT 'page-' || i, 'cal', 'Page', '{link}',
+                                '{day}T15:00:00-12:00', '{day}T16:00:00-12:00' FROM n"
+                        ),
+                        &format!(
+                            "INSERT INTO events (id, calendar_id, title, started_at, ended_at, is_all_day)
+                             VALUES {rows}"
+                        ),
+                    ],
+                );
+                let mut expected = vec!["Page"; 200];
+                expected.splice(0..0, first);
+                assert_eq!(shown(&window, zone, false), expected);
+                assert_eq!(shown(&window, zone, true), vec!["Page"; meetings]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_page_does_not_hide_earlier_events_that_end_before_the_next_refresh() {
+        let zone = chrono_tz::America::Los_Angeles;
+        let now = Utc::now();
+        let at = |minutes| now + TimeDelta::minutes(minutes);
+        let row = |title: &str, start, end| {
+            format!(
+                "('{title}', 'cal', '{title}', '{}', '{}')",
+                at(start).to_rfc3339(),
+                at(end).to_rfc3339()
+            )
+        };
+        let page = |minutes| at(minutes).with_timezone(&chrono_tz::Etc::GMTPlus12);
+        for (link, meetings) in [("", 0), ("https://meet.example/page", 200)] {
+            let window = window_on(
+                upcoming_range(now, Some(zone)),
+                &[
+                    "INSERT INTO calendars (id, enabled) VALUES ('cal', 1)",
+                    &format!(
+                        "INSERT INTO events (id, calendar_id, title, meeting_link, started_at, ended_at)
+                         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+                         SELECT 'page-' || i, 'cal', 'Page', '{link}', '{}', '{}' FROM n",
+                        page(240).to_rfc3339(),
+                        page(300).to_rfc3339(),
+                    ),
+                    &format!(
+                        "INSERT INTO events (id, calendar_id, title, started_at, ended_at)
+                         VALUES {}, {}, {}",
+                        row("Errand", 10, 35),
+                        row("Call", 20, 50),
+                        row("Lunch", 120, 180),
+                    ),
+                ],
+            );
+            for (minutes, first) in [
+                (0, Some("Errand")),
+                (40, Some("Call")),
+                (55, Some("Lunch")),
+                (185, None),
+            ] {
+                let mut expected = vec!["Page"; 200];
+                expected.splice(0..0, first);
+                assert_eq!(shown_at(&window, at(minutes), zone, false), expected);
+                assert_eq!(
+                    shown_at(&window, at(minutes), zone, true),
+                    vec!["Page"; meetings]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_all_day_event_stored_with_a_time_keeps_its_date_in_the_lookahead() {
+        let day = (Utc::now() + TimeDelta::days(5)).date_naive();
+        let after = day + chrono::Days::new(1);
+        for (link, meetings_only) in [("", false), ("https://meet.example/offsite", true)] {
+            let window = window_on(
+                upcoming_range(Utc::now(), UTC),
+                &[
+                    "INSERT INTO calendars (id, enabled) VALUES ('cal', 1)",
+                    &format!(
+                        "INSERT INTO events (id, calendar_id, title, meeting_link, started_at, ended_at, is_all_day)
+                         VALUES
+                            ('sync', 'cal', 'Sync', 'https://meet.example/sync',
+                                '{day}T00:00:00Z', '{day}T01:00:00Z', 0),
+                            ('offsite', 'cal', 'Offsite', '{link}',
+                                '{day}T23:59:59Z', '{after}T23:59:59Z', 1)"
+                    ),
+                ],
+            );
+            assert_eq!(shown(&window, chrono_tz::UTC, meetings_only), ["Offsite"]);
+        }
+    }
+
+    #[test]
+    fn a_crowd_just_past_the_end_of_upcoming_does_not_hide_an_earlier_event() {
+        let now = Utc::now();
+        let first = now + TimeDelta::hours(67);
+        let crowd = (first + TimeDelta::minutes(30)).with_timezone(&chrono_tz::Etc::GMTPlus12);
+        for end in [first - TimeDelta::minutes(1), first + TimeDelta::hours(20)] {
+            for link in ["", "https://meet.example/crowd"] {
+                let window = window_on(
+                    (now.date_naive(), end),
+                    &[
+                        "INSERT INTO calendars (id, enabled) VALUES ('cal', 1)",
+                        &format!(
+                            "INSERT INTO events (id, calendar_id, title, meeting_link, started_at, ended_at)
+                             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+                             SELECT 'crowd-' || i, 'cal', 'Crowd', '{link}', '{}', '{}' FROM n",
+                            crowd.to_rfc3339(),
+                            (crowd + TimeDelta::hours(1)).to_rfc3339(),
+                        ),
+                        &format!(
+                            "INSERT INTO events (id, calendar_id, title, started_at, ended_at)
+                             VALUES ('errand', 'cal', 'Errand', '{}', '{}')",
+                            first.to_rfc3339(),
+                            (first + TimeDelta::hours(1)).to_rfc3339(),
+                        ),
+                    ],
+                );
+                let earliest = window
+                    .events
+                    .iter()
+                    .min_by_key(|event| event.start)
+                    .unwrap();
+                assert_eq!(&*earliest.title, "Errand");
+            }
+        }
+    }
+
+    #[test]
     fn later_events_are_read_only_until_a_meeting_outlasts_the_next_refresh() {
         let loaded = |soon: &'static str| {
             events_on(
-                Utc::now().date_naive(),
+                upcoming_range(Utc::now(), UTC),
                 &[
                     "INSERT INTO calendars (id, enabled) VALUES ('cal', 1)",
                     "INSERT INTO events (id, calendar_id, title, meeting_link, started_at, ended_at)
@@ -1565,9 +1831,8 @@ mod tests {
 
     #[test]
     fn all_day_events_over_on_the_viewers_date_do_not_crowd_out_its_meetings() {
-        let today = Utc::now().date_naive() + chrono::Days::new(1);
         let titles = events_on(
-            today,
+            upcoming_range(Utc::now() + TimeDelta::days(1), UTC),
             &[
                 "INSERT INTO events (id, title, is_all_day, started_at, ended_at)
                  WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)

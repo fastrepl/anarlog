@@ -316,8 +316,8 @@ impl LibraryView {
         }
     }
 
-    pub fn today(&self) -> chrono::NaiveDate {
-        local_time(Utc::now(), self.timezone).date_naive()
+    pub fn upcoming_range(&self) -> (chrono::NaiveDate, chrono::DateTime<Utc>) {
+        timeline::upcoming_range(Utc::now(), self.timezone)
     }
 
     pub fn tick(&mut self, cx: &mut Context<Self>) -> std::time::Duration {
@@ -2381,7 +2381,7 @@ mod tests {
                 color: "".into(),
                 meeting: true,
             }]),
-            connected: false,
+            ..EventWindow::default()
         };
 
         let window = crate::ui::a11y::TestA11yWindow::open(
@@ -2458,6 +2458,7 @@ mod tests {
                 meeting: true,
             }]),
             connected,
+            ..EventWindow::default()
         }
     }
 
