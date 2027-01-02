@@ -4306,6 +4306,30 @@ msgstr "Жаздыруу башталган жок. Жаңы жазма али �
 msgid "Recording not found. It may have been deleted."
 msgstr "Аудиожазуу табылган жок. Ал жок кылынган болушу мүмкүн."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Аудиодо сөз угулган жок."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Жаңы транскрипция мурункусунан алда канча кыска. Сакталган транскрипт менен аудиожазуу өзгөрүүсүз калды. Кайра транскрипция кылып көрүңүз."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Транскрипция токтоп калды, бүткөнү тастыкталган жок."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Транскрипция жообу убагында келген жок."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo бир да аудиоканалды транскрипциялай алган жок (каналдардын саны: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Жолугушуу жок же кулпуланган."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Жаздыруу жөнүндө эскертүүлөр"

@@ -4300,6 +4300,30 @@ msgstr "녹음이 시작되지 않았어요. 새 노트가 아직 준비되지 �
 msgid "Recording not found. It may have been deleted."
 msgstr "녹음을 찾을 수 없어요. 삭제되었을 수 있어요."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "오디오에서 말소리를 감지하지 못했어요."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "다시 변환한 내용이 이전보다 훨씬 짧아요. 저장된 대화 내용과 녹음은 그대로예요. 다시 시도해 보세요."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "변환이 멈춰서 완료됐는지 알 수 없어요."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "텍스트 변환 응답이 제때 오지 않았어요."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo가 오디오 채널 {count}개 중 하나도 텍스트로 변환하지 못했어요."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "회의가 없거나 잠겨 있어요."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "녹음 리마인더"
@@ -11458,7 +11482,7 @@ msgstr "시작 {0}분 전"
 
 #: src/meeting/config.rs
 msgid "{0} The audio is saved, so you can transcribe it after the meeting."
-msgstr "{0} 오디오는 저장되어 있으니 회의가 끝난 후 텍스트로 변환할 수 있어요."
+msgstr "{0} 오디오는 저장됐어요. 회의 후 텍스트로 변환할 수 있어요."
 
 #: src
 msgid "{agent} was not found on this machine."

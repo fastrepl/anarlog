@@ -4306,6 +4306,30 @@ msgstr "Η εγγραφή δεν ξεκίνησε. Η νέα σημείωση δ
 msgid "Recording not found. It may have been deleted."
 msgstr "Η εγγραφή δεν βρέθηκε. Ίσως έχει διαγραφεί."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Δεν εντοπίστηκε ομιλία στον ήχο."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Η νέα μεταγραφή είναι πολύ πιο σύντομη από την προηγούμενη. Η αποθηκευμένη μεταγραφή και η εγγραφή σας διατηρήθηκαν. Δοκιμάστε ξανά τη μεταγραφή."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Η μεταγραφή σταμάτησε χωρίς επιβεβαίωση ότι ολοκληρώθηκε."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Η απάντηση της μεταγραφής δεν ήρθε εγκαίρως."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Το Soniqo δεν μπόρεσε να μεταγράψει κανένα κανάλι ήχου (σύνολο καναλιών: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Η σύσκεψη λείπει ή είναι κλειδωμένη."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Υπενθυμίσεις εγγραφής"

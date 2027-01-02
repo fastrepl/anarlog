@@ -4298,6 +4298,30 @@ msgstr "L'enregistrament a pas començat. La nòta novèla èra pas encara près
 msgid "Recording not found. It may have been deleted."
 msgstr "Enregistrament introbable. Es benlèu estat suprimit."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Cap de paraula es pas estada detectada dins l'àudio."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "La novèla transcripcion es fòrça mai corta que la precedenta. Vòstra transcripcion salvada e l'enregistrament son estats conservats. Tornatz ensajar de transcriure."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "La transcripcion s'es arrestada sens confirmacion qu'èra acabada."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "La responsa de la transcripcion es pas arribada a temps."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo a pas pogut transcriure cap de canal àudio (nombre de canals : {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "La reünion es introbabla o verrolhada."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Rampèls d'enregistrament"

@@ -4044,6 +4044,30 @@ msgstr "录音没有开始。当时新笔记还没准备好。"
 msgid "Recording not found. It may have been deleted."
 msgstr "未找到录音，可能已被删除。"
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "音频中未检测到语音。"
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "这次转录的内容比上次短得多。原来的转录文本和录音都已保留。请重试。"
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "转录已停止，无法确认是否已完成。"
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "未能及时收到转录响应。"
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo 未能转录任何音频声道（共 {count} 个）。"
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "会议不存在或已锁定。"
+
 #: src/product/pages.rs
 msgid "Recording shortcut"
 msgstr "录音快捷键"

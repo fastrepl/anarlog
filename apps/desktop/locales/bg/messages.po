@@ -4306,6 +4306,30 @@ msgstr "Записът не започна. Новата бележка още �
 msgid "Recording not found. It may have been deleted."
 msgstr "Записът не е намерен. Възможно е да е изтрит."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "В аудиото не е разпозната реч."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Новата транскрипция е много по-кратка от предишната. Запазената транскрипция и записът са оставени непроменени. Опитайте да транскрибирате отново."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Транскрибирането спря без потвърждение, че е завършило."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Отговорът с транскрипцията не пристигна навреме."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo не успя да транскрибира нито един аудиоканал (общо канали: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Срещата липсва или е заключена."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Напомняния за записване"

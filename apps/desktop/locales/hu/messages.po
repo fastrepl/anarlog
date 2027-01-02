@@ -4306,6 +4306,30 @@ msgstr "A felvétel nem indult el. Az új jegyzet még nem volt kész."
 msgid "Recording not found. It may have been deleted."
 msgstr "A felvétel nem található. Lehet, hogy törölték."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "A hanganyagban nem észlelhető beszéd."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Az új átírás jóval rövidebb az előzőnél. A mentett átirat és a felvétel megmaradt. Próbálja újra az átírást."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Az átírás leállt, és nem érkezett megerősítés arról, hogy befejeződött."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Az átírási válasz nem érkezett meg időben."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "A Soniqo egyetlen hangcsatornát sem tudott átírni (csatornák száma: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "A megbeszélés hiányzik vagy zárolva van."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Felvételi emlékeztetők"

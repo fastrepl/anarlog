@@ -4258,6 +4258,30 @@ msgstr "Upptakan byrjaði ekki. Nýja glósan var ekki tilbúin enn."
 msgid "Recording not found. It may have been deleted."
 msgstr "Upptakan fannst ekki. Henni gæti hafa verið eytt."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Ekkert tal greindist í hljóðinu."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Nýja uppskriftin er mun styttri en sú fyrri. Vistaða uppskriftin og upptakan voru varðveittar. Reyndu að skrifa upp aftur."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Uppskriftin stöðvaðist án staðfestingar á að henni væri lokið."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Svar við uppskriftinni barst ekki í tæka tíð."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo gat ekki skrifað upp neina hljóðrás (fjöldi hljóðrása: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Fundinn vantar eða hann er læstur."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Áminningar um upptöku"

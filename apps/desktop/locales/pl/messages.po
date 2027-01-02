@@ -7667,6 +7667,30 @@ msgstr "Nagrywanie za {0} s"
 msgid "Recording not found. It may have been deleted."
 msgstr "Nie znaleziono nagrania. Mogło zostać usunięte."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "W nagraniu dźwiękowym nie wykryto mowy."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Nowa transkrypcja jest znacznie krótsza od poprzedniej. Zapisana transkrypcja i nagranie zostały zachowane. Spróbuj ponownie wykonać transkrypcję."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Transkrypcja zatrzymała się bez potwierdzenia, że została ukończona."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Odpowiedź z transkrypcją nie nadeszła na czas."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo nie udało się przetworzyć na tekst żadnego kanału dźwięku (liczba kanałów: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Nie znaleziono spotkania lub jest ono zablokowane."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Przypomnienia o nagrywaniu"

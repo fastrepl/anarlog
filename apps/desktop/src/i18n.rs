@@ -598,6 +598,7 @@ const MESSAGE_TEMPLATES: &[&str] = &[
     "Couldn't delete Google Antigravity's copy of the conversation: {detail}",
     "{provider} transcription timed out after {seconds} seconds.",
     "Local transcription supports at most {max} audio channels; the recording declares {count}.",
+    "Soniqo failed to transcribe all {count} audio channel(s).",
     desktop_runtime::PROFILE_IN_USE,
     desktop_antigravity::REMOVE_FAILED,
     desktop_antigravity::MODEL_LIST_SAVE_FAILED,

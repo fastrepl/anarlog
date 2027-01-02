@@ -4234,6 +4234,30 @@ msgstr "L'enregistrement n'a pas démarré. La nouvelle note n'était pas encore
 msgid "Recording not found. It may have been deleted."
 msgstr "Enregistrement introuvable. Il a peut-être été supprimé."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Aucune parole n'a été détectée dans l'audio."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "La nouvelle transcription est bien plus courte que la précédente. Votre transcription sauvegardée et l'enregistrement ont été conservés. Réessayez la transcription."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "La transcription s'est arrêtée sans confirmation qu'elle était terminée."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "La réponse de la transcription n'est pas arrivée à temps."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo n'a pu transcrire aucun canal audio (nombre de canaux : {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "La réunion est introuvable ou verrouillée."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Rappels d'enregistrement"

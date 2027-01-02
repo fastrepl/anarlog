@@ -4035,6 +4035,30 @@ msgstr "Registratio non incepit. Nova nota nondum parata erat."
 msgid "Recording not found. It may have been deleted."
 msgstr "Registratio inventa non est. Fortasse deleta est."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Nulla vox in sono audita est."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Nova transcriptio multo brevior est quam prior. Transcriptum servatum et registratio retenta sunt. Iterum transcribere conare."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Transcriptio desiit, neque confirmatum est eam perfectam esse."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Responsum transcriptionis tempore non advenit."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo nullum canalem sonorum transcribere potuit (numerus canalium: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Conventus deest aut obseratus est."
+
 #: src/product/pages.rs
 msgid "Recording shortcut"
 msgstr "Compendium registrationis"

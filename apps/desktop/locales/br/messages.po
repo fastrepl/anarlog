@@ -4306,6 +4306,30 @@ msgstr "N'eo ket kroget an enrollañ. Ne oa ket prest c'hoazh an notenn nevez."
 msgid "Recording not found. It may have been deleted."
 msgstr "N'eo ket bet kavet an enrolladenn. Marteze eo bet diverket."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "N'eus bet kavet komz ebet er son."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Kalz nebeutoc'h a destenn a zo en treuzskrivadenn nevez. Miret eo bet an dreuzskrivadenn hag an enrolladenn gwaredet. Klaskit treuzskrivañ adarre."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Paouezet eo an treuzskrivañ hep kadarnadur e oa echu."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "N'eo ket deuet respont an treuzskrivañ e koulz."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "N'eo ket deuet a-benn Soniqo da dreuzskrivañ kanol son ebet (niver a ganolioù: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "N'eus ket eus an emvod pe prennet eo."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Adc'halvoù enrollañ"

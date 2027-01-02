@@ -2415,6 +2415,35 @@ mod tests {
         Arc::new(|_| {})
     }
 
+    #[test]
+    fn known_transcription_failures_translate_and_wrapped_details_stay_as_sent() {
+        use anlg_listener2_core::BatchFailure;
+        for reason in [
+            EMPTY_TRANSCRIPT.to_owned(),
+            INCOMPLETE_TRANSCRIPT.to_owned(),
+            BatchFailure::ProgressiveStoppedWithoutCompletionSignal.to_string(),
+            BatchFailure::ProgressiveStreamTimeout.to_string(),
+            "Soniqo failed to transcribe all 2 audio channel(s).".to_owned(),
+            "Meeting is missing or locked.".to_owned(),
+        ] {
+            let error = failure(&reason);
+            let (shown, locale) = crate::i18n::service_error_for("ko", &error);
+            assert_eq!(locale, "ko", "{reason}");
+            assert_eq!(shown.contains('2'), reason.contains('2'), "{shown}");
+            assert_eq!(message(&error), reason);
+            assert_eq!(crate::i18n::service_error_for("en", &error).0, reason);
+        }
+        for sent in [
+            "deepgram: No speech was detected in the audio. (request 17)",
+            "Soniqo failed to transcribe all synthetic-7f3a audio channel(s).",
+        ] {
+            assert_eq!(
+                crate::i18n::service_error_for("ko", &failure(sent)),
+                (sent.to_owned(), "en")
+            );
+        }
+    }
+
     #[tokio::test]
     async fn uploaded_audio_is_imported_catalogued_and_its_transcript_replaces_the_session() {
         let fixture = Fixture::new().await;

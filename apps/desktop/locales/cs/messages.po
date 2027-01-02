@@ -4258,6 +4258,30 @@ msgstr "Nahrávání nezačalo. Nová poznámka ještě nebyla připravena."
 msgid "Recording not found. It may have been deleted."
 msgstr "Nahrávka nebyla nalezena. Možná byla smazána."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Ve zvuku nebyla rozpoznána žádná řeč."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Nový přepis obsahuje mnohem méně textu. Uložený přepis i nahrávka zůstaly zachovány. Zkuste přepis spustit znovu."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Přepis se zastavil bez potvrzení, že byl dokončen."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Odpověď s přepisem nepřišla včas."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Modelu Soniqo se nepodařilo přepsat žádný zvukový kanál (počet kanálů: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Schůzka chybí nebo je uzamčená."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Připomenutí nahrávání"

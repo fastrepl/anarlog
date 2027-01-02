@@ -4298,6 +4298,30 @@ msgstr "Die opname het nie begin nie. Die nuwe nota was nog nie gereed nie."
 msgid "Recording not found. It may have been deleted."
 msgstr "Opname nie gevind nie. Dit is dalk uitgevee."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Geen spraak is in die klank bespeur nie."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Die nuwe transkripsie is baie korter as die vorige een. Jou gestoorde transkripsie en opname is behou. Probeer weer transkribeer."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Die transkripsie het gestop sonder bevestiging dat dit voltooi is."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Daar is nie betyds 'n antwoord vir die transkripsie ontvang nie."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo kon geen klankkanaal transkribeer nie (kanale: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Die vergadering ontbreek of is gesluit."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Opnameherinnerings"

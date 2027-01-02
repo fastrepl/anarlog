@@ -4298,6 +4298,30 @@ msgstr "Ir-reġistrazzjoni ma bdietx. In-nota l-ġdida kienet għadha mhix lesta
 msgid "Recording not found. It may have been deleted."
 msgstr "Ir-reġistrazzjoni ma nstabitx. Setgħet tħassret."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Ma nstemax diskors fl-awdjo."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "It-traskrizzjoni l-ġdida hija ħafna iqsar minn dik ta' qabel. It-traskrizzjoni ssejvjata u r-reġistrazzjoni nżammu. Erġa' pprova ttraskrivi."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "It-traskrizzjoni waqfet mingħajr konferma li kienet lesta."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Ir-risposta tat-traskrizzjoni ma waslitx fil-ħin."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo ma rnexxilu jittraskrivi l-ebda kanal tal-awdjo (għadd ta' kanali: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Il-laqgħa hija nieqsa jew illokkjata."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Tfakkiriet biex tirreġistra"

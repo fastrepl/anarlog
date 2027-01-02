@@ -4250,6 +4250,30 @@ msgstr "Äänitys ei alkanut. Uusi muistiinpano ei ollut vielä valmis."
 msgid "Recording not found. It may have been deleted."
 msgstr "Äänitettä ei löytynyt. Se on ehkä poistettu."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Äänestä ei havaittu puhetta."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Uusi litteraatti on paljon edellistä lyhyempi. Tallennettu litteraatti ja äänite säilytettiin. Yritä litterointia uudelleen."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Litterointi pysähtyi ilman vahvistusta sen valmistumisesta."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Litteroinnin vastaus ei saapunut ajoissa."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo ei pystynyt litteroimaan yhtään äänikanavaa (kanavia: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Kokous puuttuu tai on lukittu."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Äänitysmuistutukset"

@@ -4298,6 +4298,30 @@ msgstr "Ձայնագրումը չսկսվեց։ Նոր նշումը դեռ պա�
 msgid "Recording not found. It may have been deleted."
 msgstr "Ձայնագրությունը չի գտնվել։ Հնարավոր է՝ այն ջնջվել է։"
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Ձայնում խոսք չի հայտնաբերվել։"
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Նոր սղագրությունը նախորդից շատ ավելի կարճ է։ Ձեր պահված սղագրությունն ու ձայնագրությունը պահպանվել են։ Փորձեք նորից սղագրել։"
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Սղագրումը կանգ է առել, և ավարտը չի հաստատվել։"
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Սղագրման պատասխանը ժամանակին չի ստացվել։"
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo-ն չկարողացավ սղագրել ոչ մի ձայնային ալիք (ալիքների քանակը՝ {count})։"
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Հանդիպումը բացակայում է կամ կողպված է։"
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Ձայնագրելու հիշեցումներ"

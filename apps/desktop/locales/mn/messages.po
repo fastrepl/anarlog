@@ -4306,6 +4306,30 @@ msgstr "Бичлэг эхэлсэнгүй. Шинэ тэмдэглэл хара�
 msgid "Recording not found. It may have been deleted."
 msgstr "Бичлэг олдсонгүй. Устгагдсан байж магадгүй."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Аудионоос яриа илрээгүй."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Шинэ бичвэр өмнөхөөсөө хамаагүй богино байна. Хадгалсан бичвэр болон бичлэгийг тань хэвээр үлдээсэн. Дахин бичвэрт буулгаж үзнэ үү."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Бичвэрт буулгах ажиллагаа зогссон бөгөөд дууссан нь баталгаажаагүй."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Бичвэрт буулгах хариу цагтаа ирсэнгүй."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo нэг ч аудио сувгийг бичвэрт буулгаж чадсангүй (сувгийн тоо: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Уулзалт байхгүй эсвэл түгжээтэй байна."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Бичлэгийн сануулга"

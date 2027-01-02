@@ -4250,6 +4250,30 @@ msgstr "Salvestamine ei alanud. Uus märge ei olnud veel valmis."
 msgid "Recording not found. It may have been deleted."
 msgstr "Salvestist ei leitud. Võib-olla on see kustutatud."
 
+#: src/meeting/upload.rs
+msgid "No speech was detected in the audio."
+msgstr "Helis ei tuvastatud kõnet."
+
+#: src/meeting/upload.rs
+msgid "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again."
+msgstr "Uus transkriptsioon on eelmisest palju lühem. Teie salvestatud transkriptsioon ja salvestis jäeti alles. Proovige uuesti transkribeerida."
+
+#: src/error.rs
+msgid "Progressive batch stream stopped without reporting completion."
+msgstr "Transkribeerimine peatus ilma kinnituseta, et see lõpule jõudis."
+
+#: src/error.rs
+msgid "Timed out waiting for progressive batch stream response."
+msgstr "Transkribeerimise vastus ei saabunud õigel ajal."
+
+#: src/batch/simple/local.rs
+msgid "Soniqo failed to transcribe all {count} audio channel(s)."
+msgstr "Soniqo ei suutnud transkribeerida ühtegi helikanalit (kanaleid: {count})."
+
+#: src/meeting/config.rs
+msgid "Meeting is missing or locked."
+msgstr "Koosolek puudub või on lukustatud."
+
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Salvestamise meeldetuletused"
