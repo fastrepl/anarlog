@@ -3443,7 +3443,7 @@ impl NoteView {
                     ));
                     cx.notify();
                 } else {
-                    cx.emit(NoteEvent::Request(OpenNote::Delete(vec![id].into())));
+                    cx.emit(NoteEvent::Request(OpenNote::RequestDelete(vec![id].into())));
                 }
             }
             MenuAction::Lock => super::note_lock::toggle_from_menu(id, cx),
@@ -5983,6 +5983,64 @@ mod tests {
             )
         });
         (runtime, workspace, cx)
+    }
+
+    #[gpui::test]
+    fn deleting_a_recorded_note_from_its_menu_asks_first(cx: &mut gpui::TestAppContext) {
+        use futures::executor::block_on;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, cx) = recording_workspace(cx, directory.path());
+        let note = workspace.read_with(cx, |view, _| view.note().clone());
+        for (title, transcript, audio) in [
+            ("Transcribed", true, false),
+            ("Audio only", false, true),
+            ("Empty", false, false),
+        ] {
+            let session = block_on(runtime.create_note(title.into()).unwrap().receive()).unwrap();
+            let id = session.summary.id.clone();
+            if transcript {
+                execute(
+                    &runtime,
+                    "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t', ?, ?)",
+                    vec![json!(id.0), json!(r#"[{"text":"Hello"}]"#)],
+                );
+            }
+            if audio {
+                let vault = directory.path().join("vault");
+                let folder = crate::meeting::retention::session_directory(&vault, &id).unwrap();
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(folder.join("audio.wav"), []).unwrap();
+            }
+            workspace.update(cx, |view, cx| view.open_session(id.clone(), cx));
+            settle(cx, |cx| {
+                note.read_with(cx, |note, _| {
+                    note.session_id() == Some(&id) && !note.details_pending
+                })
+            });
+            let deleted = || {
+                !execute(
+                    &runtime,
+                    "SELECT deleted_at FROM sessions WHERE id = ?",
+                    vec![json!(id.0)],
+                )[0]["deleted_at"]
+                    .is_null()
+            };
+            note.update_in(cx, |note, window, cx| {
+                note.choose_menu(MenuAction::Delete, window, cx)
+            });
+            settle(cx, |cx| {
+                workspace.read_with(cx, |view, _| view.confirm_delete.is_some()) || deleted()
+            });
+            if transcript || audio {
+                assert!(!deleted(), "{title} was deleted without asking");
+                workspace.update(cx, |view, cx| view.confirm_delete_selected(cx));
+                settle(cx, |_| deleted());
+            } else {
+                assert!(workspace.read_with(cx, |view, _| view.confirm_delete.is_none()));
+            }
+        }
+        let _ = block_on(runtime.shutdown());
     }
 
     #[gpui::test]

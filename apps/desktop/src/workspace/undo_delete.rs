@@ -119,6 +119,33 @@ async fn tombstone_rows(
         .map_err(failure)
 }
 
+fn holds_recording(runtime: &RuntimeHandle, ids: Arc<[SessionId]>) -> Result<Reply<bool>> {
+    runtime.submit(move |services| async move {
+        let fs = super::folders::filesystem(&services.vault);
+        for id in ids.iter() {
+            let stored: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM transcripts WHERE session_id = ?1 AND deleted_at IS NULL
+                    AND CASE WHEN json_valid(words_json) THEN json_array_length(words_json) ELSE 0 END > 0)
+                 OR EXISTS (SELECT 1 FROM session_attachments WHERE session_id = ?1
+                    AND source_type = 'session_audio' AND deleted_at IS NULL)",
+            )
+            .bind(id.0.as_ref())
+            .fetch_one(services.db.pool())
+            .await
+            .map_err(failure)?;
+            if stored {
+                return Ok(true);
+            }
+            let dir = fs.resolve_session_dir(&id.0).map_err(failure)?;
+            if anlg_fs_sync_core::audio::path(&dir).is_some() || dir.join("audio-recovery").exists()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    })
+}
+
 fn finalize(
     runtime: &RuntimeHandle,
     id: SessionId,
@@ -732,15 +759,45 @@ impl WorkspaceView {
         }
     }
 
+    pub(super) fn request_delete(&mut self, ids: Arc<[SessionId]>, cx: &mut Context<Self>) {
+        let reply = holds_recording(&self.runtime, ids.clone());
+        cx.spawn(async move |this, cx| {
+            let recorded = crate::log_err!(async { reply?.receive().await }.await).unwrap_or(true);
+            let _ = this.update(cx, |this, cx| {
+                if recorded {
+                    this.confirm_delete = Some(ids);
+                    this.confirm_delete_recording = true;
+                    cx.notify();
+                } else {
+                    this.delete_notes(&ids, false, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn request_delete_selected(
         &mut self,
         ids: Arc<[SessionId]>,
         cx: &mut Context<Self>,
     ) {
-        if !ids.is_empty() {
-            self.confirm_delete = Some(ids);
-            cx.notify();
+        if ids.is_empty() {
+            return;
         }
+        let reply = holds_recording(&self.runtime, ids.clone());
+        self.confirm_delete = Some(ids.clone());
+        self.confirm_delete_recording = false;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let recorded = crate::log_err!(async { reply?.receive().await }.await).unwrap_or(true);
+            let _ = this.update(cx, |this, cx| {
+                if recorded && this.confirm_delete.as_ref() == Some(&ids) {
+                    this.confirm_delete_recording = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn close_delete_confirmation(&mut self, cx: &mut Context<Self>) {

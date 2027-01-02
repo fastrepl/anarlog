@@ -112,6 +112,7 @@ pub enum OpenNote {
     Window(SessionId),
     Reveal(SessionId),
     Delete(Arc<[SessionId]>),
+    RequestDelete(Arc<[SessionId]>),
     DeleteSelected(Arc<[SessionId]>),
     Move {
         ids: Arc<[SessionId]>,
@@ -496,7 +497,7 @@ impl LibraryView {
                 (false, 2) if menu.lock.is_some() => {
                     super::note_lock::toggle_from_menu(menu.ids[0].clone(), cx)
                 }
-                (false, 2 | 3) => cx.emit(OpenNote::Delete(menu.ids)),
+                (false, 2 | 3) => cx.emit(OpenNote::RequestDelete(menu.ids)),
                 (true, 0) => cx.emit(OpenNote::DeleteSelected(menu.ids)),
                 _ => {}
             }
