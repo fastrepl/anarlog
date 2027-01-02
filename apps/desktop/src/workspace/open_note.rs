@@ -4347,11 +4347,13 @@ impl NoteView {
                 div()
                     .rounded(radius::FULL)
                     .overflow_hidden()
+                    .border_1()
+                    .border_color(colors.border.opacity(0.7))
                     .bg(colors.card.opacity(0.8))
                     .when_else(
                         self.full_width,
-                        |pill| pill.pl(px(6.)).pr_4(),
-                        |pill| pill.px_2(),
+                        |pill| pill.pl(px(5.)).pr(px(15.)),
+                        |pill| pill.px(px(7.)),
                     )
                     .child(player),
             ),
