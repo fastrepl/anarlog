@@ -4486,6 +4486,11 @@ async fn only_an_interrupted_on_device_transcription_starts_over_by_itself() {
         (("custom", "local-file"), &[Cut, Words], 1, Some(STOPPED)),
     ];
     for ((provider, model), replies, requests, failure) in rows {
+        if (provider == "local_file" || model == "local-file")
+            && crate::product::local::whisper::unavailable().is_some()
+        {
+            continue;
+        }
         let (server, uploads) = scripted_speech_server(replies).await;
         let (fixture, audio) = speech_fixture(provider, model, &server.url).await;
         tokio::time::pause();
@@ -4529,6 +4534,9 @@ async fn only_an_interrupted_on_device_transcription_starts_over_by_itself() {
 
 #[tokio::test]
 async fn an_interrupted_transcription_that_is_stopped_or_quit_does_not_start_over() {
+    if crate::product::local::whisper::unavailable().is_some() {
+        return;
+    }
     for quit in [false, true] {
         let (server, uploads) =
             scripted_speech_server(&[SpeechReply::Cut, SpeechReply::Words]).await;

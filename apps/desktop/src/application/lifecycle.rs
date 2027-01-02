@@ -10514,6 +10514,10 @@ mod tests {
             upload::{Job, Uploads},
         };
 
+        if crate::product::local::whisper::unavailable().is_some() {
+            return;
+        }
+
         let _capture_lock =
             futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
         for undone in [true, false] {
