@@ -19,6 +19,9 @@ concurrency:
 
 jobs:
   pro-transcription:
+    permissions:
+      contents: read
+      id-token: write
     name: Pro transcription API
     runs-on: ubuntu-24.04
     steps:
@@ -30,6 +33,10 @@ jobs:
         with:
           platform: linux
       - uses: ./.github/actions/infisical_install
+      - id: infisical
+        uses: $/.github/actions/infisical_oidc_login
+        with:
+          identity-id: ${{ vars.INFISICAL_CI_DEV_IDENTITY_ID }}
       - name: Test Pro live and batch transcription
         run: |
           infisical run \
@@ -39,9 +46,12 @@ jobs:
             --path=/anarlog/stt \
             -- cargo test -p transcribe-proxy --test pro_api_e2e -- --ignored --nocapture
         env:
-          INFISICAL_TOKEN: ${{ secrets.INFISICAL_STT_TOKEN }}
+          INFISICAL_TOKEN: ${{ steps.infisical.outputs.token }}
 
   pro-intelligence:
+    permissions:
+      contents: read
+      id-token: write
     name: Pro intelligence API
     runs-on: ubuntu-24.04
     steps:
@@ -53,6 +63,10 @@ jobs:
         with:
           platform: linux
       - uses: ./.github/actions/infisical_install
+      - id: infisical
+        uses: $/.github/actions/infisical_oidc_login
+        with:
+          identity-id: ${{ vars.INFISICAL_CI_DEV_IDENTITY_ID }}
       - name: Test Pro streaming and non-streaming intelligence
         run: |
           infisical run \
@@ -62,4 +76,4 @@ jobs:
             --path=/anarlog/llm \
             -- cargo test -p llm-proxy --test proxy_e2e proxy_e2e::openrouter -- --ignored --nocapture
         env:
-          INFISICAL_TOKEN: ${{ secrets.INFISICAL_LLM_TOKEN }}
+          INFISICAL_TOKEN: ${{ steps.infisical.outputs.token }}
