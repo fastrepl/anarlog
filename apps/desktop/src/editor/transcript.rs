@@ -3271,7 +3271,10 @@ impl Render for TranscriptView {
                     .child(
                         div()
                             .mt_6()
+                            .max_w_full()
                             .flex()
+                            .flex_wrap()
+                            .justify_center()
                             .items_center()
                             .gap_2()
                             .map(|row| {
@@ -5428,6 +5431,50 @@ mod tests {
         window.press(tree.find(Role::MenuItem, "대화 내용 지우기").id);
         wait(&|view| view.segments.is_empty() && !view.deleting);
         assert!(window.app.update(|cx| view.read(cx).audio.is_some()));
+        drop(window);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn actions_for_a_recording_with_no_text_stay_inside_the_narrowest_note_window(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::Role;
+
+        let (_directory, runtime, _, _, _) = editing(cx);
+        sql(&runtime, "DELETE FROM transcripts WHERE id = 't'");
+        let (window, view) = in_a11y_window(&runtime);
+        crate::test_support::block_until("the transcript load", || {
+            window.platform.dispatcher.run_until_parked();
+            window.app.update(|cx| view.read(cx).loaded)
+        });
+        for audio in [Some(PathBuf::from("audio.wav")), None] {
+            let labels: &[&'static str] = if audio.is_some() {
+                &["Transcribe now", "Open Settings", "Upload transcript"]
+            } else {
+                &["Upload audio", "Upload transcript"]
+            };
+            window.update_view(|_, _, cx| view.update(cx, |view, cx| view.set_audio(audio, cx)));
+            for locale in crate::i18n::SUPPORTED_DISPLAY_LOCALES {
+                window.set_locale(locale);
+                let tree = window.draw_tree();
+                let buttons = tree.root().items(Role::Button);
+                let shown: Vec<_> = buttons.iter().map(|button| button.label()).collect();
+                let expected: Vec<_> = labels
+                    .iter()
+                    .map(|label| crate::i18n::t_resolved_for(locale, label).text)
+                    .collect();
+                assert_eq!(shown, expected, "{locale}");
+                for button in &buttons {
+                    let bounds = button.raw().bounds().unwrap();
+                    assert!(
+                        bounds.x0 >= 0. && bounds.x1 <= 420.,
+                        "{locale}: {} at {bounds:?}",
+                        button.label()
+                    );
+                }
+            }
+        }
         drop(window);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
