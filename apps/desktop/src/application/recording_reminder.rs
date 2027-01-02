@@ -11,7 +11,7 @@ use futures::{
     channel::mpsc,
     future::{Either, select},
 };
-use gpui::{App, AppContext, AsyncApp, Context, Task, Window};
+use gpui::{App, AppContext, AsyncApp, Context, Task, WeakEntity, Window};
 use serde_json::json;
 
 use super::{ApplicationView, lock, startup, toasts};
@@ -65,6 +65,8 @@ impl CountdownClock {
 pub(super) struct Reminder {
     pending: Option<Pending>,
     suppressed: HashSet<SessionId>,
+    cancelled: HashSet<SessionId>,
+    pub(super) ask: Option<Task<()>>,
 }
 
 #[cfg(test)]
@@ -99,8 +101,6 @@ impl Target {
             runtime,
             vault,
             session,
-            platform,
-            app,
             ..
         } = &*self;
         let rows = runtime.read_rows(
@@ -125,6 +125,16 @@ impl Target {
         {
             return Ok(false);
         }
+        self.on_call().await
+    }
+
+    async fn on_call(&self) -> Result<bool> {
+        let Self {
+            runtime,
+            platform,
+            app,
+            ..
+        } = self;
         let snapshot = settings::decode(&settings::read(runtime)?.receive().await?)?;
         let prefs = Prefs(Some(&snapshot));
         let policy = prefs.detection();
@@ -133,6 +143,30 @@ impl Target {
             && !(policy.respect_dnd && platform.do_not_disturb())
             && platform.using_mic(app)
             && platform.screen_unlocked())
+    }
+
+    async fn already_recorded(self: Arc<Self>, recorded: bool) -> Result<bool> {
+        let rows = self.runtime.read_rows(
+            "SELECT EXISTS (SELECT 1 FROM transcripts WHERE session_id = s.id)
+                 OR EXISTS (SELECT 1 FROM session_attachments WHERE session_id = s.id
+                            AND (content_type LIKE 'audio/%' OR filename LIKE 'audio.%')) AS recorded
+             FROM sessions s
+             WHERE s.id = ? AND s.deleted_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM app_settings WHERE id = ?)
+               AND EXISTS (SELECT 1 FROM app_settings WHERE id = 'onboarding_needed' AND value_json = 'false')".into(),
+            vec![json!(self.session), json!(dismissal_key(&self.session))],
+        )?.receive().await?;
+        let Some(row) = rows.first() else {
+            return Ok(false);
+        };
+        let recorded = recorded
+            || row["recorded"].as_i64() == Some(1)
+            || retention::directory_has_capture_audio(&retention::session_directory(
+                &self.vault,
+                &self.session,
+            )?)
+            .map_err(failure)?;
+        Ok(recorded && self.on_call().await?)
     }
 
     async fn checked(self: &Arc<Self>, cx: &AsyncApp) -> bool {
@@ -293,6 +327,7 @@ impl ApplicationView {
             return;
         };
         let session = pending.target.session.clone();
+        self.recording_reminder.cancelled.insert(session.clone());
         self.remember_recording(&session, cx);
         let reply = self.runtime.submit(move |services| async move {
             services
@@ -308,6 +343,40 @@ impl ApplicationView {
             crate::log_err!(async { reply?.receive().await }.await);
         })
         .detach();
+    }
+
+    async fn ask_about_new_call(
+        this: &WeakEntity<Self>,
+        target: &Arc<Target>,
+        app: MicApp,
+        recorded: bool,
+        cx: &mut AsyncApp,
+    ) {
+        match cx
+            .background_spawn(target.clone().already_recorded(recorded))
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => {
+                tracing::warn!(%error, "could not verify the open note's recording");
+                return;
+            }
+        }
+        _ = this.update(cx, |view, cx| {
+            let automation = view.automation.read(cx);
+            if NativeMenu::active(cx)
+                || lock::is_gated(cx)
+                || view.recording_reminder.cancelled.contains(&target.session)
+                || automation.held_mic_since_recording(&app.id)
+                || automation.reminder_platform(&app.id).is_none()
+            {
+                return;
+            }
+            view.automation.update(cx, |automation, cx| {
+                automation.ask_to_record(target.key.clone(), app, true, cx)
+            });
+        });
     }
 
     pub(super) fn offer_recording(
@@ -333,7 +402,7 @@ impl ApplicationView {
         };
         let Some(session) = self.visible_note(cx).filter(|_| window.is_visible()) else {
             self.automation.update(cx, |automation, cx| {
-                automation.ask_to_record(key.to_owned(), app.clone(), cx)
+                automation.ask_to_record(key.to_owned(), app.clone(), false, cx)
             });
             return;
         };
@@ -348,14 +417,28 @@ impl ApplicationView {
             runtime: self.runtime.clone(),
             vault: services.vault.clone(),
         });
-        if !self.reminder_valid(&target, cx) || self.recording_reminder.pending.is_some() {
+        if self.recording_reminder.pending.is_some() {
+            return;
+        }
+        let app = app.clone();
+        if self.recording_reminder.suppressed.contains(&target.session) {
+            self.recording_reminder.ask = Some(cx.spawn(async move |this, cx| {
+                Self::ask_about_new_call(&this, &target, app, true, cx).await;
+            }));
+            return;
+        }
+        if !self.reminder_valid(&target, cx) {
             return;
         }
         let window = self.window;
         let pending = target.clone();
         let task = cx.spawn(async move |this, cx| {
             let (start, presses) = mpsc::unbounded();
-            let shown = target.checked(cx).await
+            let eligible = target.checked(cx).await;
+            if !eligible {
+                Self::ask_about_new_call(&this, &target, app, false, cx).await;
+            }
+            let shown = eligible
                 && this
                     .update(cx, |view, cx| {
                         if !view.reminder_valid(&target, cx) {
