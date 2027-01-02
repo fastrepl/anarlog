@@ -2001,15 +2001,6 @@ enum TabAction {
     DeleteRecording,
 }
 
-fn tab_menu_label(action: TabAction, label: &'static str, cx: &App) -> crate::i18n::LocalizedText {
-    match action {
-        TabAction::Copy | TabAction::ResumeListening | TabAction::Retranscribe => {
-            crate::i18n::t_resolved(label, cx)
-        }
-        _ => crate::i18n::LocalizedText::english(label),
-    }
-}
-
 fn transcript_text(segments: &[RenderedTranscriptSegment]) -> String {
     segments
         .iter()
@@ -3879,9 +3870,8 @@ impl TranscriptView {
         let rows = self.tab_menu_items(cx);
         let items: Vec<_> = rows
             .iter()
-            .map(|(action, label, disabled)| {
-                resource_list::MenuItem::new(tab_menu_label(*action, label, cx).text)
-                    .disabled(*disabled)
+            .map(|(_, label, disabled)| {
+                resource_list::MenuItem::new(crate::i18n::t(label, cx)).disabled(*disabled)
             })
             .collect();
         if !resource_list::native_context_menu(
@@ -3958,7 +3948,7 @@ impl TranscriptView {
                         cx.notify();
                     }))
                     .children(items.into_iter().map(|(action, label, disabled)| {
-                        let resolved = tab_menu_label(action, label, cx);
+                        let resolved = crate::i18n::t_resolved(label, cx);
                         crate::i18n::locale_scope(
                             SharedString::from(format!("transcript-tab-menu-locale:{label}")),
                             resolved.locale,
@@ -5371,6 +5361,70 @@ mod tests {
                 Some("unchanged".into())
             );
         });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn in_a11y_window(
+        runtime: &RuntimeHandle,
+    ) -> (
+        crate::ui::a11y::TestA11yWindow<crate::i18n::LocalizedRoot<TranscriptView>>,
+        Entity<TranscriptView>,
+    ) {
+        let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let (runtime, built) = (runtime.clone(), slot.clone());
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(420.), px(600.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+            move |_, cx| {
+                let view = cx.new(|cx| TranscriptView::new(runtime, SessionId("s".into()), cx));
+                *built.borrow_mut() = Some(view.clone());
+                crate::i18n::LocalizedRoot::new(view, cx)
+            },
+        );
+        let view = slot.borrow().clone().unwrap();
+        (window, view)
+    }
+
+    #[gpui::test]
+    fn tab_menu_names_every_action_in_the_display_language(cx: &mut gpui::TestAppContext) {
+        use gpui::Role;
+
+        let (_directory, runtime, _, _, _) = editing(cx);
+        let (window, view) = in_a11y_window(&runtime);
+        let wait = |done: &dyn Fn(&TranscriptView) -> bool| {
+            crate::test_support::block_until("the transcript settle", || {
+                window.platform.dispatcher.run_until_parked();
+                window.app.update(|cx| done(view.read(cx)))
+            })
+        };
+        wait(&|view| !view.segments.is_empty());
+        window.update_view(|_, _, cx| {
+            view.update(cx, |view, cx| {
+                view.set_audio(Some(PathBuf::from("audio.wav")), cx);
+                view.tab_menu = Some(gpui::point(px(20.), px(20.)));
+                cx.notify();
+            })
+        });
+        for locale in crate::i18n::SUPPORTED_DISPLAY_LOCALES {
+            window.set_locale(locale);
+            let tree = window.draw_tree();
+            for label in ["Re-transcribe", "Clear transcript", "Delete recording"] {
+                let expected = crate::i18n::t_resolved_for(locale, label);
+                assert_eq!(
+                    tree.find(Role::MenuItem, expected.text)
+                        .effective_language(),
+                    Some(expected.locale),
+                    "{locale}: {label}"
+                );
+            }
+        }
+        window.set_locale("ko");
+        let tree = window.draw_tree();
+        tree.find(Role::MenuItem, "녹음 삭제");
+        window.press(tree.find(Role::MenuItem, "대화 내용 지우기").id);
+        wait(&|view| view.segments.is_empty() && !view.deleting);
+        assert!(window.app.update(|cx| view.read(cx).audio.is_some()));
+        drop(window);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
