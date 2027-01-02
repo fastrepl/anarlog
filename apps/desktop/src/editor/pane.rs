@@ -266,6 +266,8 @@ struct SaveWarning {
     announce: bool,
 }
 
+const DOCUMENT_TEXT: &str = "DocumentText";
+
 pub struct EditorPane {
     pub context: LaneContext,
     pub init: EditorInit,
@@ -1167,6 +1169,13 @@ impl EditorPane {
             let row_end = layout.block_start + layout.row.position(layout.row.text.len());
             (row_start..=row_end).contains(&position)
         })
+    }
+
+    pub fn has_focus_in(window: &Window) -> bool {
+        let contexts = window.context_stack();
+        contexts
+            .iter()
+            .any(|context| context.contains(DOCUMENT_TEXT))
     }
 
     pub fn focus_at_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -7919,6 +7928,7 @@ impl Render for EditorPane {
             container()
         };
         let document_input = document_input
+            .key_context(DOCUMENT_TEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(
                 |this, action: &crate::ui::input::TypeDictation, window, cx| {

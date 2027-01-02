@@ -64,6 +64,22 @@ pub fn first_line_title(body: &str) -> Option<String> {
     }
 }
 
+pub(crate) fn without_title_line(body: &str, title: &str) -> Option<String> {
+    let title = title.trim();
+    let Ok(mut document) = serde_json::from_str::<Value>(body) else {
+        let body = body.trim();
+        let (heading, rest) = body.split_once('\n').unwrap_or((body, ""));
+        return (heading.strip_prefix("# ")?.trim() == title).then(|| rest.to_owned());
+    };
+    let blocks = document.get_mut("content")?.as_array_mut()?;
+    let first = blocks.first()?;
+    if !is_title_heading(first) || text(first).trim() != title {
+        return None;
+    }
+    blocks.remove(0);
+    Some(document.to_string())
+}
+
 pub(super) fn is_pristine(blocks: &Sequence<NodeRef>) -> bool {
     match blocks.len() {
         0 => true,
@@ -92,6 +108,27 @@ pub fn template_body(sections: &[&str]) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_title_heading_is_left_out() {
+        let title = "분기 계획 회의 🗓️ ".repeat(30);
+        let body = |level: u8, heading: &str| {
+            json!({"type": "doc", "content": [
+                {"type": "heading", "attrs": {"level": level}, "content": [{"type": "text", "text": heading}]},
+                {"type": "paragraph", "content": [{"type": "text", "text": "Budget"}]}
+            ]})
+            .to_string()
+        };
+        let rest = without_title_line(&body(1, &title), &title).unwrap();
+        assert_eq!(first_line_title(&rest).as_deref(), Some("Budget"));
+        assert_eq!(without_title_line(&body(2, &title), &title), None);
+        assert_eq!(without_title_line(&body(1, "Sync notes"), "Sync"), None);
+        assert_eq!(
+            without_title_line("# Sync\nBudget", "Sync").as_deref(),
+            Some("Budget")
+        );
+        assert_eq!(without_title_line("# Sync notes\nBudget", "Sync"), None);
+    }
 
     #[test]
     fn summaries_gain_the_title_line_only_when_missing() {

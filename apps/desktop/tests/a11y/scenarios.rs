@@ -9566,6 +9566,9 @@ fn failed_title_summary_and_conflict_actions_hide_database_text_and_can_be_retri
 
     run_sql(&app, FAIL);
     app.open(Route::Session(SessionId("s-critique".into())));
+    let summary = i18n::t_for("ko", "Summary");
+    app.press(app.tree().find(Role::Tab, summary.as_ref()).id);
+    app.press(app.tree().find(Role::MenuItemRadio, "Second").id);
     let remove = || {
         let tree = app.tree();
         let tab = tree.find(Role::Tab, "Second");

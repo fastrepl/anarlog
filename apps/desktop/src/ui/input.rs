@@ -61,6 +61,14 @@ impl TypeDictation {
     pub fn takes(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
         focus.is_focused(window) && !crate::ui::a11y::is_window_input_blocked(window, cx)
     }
+
+    pub fn has_field(window: &Window, cx: &App) -> bool {
+        let action = Self {
+            text: None,
+            taken: Arc::default(),
+        };
+        window.is_action_available(&action, cx)
+    }
 }
 
 #[derive(Clone, Debug)]
