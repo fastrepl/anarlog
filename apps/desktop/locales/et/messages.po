@@ -7516,6 +7516,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Teie ketas on täis. Vabastage ruumi ja proovige uuesti."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Teie ketas on täis. Vabastage ruumi."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog ei saa oma andmekausta kasutada. Kontrollige kausta õigusi ja proovige uuesti."
 
@@ -8629,6 +8633,20 @@ msgstr "Jaotises Tehisaru salvestati vahepeal OpenRouteri võti, seega ei muudet
 #: src/application/lock.rs
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Katkenud salvestise taastamine ebaõnnestus: {error}"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service pole saadaval. Käivitage oma töölaua võtmehoidla teenus ja proovige uuesti."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux ei pääsenud Secret Service'ile ligi. Avage oma sisselogimise võtmehoidla lukustus ja proovige uuesti."
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog ei saanud katkenud salvestiste kontrollimist lõpule viia. See kontrollib uuesti, kui selle järgmine kord avate."
 
 #: src/meeting/foundation.rs
 msgid "Invalid Foundation Model output."

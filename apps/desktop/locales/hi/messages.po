@@ -8491,6 +8491,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "आपकी डिस्क भर गई है। कुछ जगह खाली करें, फिर से कोशिश करें।"
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "आपकी डिस्क भर गई है। कुछ जगह खाली करें।"
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog अपने डेटा फ़ोल्डर का इस्तेमाल नहीं कर पा रहा है। फ़ोल्डर की अनुमतियाँ जाँचें, फिर से कोशिश करें।"
 
@@ -9438,6 +9442,20 @@ msgstr "इस बीच इंटेलिजेंस ने एक OpenRouter
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "बीच में रुकी रिकॉर्डिंग रिकवर नहीं हो सकी: {error}"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service उपलब्ध नहीं है। अपने डेस्कटॉप की कीरिंग सेवा शुरू करें, फिर से कोशिश करें।"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux Secret Service को ऐक्सेस नहीं कर सका। अपनी लॉगिन कीरिंग अनलॉक करें, फिर से कोशिश करें।"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "बीच में रुकी रिकॉर्डिंग हैं या नहीं, Anarlog इसकी जाँच पूरी नहीं कर सका। अगली बार खोलने पर यह फिर से जाँच करेगा।"
 
 #. App error shown to the person when this check fails, looked up by its exact text.
 #: src/meeting/foundation.rs

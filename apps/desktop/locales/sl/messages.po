@@ -9249,6 +9249,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Vaš disk je poln. Sprostite nekaj prostora in poskusite znova."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Vaš disk je poln. Sprostite nekaj prostora."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog ne more uporabljati svoje mape s podatki. Preverite dovoljenja mape in poskusite znova."
 
@@ -9411,6 +9415,20 @@ msgstr "Integracija je osvežena."
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Obnovitev prekinjenega posnetka ni uspela: {error}"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service ni na voljo. Zaženite storitev shrambe ključev na namizju in poskusite znova."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux ni mogel dostopati do storitve Secret Service. Odklenite prijavno shrambo ključev in poskusite znova."
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog ni mogel dokončati preverjanja, ali obstajajo prekinjeni posnetki. Znova bo preveril, ko ga naslednjič odprete."
 
 msgid "Library refresh failed: {error}. Previous notes retained."
 msgstr "Osvežitev knjižnice ni uspela ({error}). Prejšnji zapiski so ohranjeni."

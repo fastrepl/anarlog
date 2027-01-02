@@ -9279,6 +9279,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Diskas pilnas. Atlaisvinkite vietos ir bandykite dar kartą."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Diskas pilnas. Atlaisvinkite vietos."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "„Anarlog“ negali naudoti savo duomenų aplanko. Patikrinkite aplanko leidimus ir bandykite dar kartą."
 
@@ -9441,6 +9445,20 @@ msgstr "Integracija atnaujinta."
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Nepavyko atkurti nutraukto įrašo: {error}"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "„Linux Secret Service“ nepasiekiama. Paleiskite darbalaukio raktinės paslaugą ir bandykite dar kartą."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "„Linux“ nepavyko pasiekti „Secret Service“. Atrakinkite prisijungimo raktinę ir bandykite dar kartą."
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "„Anarlog“ nepavyko iki galo patikrinti, ar yra nutrauktų įrašų. Programa patikrins dar kartą, kai kitą kartą ją atidarysite."
 
 msgid "Library refresh failed: {error}. Previous notes retained."
 msgstr "Nepavyko atnaujinti bibliotekos ({error}). Ankstesni užrašai palikti."

@@ -6384,6 +6384,20 @@ msgstr "Mae'r cofnod wedi newid neu wedi'i dynnu. Ail-lwythwch cyn cadw."
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Methwyd ag adfer y recordiad y torrwyd ar ei draws: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Nid yw Linux Secret Service ar gael. Dechreuwch wasanaeth cylch allweddi eich bwrdd gwaith, yna rhowch gynnig arall arni."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Methodd Linux â chael mynediad at Secret Service. Datglowch eich cylch allweddi mewngofnodi, yna rhowch gynnig arall arni."
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Methodd Anarlog â gorffen gwirio a oes recordiadau y torrwyd ar eu traws. Bydd yn gwirio eto y tro nesaf y byddwch yn ei agor."
+
 #: src/application.rs
 msgid "Integration refreshed."
 msgstr "Adnewyddwyd yr integreiddiad."
@@ -9570,6 +9584,10 @@ msgstr "Cafodd rhywbeth ei newid neu ei ddileu yn y cyfamser. Edrychwch arno, yn
 #: src/i18n.rs
 msgid "Your disk is full. Free up some space, then try again."
 msgstr "Mae eich disg yn llawn. Rhyddhewch le, yna rhowch gynnig arall arni."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Mae eich disg yn llawn. Rhyddhewch le."
 
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."

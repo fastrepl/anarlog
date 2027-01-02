@@ -7491,6 +7491,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Disk je plný. Uvolněte místo a zkuste to znovu."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Disk je plný. Uvolněte místo."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog nemůže používat svou složku s daty. Zkontrolujte oprávnění složky a zkuste to znovu."
 
@@ -8579,6 +8583,20 @@ msgstr "V Jazykových modelech se mezitím uložil klíč OpenRouter, takže se 
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Obnovení přerušené nahrávky se nezdařilo: {error}"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Služba Linux Secret Service není dostupná. Spusťte službu úložiště klíčů svého desktopového prostředí a zkuste to znovu."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux nemá přístup ke službě Secret Service. Odemkněte přihlašovací úložiště klíčů a zkuste to znovu."
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlogu se nepodařilo dokončit kontrolu přerušených nahrávek. Zkontroluje je znovu při příštím otevření."
 
 #: src/meeting/foundation.rs
 msgid "Invalid Foundation Model output."

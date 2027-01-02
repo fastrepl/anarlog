@@ -7638,6 +7638,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Tu disco está lleno. Libera espacio e inténtalo de nuevo."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Tu disco está lleno. Libera espacio."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog no puede usar su carpeta de datos. Revisa los permisos de la carpeta e inténtalo de nuevo."
 
@@ -7822,6 +7826,20 @@ msgstr "Integración actualizada."
 #: src/application/lock.rs
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "No se pudo recuperar la grabación interrumpida: {error}"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service no está disponible. Inicia el servicio de llavero de tu escritorio e inténtalo de nuevo."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux no pudo acceder a Secret Service. Desbloquea tu llavero de inicio de sesión e inténtalo de nuevo."
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog no pudo terminar de comprobar si hay grabaciones interrumpidas. Lo comprobará de nuevo la próxima vez que lo abras."
 
 #: src/workspace/shell.rs
 msgid "Library refresh failed: {error}. Previous notes retained."

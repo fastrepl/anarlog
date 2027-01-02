@@ -7920,6 +7920,20 @@ msgstr "A nota não foi criada: {error}"
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Falha ao recuperar a gravação interrompida: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "O Linux Secret Service não está disponível. Inicie o serviço de chaveiro da sua área de trabalho e tente de novo."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "O Linux não conseguiu acessar o Secret Service. Desbloqueie seu chaveiro de login e tente de novo."
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "O Anarlog não conseguiu terminar de verificar se há gravações interrompidas. Ele vai verificar de novo na próxima vez que você o abrir."
+
 #: src/application/lock.rs
 msgid "lock this note"
 msgstr "bloquear esta nota"
@@ -13230,6 +13244,10 @@ msgstr "Nesse meio-tempo, algo foi alterado ou excluído. Verifique e tente de n
 #: src/i18n.rs
 msgid "Your disk is full. Free up some space, then try again."
 msgstr "Seu disco está cheio. Libere espaço e tente de novo."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Seu disco está cheio. Libere espaço."
 
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."

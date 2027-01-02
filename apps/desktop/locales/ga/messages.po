@@ -6392,6 +6392,20 @@ msgstr "Athraíodh nó baineadh an taifead. Athlódáil sula sábhálann tú."
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Theip ar athshlánú an taifeadta ar briseadh isteach air: {error}"
 
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Níl Linux Secret Service ar fáil. Tosaigh seirbhís fáinne eochracha do dheisce, ansin triail arís."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Níorbh fhéidir le Linux rochtain a fháil ar Secret Service. Díghlasáil d'fháinne eochracha logála isteach, ansin triail arís."
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Níorbh fhéidir le Anarlog críochnú ag seiceáil an bhfuil taifeadtaí ann ar briseadh isteach orthu. Seiceálfaidh sé arís an chéad uair eile a osclaíonn tú é."
+
 #: src/application.rs
 msgid "Integration refreshed."
 msgstr "Athnuadh an comhtháthú."
@@ -9578,6 +9592,10 @@ msgstr "Athraíodh nó scriosadh rud éigin idir an dá linn. Féach air, ansin 
 #: src/i18n.rs
 msgid "Your disk is full. Free up some space, then try again."
 msgstr "Tá do dhiosca lán. Saor roinnt spáis, ansin triail arís."
+
+#: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Tá do dhiosca lán. Saor roinnt spáis."
 
 #: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."

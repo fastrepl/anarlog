@@ -7556,6 +7556,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "ディスクの空き容量がありません。空きを増やしてから、もう一度お試しください。"
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "ディスクの空き容量がありません。空きを増やしてください。"
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlogがデータフォルダを使用できません。フォルダのアクセス権を確認してから、もう一度お試しください。"
 
@@ -8641,6 +8645,20 @@ msgstr "その間に「AI」でOpenRouterキーが保存されたため、何も
 #: src/application/lock.rs
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "中断された録音を復旧できませんでした：{error}"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Serviceを利用できません。デスクトップのキーリングサービスを起動してから、もう一度お試しください。"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "LinuxからSecret Serviceにアクセスできませんでした。ログインキーリングのロックを解除してから、もう一度お試しください。"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "中断された録音がないかの確認を完了できませんでした。次回Anarlogを開いたときに再度確認します。"
 
 #: src/product/cloud/auth.rs
 msgid "Invalid account claims"

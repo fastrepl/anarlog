@@ -9252,6 +9252,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Je schijf is vol. Maak ruimte vrij en probeer het dan opnieuw."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Je schijf is vol. Maak ruimte vrij."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog kan zijn gegevensmap niet gebruiken. Controleer de machtigingen van de map en probeer het dan opnieuw."
 
@@ -9444,6 +9448,20 @@ msgstr "Integratie vernieuwd."
 #: src/application/lock.rs
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Onderbroken opname herstellen is mislukt: {error}"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service is niet beschikbaar. Start de sleutelopslagservice van je desktop en probeer het dan opnieuw."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux had geen toegang tot Secret Service. Ontgrendel je sleutelopslag voor aanmelding en probeer het dan opnieuw."
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog kon de controle op onderbroken opnamen niet afronden. Er wordt opnieuw gecontroleerd wanneer je het de volgende keer opent."
 
 #: src/workspace/shell.rs
 msgid "Library refresh failed: {error}. Previous notes retained."

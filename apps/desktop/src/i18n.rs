@@ -515,6 +515,7 @@ pub const CLOUD_API_REQUEST_FAILED: &str = "Cloud API request failed ({status}).
 pub const PROVIDER_REQUEST_FAILED: &str = "Provider returned HTTP {status}.";
 pub const PROVIDER_RECONNECT_NEEDED: &str =
     "Provider returned HTTP {status}. Reconnect {provider} in Settings → Intelligence.";
+const TRANSCRIPTION_TIMED_OUT: &str = "{provider} transcription timed out after {seconds} seconds.";
 const SUBSCRIPTION_EXPIRED: &str = "Your {provider} subscription session expired. Reconnect {provider} in Settings → Intelligence.";
 
 const DETAIL_HIDDEN: &[(&str, &str)] = &[
@@ -596,7 +597,7 @@ const MESSAGE_TEMPLATES: &[&str] = &[
     SUBSCRIPTION_EXPIRED,
     "Couldn't prepare Google Antigravity: {detail}",
     "Couldn't delete Google Antigravity's copy of the conversation: {detail}",
-    "{provider} transcription timed out after {seconds} seconds.",
+    TRANSCRIPTION_TIMED_OUT,
     "Local transcription supports at most {max} audio channels; the recording declares {count}.",
     "Soniqo failed to transcribe all {count} audio channel(s).",
     desktop_runtime::PROFILE_IN_USE,
@@ -887,6 +888,86 @@ pub fn detached_text_error(
     cx: &App,
 ) -> (String, &'static str) {
     with_reason(error, DETACHED_TEXT, cx)
+}
+
+const RECORDING_CHECK_FAILED: &str = "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it.";
+
+pub fn recording_check_error(
+    error: &desktop_runtime::ServiceError,
+    cx: &App,
+) -> (String, &'static str) {
+    let shown = t_resolved(RECORDING_CHECK_FAILED, cx);
+    let text = match error {
+        desktop_runtime::ServiceError::Failed(message) if is_storage_full(message) => {
+            let reason = t("Your disk is full. Free up some space.", cx);
+            format!("{reason} {}", shown.text)
+        }
+        _ => shown.text.to_owned(),
+    };
+    (text, shown.locale)
+}
+
+const RETRY_REASONS: &[&str] = &[
+    crate::meeting::config::Setup::Provider.message(),
+    crate::meeting::config::Setup::SignIn.message(),
+    crate::meeting::config::Setup::Plan.message(),
+    crate::meeting::config::Setup::ApiKey.message(),
+    crate::meeting::config::Setup::Model.message(),
+    crate::meeting::config::MISSING_BASE_URL,
+    crate::meeting::litellm::NEEDS_GATEWAY,
+    crate::meeting::litellm::KEY_FOR_OTHER_GATEWAY,
+    crate::meeting::openrouter::NOT_OFFICIAL,
+    crate::product::local::models::NEEDS_APPLE_SILICON,
+    crate::product::cloud::auth::SIGN_IN_TO_RENEW,
+    crate::product::cloud::auth::SESSION_EXPIRED_LOCAL,
+    #[cfg(target_os = "linux")]
+    anlg_desktop_identity::secure_store::LINUX_SECRET_SERVICE_ACCESS_ERROR,
+    #[cfg(target_os = "linux")]
+    anlg_desktop_identity::secure_store::LINUX_SECRET_SERVICE_UNAVAILABLE_ERROR,
+    "Your session has expired. Sign in again",
+    "Secure credential storage is locked or unavailable. Unlock it and retry",
+    "Invalid provider URL.",
+    "Provider URL must use HTTPS, or HTTP on a local network, without embedded credentials.",
+    "Use the HTTPS endpoint at api.scaleway.ai.",
+    "Authentication failed. Please check your API key in settings.",
+    "Access denied. Your API key may not have permission for this operation.",
+    "Rate limit exceeded. Wait a few minutes or check your provider plan's quota, then try again.",
+    "Connection timed out. Please check your internet connection and try again.",
+    "Could not connect to the transcription service. Please check your internet connection.",
+    "Add this language in System Settings > General > Language & Region to transcribe it with Apple Speech.",
+    "On-device Whisper can't run on this computer: Requires Apple Silicon.",
+    "On-device Whisper can't run on this computer: Requires a processor with AVX2.",
+];
+
+fn is_retry_reason(message: &str) -> bool {
+    RETRY_REASONS.contains(&message)
+        || (400..600)
+            .any(|status| owhisper_client::OpenRouterAdapter::failure_message(status) == message)
+        || match_template(message).is_some_and(|(template, slots)| {
+            [PROVIDER_REQUEST_FAILED, TRANSCRIPTION_TIMED_OUT].contains(&template)
+                && slots.iter().all(|(name, value)| {
+                    *name != "provider" || value.parse::<owhisper_client::AdapterKind>().is_ok()
+                })
+        })
+}
+
+pub fn recording_retry_error(
+    error: &desktop_runtime::ServiceError,
+    cx: &App,
+) -> (String, &'static str) {
+    use desktop_runtime::ServiceError;
+    let (reason, _) = match error {
+        ServiceError::Failed(message) if is_retry_reason(message) => service_error(error, cx),
+        ServiceError::Failed(message) if !is_storage_full(message) => {
+            tf_resolved("Something went wrong. Try again.", &[], cx)
+        }
+        _ => action_error(error, cx),
+    };
+    tf_resolved(
+        "Interrupted recording recovery failed: {error}",
+        &[("error", &reason)],
+        cx,
+    )
 }
 
 pub(crate) fn with_reason(
@@ -1647,6 +1728,71 @@ mod tests {
             ))
         );
         assert_eq!(message_resolved_for("en", &emitted).0, emitted);
+    }
+
+    #[gpui::test]
+    fn a_failed_retry_keeps_listed_advice_and_hides_other_text(cx: &mut gpui::TestAppContext) {
+        let failed = |raw: &str| desktop_runtime::ServiceError::Failed(raw.into());
+        for locale in ["en", "ko", "ar"] {
+            cx.update(|cx| set_locale(locale, cx));
+            let shown = |reason: &str| {
+                tf_for(
+                    locale,
+                    "Interrupted recording recovery failed: {error}",
+                    &[("error", reason)],
+                )
+            };
+            let openrouter = [400, 401, 402, 403, 404, 408, 413, 429, 500, 502]
+                .map(owhisper_client::OpenRouterAdapter::failure_message);
+            for advice in RETRY_REASONS.iter().copied().chain(openrouter).chain([
+                "Provider returned HTTP 401.",
+                "openai transcription timed out after 600 seconds.",
+                "zoom_scribe transcription timed out after 600 seconds.",
+            ]) {
+                let (reason, resolved) = message_resolved_for(locale, advice);
+                assert_eq!(resolved == "ko", locale == "ko", "{advice}");
+                assert_eq!(
+                    cx.read(|cx| recording_retry_error(&failed(advice), cx)).0,
+                    shown(&reason),
+                    "{advice}"
+                );
+            }
+            let generic = shown(&t_for(locale, "Something went wrong. Try again."));
+            for raw in [
+                "synthetic failure",
+                "",
+                "Edit menu",
+                "Transcription stopped",
+                "Something went wrong",
+                "Enter a name up to 512 bytes.",
+                "The {provider} key",
+                TRANSCRIPTION_TIMED_OUT,
+                "Synthetic Client transcription timed out after 5 seconds.",
+                "openai transcription timed out after 5 seconds. synthetic",
+                "openai transcription timed out after five seconds.",
+                "openai transcription timed out after 5_0 seconds.",
+                "Provider returned HTTP unauthorized.",
+                "Provider returned HTTP 4-01.",
+                "Provider returned HTTP .",
+                "acme transcription timed out after 5 seconds.",
+                " transcription timed out after 5 seconds.",
+                "Invalid local transcription model: Model file is unavailable: synthetic",
+                "Could not load the whisper.cpp model: synthetic",
+                "Couldn't prepare Google Antigravity: synthetic",
+                "The update failed to install: synthetic",
+                "On-device Whisper can't run on this computer: synthetic",
+                "Authentication failed. Please check your API key in settings. synthetic",
+                "synthetic: Authentication failed. Please check your API key in settings.",
+                "authentication failed. please check your api key in settings.",
+            ] {
+                assert_eq!(
+                    cx.read(|cx| recording_retry_error(&failed(raw), cx)).0,
+                    generic,
+                    "{raw}"
+                );
+            }
+        }
+        cx.update(|cx| set_locale("en", cx));
     }
 
     #[test]

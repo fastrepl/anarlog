@@ -6124,6 +6124,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Diskoa beteta duzu. Egin tokia eta saiatu berriro."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Diskoa beteta duzu. Egin tokia."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlogek ezin du bere datu-karpeta erabili. Egiaztatu karpetaren baimenak eta saiatu berriro."
 
@@ -6286,6 +6290,20 @@ msgstr "Integrazioa freskatu da."
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Ezin izan da etendako grabazioa berreskuratu: {error}"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service ez dago erabilgarri. Abiarazi mahaigaineko giltzatakoaren zerbitzua eta saiatu berriro."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linuxek ezin izan du Secret Service atzitu. Desblokeatu saio-hasierako giltzatakoa eta saiatu berriro."
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlogek ezin izan du amaitu etendako grabaziorik dagoen egiaztatzen. Berriro egiaztatuko du irekitzen duzun hurrengoan."
 
 msgid "Library refresh failed: {error}. Previous notes retained."
 msgstr "Ezin izan da liburutegia freskatu ({error}). Aurreko oharrak mantendu dira."

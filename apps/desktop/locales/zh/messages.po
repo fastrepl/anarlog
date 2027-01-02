@@ -8852,6 +8852,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "磁盘已满。请释放一些空间，然后重试。"
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "磁盘已满。请释放一些空间。"
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog 无法使用其数据文件夹。请检查该文件夹的权限，然后重试。"
 
@@ -9030,6 +9034,20 @@ msgstr "集成已刷新。"
 #: src/application.rs
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "恢复中断的录音失败：{error}"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service 不可用。请启动桌面的钥匙串服务，然后重试。"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux 无法访问 Secret Service。请解锁登录钥匙串，然后重试。"
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog 未能完成对中断录音的检查。下次打开时会再次检查。"
 
 #: src/workspace/shell.rs
 msgid "Library refresh failed: {error}. Previous notes retained."

@@ -7619,6 +7619,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Disku yt është plot. Liro pak hapësirë, pastaj provo përsëri."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Disku yt është plot. Liro pak hapësirë."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog nuk mund ta përdorë dosjen e tij të të dhënave. Kontrollo lejet e dosjes, pastaj provo përsëri."
 
@@ -8744,6 +8748,20 @@ msgstr "Ndërkohë Inteligjenca ruajti një çelës OpenRouter, ndaj asgjë nuk 
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Rikuperimi i regjistrimit të ndërprerë dështoi: {error}"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service nuk është i disponueshëm. Nis shërbimin e depos së çelësave të desktopit tënd, pastaj provo përsëri."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux nuk arriti të hyjë në Secret Service. Shkyç depon e çelësave të hyrjes, pastaj provo përsëri."
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog nuk arriti ta përfundonte kontrollin për regjistrime të ndërprera. Do të kontrollojë përsëri herën tjetër që e hap."
 
 #: src/meeting/foundation.rs
 msgid "Invalid Foundation Model output."

@@ -7611,6 +7611,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "Vòstre disc es plen. Liberatz d'espaci, puèi tornatz ensajar."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "Vòstre disc es plen. Liberatz d'espaci."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog pòt pas utilizar son dossièr de donadas. Verificatz los dreches del dossièr, puèi tornatz ensajar."
 
@@ -8736,6 +8740,20 @@ msgstr "Entretemps, Intelligéncia a salvat una clau OpenRouter, doncas res a pa
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "La recuperacion de l'enregistrament interromput a fracassat : {error}"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Linux Secret Service es pas disponible. Aviatz lo servici de pòrtaclaus de vòstre burèu, puèi tornatz ensajar."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux a pas pogut accedir a Secret Service. Desverrolhatz vòstre pòrtaclaus de connexion, puèi tornatz ensajar."
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog a pas pogut acabar de verificar se i a d'enregistraments interromputs. O tornarà verificar lo còp seguent que lo dobrissètz."
 
 #: src/meeting/foundation.rs
 msgid "Invalid Foundation Model output."

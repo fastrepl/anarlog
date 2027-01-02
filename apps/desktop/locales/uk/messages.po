@@ -2912,6 +2912,10 @@ msgid "Your disk is full. Free up some space, then try again."
 msgstr "На диску немає місця. Звільніть місце й спробуйте ще раз."
 
 #: src/i18n.rs
+msgid "Your disk is full. Free up some space."
+msgstr "На диску немає місця. Звільніть місце."
+
+#: src/i18n.rs
 msgid "Anarlog can't use its data folder. Check the folder's permissions, then try again."
 msgstr "Anarlog не може використовувати свою папку з даними. Перевірте дозволи папки й спробуйте ще раз."
 
@@ -5095,6 +5099,20 @@ msgstr "Тим часом у розділі «Моделі ШІ» збереже
 
 msgid "Interrupted recording recovery failed: {error}"
 msgstr "Не вдалося відновити перерваний запис: {error}"
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux Secret Service is unavailable. Start your desktop keyring service, then try again."
+msgstr "Служба Linux Secret Service недоступна. Запустіть службу в’язки ключів робочого столу й спробуйте ще раз."
+
+#. App error shown to the person, looked up by its exact text.
+#: ../../crates/desktop-identity/src/secure_store.rs
+msgid "Linux couldn't access Secret Service. Unlock your login keyring, then try again."
+msgstr "Linux не вдалося отримати доступ до Secret Service. Розблокуйте в’язку ключів для входу й спробуйте ще раз."
+
+#: src/i18n.rs
+msgid "Anarlog couldn't finish checking for interrupted recordings. It will check again the next time you open it."
+msgstr "Anarlog не вдалося завершити перевірку на наявність перерваних записів. Перевірка повториться під час наступного запуску."
 
 #: src/product/cloud/auth.rs
 msgid "Invalid account claims"
