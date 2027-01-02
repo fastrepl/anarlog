@@ -11025,6 +11025,364 @@ fn each_save_conflict_in_a_note_is_announced_once() {
 }
 
 #[test]
+fn the_keyboard_settles_one_save_conflict_per_press_and_returns_to_the_text() {
+    use gpui::{
+        AnyWindowHandle, AppContext as _, PlatformInput,
+        accesskit::{Action, ActionRequest, NodeId, TreeId},
+    };
+
+    const KEEP: &str = "Keep this version";
+    const USE_OTHER: &str = "Use the other version";
+    const HISTORY: &str = "History";
+    const UNSAVED: &str = "Unsaved · Retry save";
+
+    let app = Harness::start();
+    run_sql(
+        &app,
+        r#"UPDATE session_documents SET body_format = 'prosemirror_json',
+             body = '{"type":"doc","content":[{"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":"Design critique"}]},{"type":"paragraph","content":[{"type":"text","text":"Mine"}]}]}'
+           WHERE id IN ('s-critique', 's-critique-summary');
+           INSERT INTO session_documents (id, session_id, kind, body_format, body)
+           VALUES ('s-hiring', 's-hiring', 'note', 'prosemirror_json',
+             '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Title line"}]},{"type":"paragraph","content":[{"type":"text","text":"Mine"}]}]}');"#,
+    );
+    let text = |document: &'static str| {
+        let reply = app
+            .runtime
+            .submit(move |services| async move {
+                sqlx::query_scalar::<_, String>(
+                    "SELECT json_extract(body, '$.content[1].content[0].text') || '/' ||
+                       json_array_length(body, '$.content') FROM session_documents WHERE id = ?",
+                )
+                .bind(document)
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap()
+    };
+    let main: AnyWindowHandle = app.window.into();
+    let send_action = |window, target_node: NodeId, action| {
+        let state = app.platform.window(window);
+        (state.borrow().callbacks.as_ref().unwrap().action)(ActionRequest {
+            action,
+            target_tree: TreeId::ROOT,
+            target_node,
+            data: None,
+        });
+    };
+    let act = |window, target_node, action| {
+        send_action(window, target_node, action);
+        app.settle();
+    };
+    let key = |window: AnyWindowHandle, key: &'static str, held: bool, down: bool| {
+        let keystroke = gpui::Keystroke::parse(key).unwrap();
+        let event = if down {
+            PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke,
+                is_held: held,
+                prefer_character_input: false,
+            })
+        } else {
+            PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke })
+        };
+        app.app.update(|cx| {
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_event(event, cx);
+            })
+            .unwrap()
+        });
+        app.platform.dispatcher.run_until_parked();
+    };
+    let send = |window, name, held| {
+        key(window, name, held, true);
+        key(window, name, held, false);
+    };
+    let focused = |window| app.window_tree(window).focused().label().to_owned();
+    let press = |window, key| {
+        send(window, key, false);
+        app.settle();
+        focused(window)
+    };
+    let type_text = |window: AnyWindowHandle, key: &'static str| {
+        app.app.update(|cx| {
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+            })
+            .unwrap()
+        });
+        app.settle();
+    };
+    let shown = |window| {
+        app.window_tree(window)
+            .try_find(Role::Button, KEEP)
+            .is_some()
+    };
+    let settled = |window, document, expected: &str| {
+        app.until("the settled text", |_| {
+            (!shown(window) && text(document) == expected).then_some(())
+        });
+    };
+
+    let idle = || {
+        futures::executor::block_on(app.runtime.flush().unwrap().receive()).unwrap();
+        app.platform.dispatcher.run_until_parked();
+    };
+    let appear = |window| {
+        let editor = app
+            .window_tree(window)
+            .root()
+            .items(Role::MultilineTextInput)[0]
+            .id;
+        act(window, editor, Action::Focus);
+        run_sql(
+            &app,
+            "CREATE TRIGGER hold_text BEFORE UPDATE ON session_documents
+             BEGIN SELECT RAISE(ABORT, 'held'); END;",
+        );
+        for key in ["ctrl-end", "x"] {
+            type_text(window, key);
+        }
+        let retry = app.until("the draft held back", |_| {
+            let tree = app.window_tree(window);
+            tree.try_find(Role::Button, UNSAVED).map(|retry| retry.id)
+        });
+        run_sql(
+            &app,
+            "DROP TRIGGER hold_text;
+             UPDATE session_documents
+             SET body = json_set(body, '$.content[1].content[0].text', 'Theirs ' || hex(randomblob(4))),
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', max(updated_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')), '+0.001 seconds')
+             WHERE id IN ('s-hiring', 's-critique', 's-critique-summary');",
+        );
+        send_action(window, retry, Action::Click);
+        for _ in 0..1000 {
+            idle();
+            if shown(window) {
+                return editor;
+            }
+        }
+        panic!("never saw the conflict");
+    };
+    let start = |window| {
+        let editor = appear(window);
+        act(window, editor, Action::Focus);
+        type_text(window, "ctrl-end");
+        editor
+    };
+
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |_, cx| {
+                    cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                        SessionId("s-hiring".into()),
+                    ))
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let note = app
+        .app
+        .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+        .expect("the note window");
+    app.open(Route::Session(SessionId("s-critique".into())));
+
+    for (window, document) in [(note, "s-hiring"), (main, "s-critique-summary")] {
+        let mine = text(document).replace("/2", "");
+        let editor = start(window);
+        let theirs = text(document);
+        let history = app.window_tree(window).find(Role::Button, HISTORY).id;
+        type_text(window, "y");
+        type_text(window, "tab");
+        assert_eq!(app.window_tree(window).focus, editor, "typing");
+
+        for stop in [HISTORY, USE_OTHER, KEEP, KEEP] {
+            assert_eq!(press(window, "shift-tab"), stop);
+        }
+        press(window, "escape");
+        assert_eq!(app.window_tree(window).focus, editor, "escape");
+        press(window, "shift-tab");
+        press(window, "tab");
+        assert_eq!(app.window_tree(window).focus, editor, "tab");
+
+        press(window, "shift-tab");
+        press(window, "enter");
+        assert!(
+            app.window_tree(window)
+                .try_find(Role::Dialog, "Version history")
+                .is_some()
+        );
+        assert_eq!(press(window, "escape"), HISTORY);
+        assert_eq!(text(document), theirs, "nothing is chosen yet");
+
+        assert_eq!(press(window, "shift-tab"), USE_OTHER);
+        assert_eq!(press(window, "shift-tab"), KEEP);
+        for held in [false, false, true] {
+            send(window, "enter", held);
+        }
+        settled(window, document, &format!("{mine}xy/2"));
+        assert_eq!(app.window_tree(window).focus, editor);
+        type_text(window, "z");
+        settled(window, document, &format!("{mine}xyz/2"));
+
+        let editor = start(window);
+        let theirs = text(document);
+        assert_ne!(
+            app.window_tree(window).find(Role::Button, HISTORY).id,
+            history,
+            "Orca ignores buttons that reuse removed ones"
+        );
+        press(window, "shift-tab");
+        assert_eq!(press(window, "shift-tab"), USE_OTHER);
+        for held in [false, false, true] {
+            send(window, "space", held);
+        }
+        settled(window, document, &theirs);
+        assert_eq!(app.window_tree(window).focus, editor);
+    }
+
+    let summary = text("s-critique-summary");
+    start(main);
+    app.press(app.tree().find(Role::Tab, "Memos").id);
+    let editor = start(main);
+    let theirs = [text("s-critique"), text("s-critique-summary")];
+    assert_ne!(theirs[1], summary);
+    press(main, "shift-tab");
+    assert_eq!(press(main, "shift-tab"), USE_OTHER);
+    for held in [false, false, true] {
+        send(main, "enter", held);
+    }
+    app.until("the memo to settle", |tree| {
+        (tree.focus == editor).then_some(())
+    });
+    type_text(main, "ctrl-end");
+    type_text(main, "x");
+    app.until("the memo to save", |_| {
+        (text("s-critique") == theirs[0].replace("/", "x/")).then_some(())
+    });
+    assert!(shown(main), "the summary still has its own conflict");
+    press(main, "shift-tab");
+    assert_eq!(press(main, "shift-tab"), USE_OTHER);
+    press(main, "enter");
+    settled(main, "s-critique-summary", &theirs[1]);
+
+    let mouse = |choice: gpui::accesskit::Rect, click_count, down| {
+        let position = gpui::point(
+            gpui::px(((choice.x0 + choice.x1) / 2.) as f32),
+            gpui::px(((choice.y0 + choice.y1) / 2.) as f32),
+        );
+        let event = if down {
+            PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position,
+                click_count,
+                ..Default::default()
+            })
+        } else {
+            PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position,
+                click_count,
+                ..Default::default()
+            })
+        };
+        app.app.update(|cx| {
+            cx.update_window(main, |_, window, cx| window.dispatch_event(event, cx))
+                .unwrap()
+        });
+        app.platform.dispatcher.run_until_parked();
+    };
+    let click = |choice, click_count| {
+        mouse(choice, click_count, true);
+        mouse(choice, click_count, false);
+    };
+    app.press(app.tree().find(Role::Tab, "Summary").id);
+    start(main);
+    app.press(app.tree().find(Role::Tab, "Memos").id);
+    start(main);
+    let choice = || {
+        let tree = app.tree();
+        let choice = tree.find(Role::Button, USE_OTHER);
+        (choice.id, choice.raw().bounds().unwrap())
+    };
+    let (memo, bounds) = choice();
+    click(bounds, 1);
+    let (summary, bounds) = choice();
+    assert_ne!(summary, memo, "the memo is settled");
+    click(bounds, 2);
+    app.settle();
+    assert!(shown(main), "the second click was meant for the memo");
+    let theirs = text("s-critique-summary");
+    click(bounds, 1);
+    settled(main, "s-critique-summary", &theirs);
+
+    app.press(app.tree().find(Role::Tab, "Summary").id);
+    appear(main);
+    let theirs = text("s-critique-summary");
+    click(choice().1, 1);
+    settled(main, "s-critique-summary", &theirs);
+
+    for (chosen_with, typed, added) in [
+        ("enter", "space", "x /2"),
+        ("space", "enter", "x/3"),
+        ("enter", "enter", "x/3"),
+        ("space", "space", "x /2"),
+    ] {
+        let mine = text("s-critique-summary").replace("/2", "");
+        start(main);
+        for _ in 0..3 {
+            press(main, "shift-tab");
+        }
+        send(main, chosen_with, false);
+        if typed == chosen_with {
+            app.platform
+                .dispatcher
+                .advance_clock(std::time::Duration::from_millis(100));
+        }
+        type_text(main, typed);
+        settled(main, "s-critique-summary", &format!("{mine}{added}"));
+        type_text(main, "backspace");
+        settled(main, "s-critique-summary", &format!("{mine}x/2"));
+    }
+
+    for with_mouse in [true, false] {
+        start(main);
+        let (before, bounds) = choice();
+        if with_mouse {
+            mouse(bounds, 1, true);
+        } else {
+            press(main, "shift-tab");
+            press(main, "shift-tab");
+            key(main, "enter", false, true);
+        }
+        run_sql(
+            &app,
+            "UPDATE session_documents
+             SET body = json_set(body, '$.content[1].content[0].text', 'Newest'),
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+1 second')
+             WHERE id = 's-critique-summary';",
+        );
+        app.until("the newer version", |_| {
+            (choice().0 != before).then_some(())
+        });
+        if with_mouse {
+            mouse(bounds, 1, false);
+        } else {
+            key(main, "enter", false, false);
+        }
+        app.settle();
+        assert!(shown(main), "the press was for the version before");
+        let newest = text("s-critique-summary");
+        assert!(newest.starts_with("Newest"));
+        click(bounds, 1);
+        settled(main, "s-critique-summary", &newest);
+    }
+}
+
+#[test]
 fn each_version_kept_from_another_device_is_announced_once() {
     const NOTICE: &str = "Also edited on another device";
     const KEPT: &str = "INSERT INTO e2ee_field_conflicts

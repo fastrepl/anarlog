@@ -314,6 +314,7 @@ pub struct EditorPane {
     pub(super) drag_scroll: Option<gpui::Task<()>>,
     bottom_inset: Pixels,
     full_width: bool,
+    pub(super) shift_tab_leaves: bool,
     pub(super) compose_key: bool,
     pub(super) wrap_end: bool,
     pub(super) preferred_x: Option<Pixels>,
@@ -668,6 +669,7 @@ impl EditorPane {
             drag_scroll: None,
             bottom_inset: px(0.),
             full_width: true,
+            shift_tab_leaves: false,
             compose_key: false,
             wrap_end: false,
             preferred_x: None,
@@ -1084,6 +1086,7 @@ impl EditorPane {
             drag_scroll: None,
             bottom_inset: px(0.),
             full_width: true,
+            shift_tab_leaves: false,
             compose_key: false,
             wrap_end: false,
             preferred_x: None,
@@ -3357,6 +3360,19 @@ impl EditorPane {
             self.bottom_inset = inset;
             cx.notify();
         }
+    }
+
+    pub(crate) fn conflicting_version(&self) -> Option<(u64, u64)> {
+        let external = self.conflict_external()?;
+        Some((self.newest_conflict, external.generation))
+    }
+
+    pub(crate) fn is_composing(&self) -> bool {
+        self.model.as_ref().is_some_and(EditorModel::composing)
+    }
+
+    pub(crate) fn set_shift_tab_leaves(&mut self, leaves: bool) {
+        self.shift_tab_leaves = leaves;
     }
 
     pub fn set_full_width(&mut self, full_width: bool, cx: &mut Context<Self>) {

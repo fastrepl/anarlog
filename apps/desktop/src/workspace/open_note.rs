@@ -798,7 +798,11 @@ impl NoteView {
             }
         });
         let deactivated = cx.observe_window_activation(window, |this, window, cx| {
-            if !window.is_window_active() && trial::covers(&this.title, window, cx) {
+            if window.is_window_active() {
+                return;
+            }
+            this.leave_conflict_press();
+            if trial::covers(&this.title, window, cx) {
                 this.leave_title(cx);
             }
         });
@@ -3742,6 +3746,9 @@ impl NoteView {
                         summary.conflict = conflict;
                         cx.notify();
                     }
+                    if this.is_conflict_banner_outdated(cx) {
+                        cx.notify();
+                    }
                 }
             }),
         ];
@@ -5305,6 +5312,7 @@ impl Render for NoteView {
         let kept_version = (ready && current == NoteTab::Memos)
             .then(|| self.kept_version_view(colors, cx))
             .flatten();
+        self.sync_conflict_banner(ready, window, cx);
         let target = (ready && kept_version.is_none())
             .then(|| self.find_target(&current, cx))
             .flatten();
@@ -5332,7 +5340,8 @@ impl Render for NoteView {
             .relative()
             .flex()
             .flex_col()
-            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
+            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, cx| {
+                this.release_conflict_press(&event.keystroke.key, cx);
                 if event.keystroke.key == "tab" {
                     this.tab_held = None;
                 }
@@ -5340,6 +5349,7 @@ impl Render for NoteView {
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let modifiers = event.keystroke.modifiers;
                 let handled = if this.tab_held.is_some() && event.keystroke.key == "tab"
+                    || this.repeats_conflict_press(event, window, cx)
                     || event.keystroke.key == "escape" && this.dismiss_live_transcript(cx)
                 {
                     true
@@ -5371,6 +5381,8 @@ impl Render for NoteView {
                     && this.has_unsaved_title(cx)
                 {
                     this.restore_title(cx);
+                    cx.stop_propagation();
+                } else if this.enter_conflict_banner(&event.keystroke, window, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -5481,7 +5493,7 @@ impl Render for NoteView {
             )
             .children(
                 ready
-                    .then(|| self.conflict_banner(colors, cx))
+                    .then(|| self.conflict_banner(colors, window, cx))
                     .flatten()
                     .map(|banner| note_width(banner, full_width)),
             )
@@ -9287,7 +9299,7 @@ mod tests {
             Some(fixture.open.summary.id.clone()),
             "the unsaved summary holds the note open"
         );
-        note.update(cx, |note, cx| note.keep_this_version(cx));
+        note.update(cx, |note, cx| note.keep_this_version_for_test(cx));
         settle(cx, |cx| {
             stored_body(&runtime, "first").contains("Mine")
                 && !note.read_with(cx, |note, cx| note.has_unsaved_summary(cx))
@@ -11161,7 +11173,7 @@ mod tests {
         let release_reload = hold();
         complete(cx, &id, named.title);
         let release_version = hold();
-        note.update(cx, |note, cx| note.keep_this_version(cx));
+        note.update(cx, |note, cx| note.keep_this_version_for_test(cx));
         release_reload();
         deferred(cx);
         release_version();

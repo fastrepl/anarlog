@@ -369,7 +369,9 @@ impl EditorPane {
                 cx.stop_propagation();
                 return;
             }
-            cx.stop_propagation();
+            if !self.shift_tab_leaves {
+                cx.stop_propagation();
+            }
             return;
         }
 
@@ -741,7 +743,14 @@ impl EditorPane {
                 if model.is_in_table() {
                     model.table_move(!modifiers.shift)
                 } else if model.is_in_list() {
-                    model.indent_list(modifiers.shift)
+                    let result = model.indent_list(modifiers.shift);
+                    if result.is_err()
+                        && self.shift_tab_leaves
+                        && modifiers == gpui::Modifiers::shift()
+                    {
+                        return;
+                    }
+                    result
                 } else if !modifiers.control
                     && !modifiers.alt
                     && !modifiers.platform
