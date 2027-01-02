@@ -152,8 +152,11 @@ pub struct WorkspaceView {
     cancellation: CancellationToken,
     watch_cancel: CancellationToken,
     events_cancel: CancellationToken,
-    events_loaded: Option<std::time::Instant>,
-    events_watch: Option<(CancellationToken, chrono::NaiveDate)>,
+    events_loaded: Option<chrono::DateTime<chrono::Utc>>,
+    events_watch: Option<(
+        CancellationToken,
+        (chrono::NaiveDate, chrono::DateTime<chrono::Utc>),
+    )>,
     creating: Option<SessionId>,
     ready: bool,
     pub(super) picker_open: bool,
@@ -1480,13 +1483,13 @@ impl WorkspaceView {
 
     fn reload_events(&mut self, cx: &mut Context<Self>) -> Task<bool> {
         let cancel = CancellationToken::new();
-        let today = self.library.read(cx).today();
-        let reply = super::timeline::load_events(&self.runtime, cancel.clone(), today);
+        let range = self.library.read(cx).upcoming_range();
+        let reply = super::timeline::load_events(&self.runtime, cancel.clone(), range);
         if matches!(reply, Err(ServiceError::Busy)) {
             return Task::ready(false);
         }
         std::mem::replace(&mut self.events_cancel, cancel).cancel();
-        self.events_loaded = Some(std::time::Instant::now());
+        self.events_loaded = Some(chrono::Utc::now());
         cx.spawn(async move |this, cx| {
             let result = match reply {
                 Ok(reply) => reply.receive().await,
@@ -1504,12 +1507,12 @@ impl WorkspaceView {
     }
 
     fn watch_events(&mut self, cx: &mut Context<Self>) {
-        let today = self.library.read(cx).today();
+        let range = self.library.read(cx).upcoming_range();
         if let Some((previous, _)) = self.events_watch.take() {
             previous.cancel();
         }
         let cancel = self.watch_cancel.child_token();
-        self.events_watch = Some((cancel.clone(), today));
+        self.events_watch = Some((cancel.clone(), range));
         let runtime = self.runtime.clone();
         let reply = super::timeline::watch_events(&runtime);
         cx.spawn(async move |this, cx| {
@@ -1561,11 +1564,11 @@ impl WorkspaceView {
     }
 
     fn follow_events_date(&mut self, cx: &mut Context<Self>) {
-        let today = self.library.read(cx).today();
+        let range = self.library.read(cx).upcoming_range();
         if self
             .events_watch
             .as_ref()
-            .is_some_and(|(_, date)| *date != today)
+            .is_some_and(|(_, watched)| *watched != range)
         {
             self.watch_events(cx);
         }
@@ -1578,7 +1581,7 @@ impl WorkspaceView {
                 let Ok(delay) = this.update(cx, |this, cx| {
                     this.follow_events_date(cx);
                     if this.events_loaded.is_some_and(|loaded| {
-                        loaded.elapsed() > std::time::Duration::from_secs(1800)
+                        (chrono::Utc::now() - loaded).abs() > chrono::TimeDelta::minutes(30)
                     }) {
                         this.reload_events(cx).detach();
                     }

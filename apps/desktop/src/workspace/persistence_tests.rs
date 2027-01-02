@@ -578,7 +578,7 @@ async fn upcoming_events(runtime: &RuntimeHandle) -> super::timeline::EventWindo
     super::timeline::load_events(
         runtime,
         CancellationToken::new(),
-        chrono::Local::now().date_naive(),
+        super::timeline::upcoming_range(chrono::Utc::now(), None),
     )
     .unwrap()
     .receive()
