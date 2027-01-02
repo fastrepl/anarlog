@@ -2730,6 +2730,8 @@ impl ApplicationView {
                     if !can_close {
                         return Err(ServiceError::Failed(TITLE_UNSAVED_AT_QUIT.into()));
                     }
+                    this.workspace
+                        .update(cx, |workspace, cx| workspace.finish_contact_edit(cx));
                     Ok(this.runtime.clone())
                 }).map_err(|_| ServiceError::Closed)??;
                 let drain = cx.update(|cx| runtime_bridge::drain_before_quit(runtime, cx));

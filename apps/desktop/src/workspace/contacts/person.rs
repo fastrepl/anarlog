@@ -7,11 +7,12 @@ use gpui::{
 
 use super::{
     Contacts, ContactsEvent, Dismissal, Page, avatar,
-    data::{Human, RelatedNote, note_date, visible_notes},
+    data::{Channel, Human, RelatedNote, label_name, note_date, visible_notes},
     dropdown, focus_input, icon_button, menu_trigger,
-    ops::{EmailRows, Field, Kind, Write},
+    ops::{Entries, EntryRows, Field, Kind, Write, same_value},
     radio_item, red, related_note_label, text_sm, text_xs,
 };
+use crate::product::controls;
 use crate::ui::a11y::Accessible;
 use crate::ui::{
     components::{BUTTON_HEIGHT, Button, ButtonVariant, floating},
@@ -19,6 +20,7 @@ use crate::ui::{
     theme::{Theme, radius, theme},
     wrapped_text::wrapped_text,
 };
+use crate::workspace::resource_list::step_menu;
 
 const FIELDS: [(Field, &str, &str); 6] = [
     (Field::Name, "Name", "Name"),
@@ -34,15 +36,38 @@ const FIELDS: [(Field, &str, &str); 6] = [
 ];
 
 const FIELD_MIN_WIDTH: Pixels = px(140.);
+const LABEL_WIDTH: Pixels = px(112.);
 const PICKER_PADDING: Pixels = px(12.);
 const SUMMARY_PLACEHOLDER: &str = "AI-generated summary of all interactions and notes with this contact will appear here. This will synthesize key discussion points, action items, and relationship context across all meetings and notes.";
 
-struct EmailRow {
+struct EntryRow {
     committed: SharedString,
     refused: Option<SharedString>,
+    label: Option<SharedString>,
     saving: usize,
     input: Entity<TextInput>,
     _subscriptions: [Subscription; 2],
+}
+
+struct EntryList {
+    channel: Channel,
+    label: Option<SharedString>,
+    rows: Vec<EntryRow>,
+    record: Arc<Mutex<EntryRows>>,
+    draft: Option<EntryRow>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LabelTarget {
+    Primary,
+    Row(EntityId),
+}
+
+struct LabelMenu {
+    channel: Channel,
+    primary: SharedString,
+    target: LabelTarget,
+    highlighted: usize,
 }
 
 struct OrganizationPicker {
@@ -55,9 +80,9 @@ pub(super) struct PersonPage {
     pub id: SharedString,
     fields: Vec<(Field, Entity<TextInput>)>,
     synced: Human,
-    emails: Vec<EmailRow>,
-    email_rows: Arc<Mutex<EmailRows>>,
-    new_email: Option<EmailRow>,
+    entries: [EntryList; 2],
+    label_menu: Option<LabelMenu>,
+    email_typed: bool,
     pub notes: Option<Vec<RelatedNote>>,
     notes_search: Entity<TextInput>,
     notes_newest: bool,
@@ -92,20 +117,31 @@ impl PersonPage {
                     input.set_text(value.to_string(), cx);
                     input
                 });
+                input.focus_handle(cx).tab_stop(true);
                 let id = human.id.clone();
                 subscriptions.push(cx.subscribe(&input, move |this, input, event, cx| {
                     if matches!(event, InputEvent::Changed) {
                         let value = input.read(cx).buffer.text.clone();
-                        this.write(
-                            Write::UpdateHuman {
-                                id: id.to_string(),
-                                field,
-                                value,
-                            },
-                            cx,
-                        );
+                        let id = id.to_string();
+                        let write = match field {
+                            Field::Email => {
+                                if let Some(page) = this.person_page() {
+                                    page.email_typed = true;
+                                }
+                                Write::TypeEmail { id, value }
+                            }
+                            _ => Write::UpdateHuman { id, field, value },
+                        };
+                        this.write(write, cx);
                     }
                 }));
+                if field == Field::Email {
+                    subscriptions.push(cx.on_focus_out(
+                        &input.focus_handle(cx),
+                        window,
+                        |this, _, window, cx| this.finish_left_email(window, cx),
+                    ));
+                }
                 (field, input)
             })
             .collect();
@@ -137,9 +173,9 @@ impl PersonPage {
             id: human.id.clone(),
             fields,
             synced: human.clone(),
-            emails: Vec::new(),
-            email_rows: Arc::default(),
-            new_email: None,
+            entries: Channel::ALL.map(EntryList::new),
+            label_menu: None,
+            email_typed: false,
             notes: None,
             notes_search,
             notes_newest: true,
@@ -149,7 +185,7 @@ impl PersonPage {
             picker_dismissal: Dismissal::default(),
             _subscriptions: subscriptions,
         };
-        page.sync_emails(human, window, cx);
+        page.sync_entries(human, window, cx);
         page
     }
 
@@ -166,39 +202,112 @@ impl PersonPage {
         self.synced = human.clone();
     }
 
-    pub fn sync_emails(&mut self, human: &Human, window: &mut Window, cx: &mut Context<Contacts>) {
-        self.match_emails(human, window, cx);
-        *self.email_rows.lock().unwrap() = EmailRows::new(
-            self.emails
+    pub fn sync_entries(&mut self, human: &Human, window: &mut Window, cx: &mut Context<Contacts>) {
+        for list in &mut self.entries {
+            list.sync(human, window, cx);
+        }
+    }
+
+    fn list(&self, channel: Channel) -> &EntryList {
+        &self.entries[channel as usize]
+    }
+
+    fn list_with(&mut self, input: EntityId) -> Option<&mut EntryList> {
+        self.entries.iter_mut().find(|list| {
+            list.rows
                 .iter()
-                .filter(|row| !row.committed.is_empty())
+                .chain(&list.draft)
+                .any(|row| row.input.entity_id() == input)
+        })
+    }
+}
+
+impl EntryList {
+    fn new(channel: Channel) -> Self {
+        Self {
+            channel,
+            label: None,
+            rows: Vec::new(),
+            record: Arc::default(),
+            draft: None,
+        }
+    }
+
+    fn sync(&mut self, human: &Human, window: &mut Window, cx: &mut Context<Contacts>) {
+        let record = self.record.clone();
+        let mut record = record.lock().unwrap();
+        for row in &mut self.rows {
+            if record.dropped_here(row.input.entity_id().as_u64())
+                && row.input.read(cx).buffer.text.trim() != row.committed.as_ref()
+            {
+                row.committed = SharedString::default();
+            }
+        }
+        self.match_rows(human.additional(self.channel), window, cx);
+        let labels = human.labels(self.channel);
+        let label = |label: &str| SharedString::new(label);
+        self.label = labels.primary(human.primary(self.channel)).map(label);
+        for row in self.rows.iter_mut().filter(|row| !row.committed.is_empty()) {
+            row.label = labels.additional(&row.committed).map(label);
+        }
+        record.refresh(
+            self.rows
+                .iter()
                 .map(|row| (row.input.entity_id().as_u64(), row.committed.to_string())),
         );
     }
 
-    fn match_emails(&mut self, human: &Human, window: &mut Window, cx: &mut Context<Contacts>) {
+    fn match_rows(
+        &mut self,
+        stored: &[SharedString],
+        window: &mut Window,
+        cx: &mut Context<Contacts>,
+    ) {
         if self
-            .emails
+            .rows
             .iter()
             .map(|row| &row.committed)
-            .filter(|email| !email.is_empty())
-            .eq(human.additional_emails.iter())
+            .filter(|value| !value.is_empty())
+            .eq(stored)
         {
             return;
         }
-        let mut previous = std::mem::take(&mut self.emails);
-        self.emails = human
-            .additional_emails
+        let mut previous = std::mem::take(&mut self.rows);
+        self.rows = stored
             .iter()
             .map(
-                |email| match previous.iter().position(|row| &row.committed == email) {
+                |value| match previous.iter().position(|row| &row.committed == value) {
                     Some(index) => previous.remove(index),
-                    None => email_row(email.clone(), window, cx),
+                    None => entry_row(self.channel, value.clone(), window, cx),
                 },
             )
             .collect();
-        self.emails
+        self.rows
             .extend(previous.into_iter().filter(|row| row.committed.is_empty()));
+    }
+
+    fn save(&self, contact: &SharedString, row: &mut EntryRow, value: String) -> Write {
+        row.committed = value.clone().into();
+        row.refused = None;
+        row.saving += 1;
+        Write::Entry {
+            id: contact.to_string(),
+            channel: self.channel,
+            row: row.input.entity_id().as_u64(),
+            value,
+            label: row.label.as_ref().map(ToString::to_string),
+            wanted: self
+                .rows
+                .iter()
+                .map(|row| {
+                    (
+                        row.committed.to_string(),
+                        row.label.as_ref().map(ToString::to_string),
+                    )
+                })
+                .collect(),
+            rows: self.record.clone(),
+        }
     }
 }
 
@@ -214,32 +323,46 @@ fn stored(human: &Human, field: Field) -> &SharedString {
     }
 }
 
-fn email_row(value: SharedString, window: &mut Window, cx: &mut Context<Contacts>) -> EmailRow {
+fn entry_row(
+    channel: Channel,
+    value: SharedString,
+    window: &mut Window,
+    cx: &mut Context<Contacts>,
+) -> EntryRow {
     let input = cx.new(|cx| {
-        let mut input = TextInput::new("jane@example.com", cx)
+        let placeholder = match channel {
+            Channel::Email => "jane@example.com",
+            Channel::Phone => "+1 (555) 123-4567",
+        };
+        let mut input = TextInput::new(placeholder, cx)
             .inline()
-            .label(crate::i18n::t("Email", cx));
+            .label(channel.name(cx).text);
         input.set_text(value.to_string(), cx);
         input
     });
     let entity = input.entity_id();
-    let handle = input.focus_handle(cx);
-    let blur = cx.on_focus_out(&handle, window, move |this, _, _, cx| {
-        this.commit_email(entity, cx)
+    let handle = input.focus_handle(cx).tab_stop(true);
+    let blur = cx.on_focus_out(&handle, window, move |this, _, window, cx| {
+        if !this.typing_a_duplicate(entity, window, cx) {
+            this.commit_entry(entity, cx)
+        }
     });
     let submit = cx.subscribe_in(&input, window, |this, input, event, window, cx| {
         if matches!(event, InputEvent::Submitted) {
+            let entity = input.entity_id();
             if let Some(page) = this.person_page()
-                && let Some(row) = page.emails.iter_mut().find(|row| row.input == *input)
+                && let Some(list) = page.list_with(entity)
+                && let Some(row) = list.rows.iter_mut().find(|row| row.input == *input)
             {
                 row.refused = None;
             }
             this.focus.focus(window, cx);
         }
     });
-    EmailRow {
+    EntryRow {
         committed: value,
         refused: None,
+        label: None,
         saving: 0,
         input,
         _subscriptions: [blur, submit],
@@ -254,104 +377,160 @@ impl Contacts {
         }
     }
 
-    fn commit_email(&mut self, input: EntityId, cx: &mut Context<Self>) {
+    pub(super) fn finish_left_email(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.person_page().is_some_and(|page| {
+            page.fields.iter().any(|(field, input)| {
+                *field == Field::Email && input.focus_handle(cx).is_focused(window)
+            })
+        }) {
+            return;
+        }
+        self.finish_email(cx);
+    }
+
+    pub(crate) fn finish_edits(&mut self, cx: &mut Context<Self>) {
+        self.finish_email(cx);
         let Some(page) = self.person_page() else {
             return;
         };
-        if page
-            .new_email
-            .as_ref()
-            .is_some_and(|row| row.input.entity_id() == input)
-        {
-            let mut row = page.new_email.take().unwrap();
-            let email = row.input.read(cx).buffer.text.trim().to_owned();
-            if !email.is_empty() {
+        let inputs = page
+            .entries
+            .iter()
+            .flat_map(|list| list.rows.iter().chain(&list.draft))
+            .map(|row| row.input.entity_id())
+            .collect::<Vec<_>>();
+        for input in inputs {
+            self.commit_entry(input, cx);
+        }
+    }
+
+    fn typing_a_duplicate(&mut self, input: EntityId, window: &Window, cx: &Context<Self>) -> bool {
+        let Some(page) = self.person_page() else {
+            return false;
+        };
+        let primary = |channel: Channel| {
+            page.fields
+                .iter()
+                .find(|(field, _)| *field == channel.field())
+                .map(|(_, input)| input.read(cx).buffer.text.as_str())
+        };
+        page.entries.iter().any(|list| {
+            let row = list
+                .rows
+                .iter()
+                .chain(&list.draft)
+                .find(|row| row.input.entity_id() == input);
+            row.is_some_and(|row| {
+                let typed = row.input.read(cx).buffer.text.as_str();
+                !typed.trim().is_empty()
+                    && row.input.focus_handle(cx).is_focused(window)
+                    && list
+                        .rows
+                        .iter()
+                        .filter(|other| other.input != row.input)
+                        .map(|other| other.committed.as_ref())
+                        .chain(primary(list.channel))
+                        .any(|other| same_value(other, typed))
+            })
+        })
+    }
+
+    fn finish_email(&mut self, cx: &mut Context<Self>) {
+        let Some(page) = self.person_page() else {
+            return;
+        };
+        if !std::mem::take(&mut page.email_typed) {
+            return;
+        }
+        let id = page.id.to_string();
+        let Some((_, input)) = page.fields.iter().find(|(field, _)| *field == Field::Email) else {
+            return;
+        };
+        let value = input.read(cx).buffer.text.clone();
+        let rows = page.list(Channel::Email).record.clone();
+        self.write(Write::FinishEmail { id, value, rows }, cx);
+    }
+
+    fn commit_entry(&mut self, input: EntityId, cx: &mut Context<Self>) {
+        let Some(page) = self.person_page() else {
+            return;
+        };
+        let contact = page.id.clone();
+        let Some(list) = page.list_with(input) else {
+            return;
+        };
+        if let Some(mut row) = list.draft.take_if(|row| row.input.entity_id() == input) {
+            let value = row.input.read(cx).buffer.text.trim().to_owned();
+            if !value.is_empty() {
                 row.input
-                    .update(cx, |input, cx| input.set_text(email.clone(), cx));
-                let write = Self::save_email(page, &mut row, email);
-                page.emails.push(row);
+                    .update(cx, |input, cx| input.set_text(value.clone(), cx));
+                let write = list.save(&contact, &mut row, value);
+                list.rows.push(row);
                 self.write(write, cx);
             }
             cx.notify();
             return;
         }
-        let Some(index) = page
-            .emails
+        let Some(index) = list
+            .rows
             .iter()
             .position(|row| row.input.entity_id() == input)
         else {
             return;
         };
-        let email = page.emails[index]
-            .input
-            .read(cx)
-            .buffer
-            .text
-            .trim()
-            .to_owned();
-        if page.emails[index]
+        let row = &list.rows[index];
+        let value = row.input.read(cx).buffer.text.trim().to_owned();
+        if row
             .refused
             .as_ref()
-            .is_some_and(|refused| *refused == email)
+            .is_some_and(|refused| *refused == value)
         {
             return;
         }
-        if page.emails[index].committed == email {
-            if email.is_empty() {
-                page.emails.remove(index);
+        if row.committed == value {
+            if value.is_empty() {
+                list.rows.remove(index);
                 cx.notify();
             }
             return;
         }
-        let mut row = page.emails.remove(index);
-        let write = Self::save_email(page, &mut row, email.clone());
-        if !email.is_empty() {
-            row.input.update(cx, |input, cx| input.set_text(email, cx));
-            page.emails.insert(index, row);
+        let mut row = list.rows.remove(index);
+        let write = list.save(&contact, &mut row, value.clone());
+        if !value.is_empty() {
+            row.input.update(cx, |input, cx| input.set_text(value, cx));
+            list.rows.insert(index, row);
         }
         self.write(write, cx);
         cx.notify();
     }
 
-    fn remove_email(&mut self, input: EntityId, cx: &mut Context<Self>) {
+    fn remove_entry(&mut self, input: EntityId, cx: &mut Context<Self>) {
         let Some(page) = self.person_page() else {
             return;
         };
-        let Some(index) = page
-            .emails
+        let contact = page.id.clone();
+        let Some(list) = page.list_with(input) else {
+            return;
+        };
+        let Some(index) = list
+            .rows
             .iter()
             .position(|row| row.input.entity_id() == input)
         else {
             return;
         };
-        let mut row = page.emails.remove(index);
-        let write = Self::save_email(page, &mut row, String::new());
+        let mut row = list.rows.remove(index);
+        let write = list.save(&contact, &mut row, String::new());
         self.write(write, cx);
         cx.notify();
     }
 
-    fn save_email(page: &mut PersonPage, row: &mut EmailRow, email: String) -> Write {
-        row.committed = email.clone().into();
-        row.refused = None;
-        row.saving += 1;
-        Write::AdditionalEmail {
-            id: page.id.to_string(),
-            row: row.input.entity_id().as_u64(),
-            email,
-            wanted: page
-                .emails
-                .iter()
-                .map(|row| row.committed.to_string())
-                .collect(),
-            rows: page.email_rows.clone(),
-        }
-    }
-
-    pub(super) fn email_answered(
+    pub(super) fn entry_answered(
         &mut self,
         id: &str,
-        row: u64,
-        rows: &Mutex<EmailRows>,
+        channel: Channel,
+        row: Option<u64>,
+        rows: &Mutex<EntryRows>,
         refused: bool,
     ) {
         let mut rows = rows.lock().unwrap();
@@ -360,37 +539,143 @@ impl Contacts {
             .iter_mut()
             .find(|human| human.id == id)
         {
-            let emails = human
-                .additional_emails
-                .iter()
-                .map(ToString::to_string)
-                .collect();
-            human.additional_emails = rows
-                .show_saved(&human.email, emails)
-                .into_iter()
-                .map(Into::into)
-                .collect();
+            let entries = rows.show_saved(Entries {
+                primary: human.primary(channel).to_string(),
+                additional: human
+                    .additional(channel)
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect(),
+                labels: human.labels(channel).clone(),
+            });
+            human.set_additional(
+                channel,
+                entries.additional.into_iter().map(Into::into).collect(),
+                entries.labels,
+            );
         }
-        if let Some(page) = self.person_page()
-            && let Some(email) = page
-                .emails
+        if let Some(row) = row
+            && let Some(page) = self.person_page()
+            && let Some(list) = page.list_with(row.into())
+            && let Some(entry) = list
+                .rows
                 .iter_mut()
-                .find(|email| email.input.entity_id().as_u64() == row)
+                .find(|entry| entry.input.entity_id().as_u64() == row)
         {
-            email.saving -= 1;
-            if refused && email.saving == 0 {
-                email.refused = Some(std::mem::take(&mut email.committed));
+            entry.saving -= 1;
+            if refused && entry.saving == 0 {
+                entry.refused = Some(std::mem::take(&mut entry.committed));
                 rows.forget(row);
             }
         }
     }
 
-    fn add_email(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let row = email_row(SharedString::default(), window, cx);
+    fn add_entry(&mut self, channel: Channel, window: &mut Window, cx: &mut Context<Self>) {
+        let row = entry_row(channel, SharedString::default(), window, cx);
         focus_input(&row.input, window, cx);
         if let Some(page) = self.person_page() {
-            page.new_email = Some(row);
+            page.entries[channel as usize].draft = Some(row);
         }
+        cx.notify();
+    }
+
+    fn open_labels(
+        &mut self,
+        channel: Channel,
+        target: LabelTarget,
+        label: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let highlighted = channel
+            .labels()
+            .iter()
+            .position(|known| Some(*known) == label)
+            .map_or(0, |index| index + 1);
+        if let Some(page) = self.person_page() {
+            let primary = page
+                .fields
+                .iter()
+                .find(|(field, _)| *field == channel.field())
+                .map(|(_, input)| input.read(cx).buffer.text.clone().into())
+                .unwrap_or_default();
+            page.label_menu = Some(LabelMenu {
+                channel,
+                primary,
+                target,
+                highlighted,
+            });
+        }
+        cx.notify();
+    }
+
+    fn close_labels(&mut self) {
+        if let Some(page) = self.person_page() {
+            page.label_menu = None;
+        }
+    }
+
+    fn choose_label(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(page) = self.person_page() else {
+            return;
+        };
+        let Some(menu) = page.label_menu.take() else {
+            return;
+        };
+        cx.notify();
+        let id = page.id.to_string();
+        let list = &mut page.entries[menu.channel as usize];
+        let (shown, row) = match menu.target {
+            LabelTarget::Primary => (&mut list.label, None),
+            LabelTarget::Row(input) => {
+                let Some(row) = list
+                    .rows
+                    .iter_mut()
+                    .find(|row| row.input.entity_id() == input && !row.committed.is_empty())
+                else {
+                    return;
+                };
+                (&mut row.label, Some(input.as_u64()))
+            }
+        };
+        let label = index
+            .checked_sub(1)
+            .and_then(|index| menu.channel.labels().get(index))
+            .copied();
+        if shown.as_deref() == label {
+            return;
+        }
+        *shown = label.map(Into::into);
+        let write = Write::EntryLabel {
+            id,
+            channel: menu.channel,
+            primary: menu.primary.to_string(),
+            row,
+            label: label.map(str::to_owned),
+            rows: list.record.clone(),
+        };
+        self.write(write, cx);
+    }
+
+    fn label_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(menu) = self.person_page().and_then(|page| page.label_menu.as_mut()) else {
+            return;
+        };
+        let options = (0..=menu.channel.labels().len()).collect::<Vec<_>>();
+        match event.keystroke.key.as_str() {
+            "tab" => self.close_labels(),
+            _ if event.keystroke.modifiers.modified() => return,
+            key @ ("up" | "down") => {
+                menu.highlighted =
+                    step_menu(Some(menu.highlighted), &options, key == "down").unwrap_or_default();
+            }
+            "enter" | "space" if event.is_held => {}
+            "enter" | "space" => {
+                let highlighted = menu.highlighted;
+                self.choose_label(highlighted, cx);
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
         cx.notify();
     }
 
@@ -606,7 +891,7 @@ impl Contacts {
                     .when(!duplicates.is_empty(), |view| {
                         view.child(self.duplicates(&duplicates, colors, cx))
                     })
-                    .child(self.fields(colors, cx))
+                    .child(self.fields(colors, window, cx))
                     .when(!notes.is_empty(), |view| {
                         view.child(summary(&human.summary, colors, cx))
                     })
@@ -616,7 +901,12 @@ impl Contacts {
             .into_any_element()
     }
 
-    fn fields(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn fields(
+        &self,
+        colors: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let Page::Person(page) = &self.page else {
             return div();
         };
@@ -629,73 +919,54 @@ impl Contacts {
         };
         let locale = crate::i18n::current_locale(cx);
         let single = |field: Field, label: &'static str| {
-            field_row(Some(crate::i18n::t_static(locale, label)), colors)
-                .child(input_box(input(field)))
+            field_row(
+                field_label(crate::i18n::t_static(locale, label), colors),
+                colors,
+            )
+            .child(input_box(input(field)))
         };
         let human = self.data.human(&page.id).cloned().unwrap_or_default();
-        let remove_email = crate::i18n::t_resolved("Remove email", cx);
-        let add_email = crate::i18n::t_resolved("Add email", cx);
+        let company = self.company(&human, colors, cx).into_any_element();
         div()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                let picking = this.person_page().is_some_and(|page| page.picker.is_some());
+                if event.keystroke.key != "tab"
+                    || modifiers.control
+                    || modifiers.alt
+                    || modifiers.platform
+                    || event.prefer_character_input
+                    || picking
+                {
+                    return;
+                }
+                if modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                cx.stop_propagation();
+            }))
             .child(single(Field::Name, "Name"))
             .child(single(Field::JobTitle, "Job Title"))
             .child(
-                field_row(Some(crate::i18n::t("Company", cx)), colors)
-                    .child(self.company(&human, colors, cx)),
+                field_row(field_label(crate::i18n::t("Company", cx), colors), colors)
+                    .child(company),
             )
-            .child(single(Field::Email, "Email"))
-            .children(page.emails.iter().map(|row| {
-                let input = row.input.entity_id();
-                field_row(None, colors).child(
-                    div()
-                        .flex_1()
-                        .min_w(FIELD_MIN_WIDTH)
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child(input_box(row.input.clone()).min_w_0())
-                        .child(
-                            icon_button(
-                                SharedString::from(format!("remove-email-{input}")),
-                                "chat/XIcon.svg",
-                                14.,
-                                colors,
-                            )
-                            .a11y_button(remove_email.text)
-                            .a11y_language(remove_email.locale)
-                            .size(px(24.))
-                            .on_click(cx.listener(
-                                move |this, event: &gpui::ClickEvent, _, cx| {
-                                    if event.click_count() == 1 {
-                                        this.remove_email(input, cx);
-                                    }
-                                },
-                            )),
-                        ),
-                )
-            }))
-            .child(match &page.new_email {
-                Some(row) => field_row(None, colors).child(input_box(row.input.clone())),
-                None => field_row(None, colors).child(
-                    div().flex_auto().min_w(FIELD_MIN_WIDTH).flex().child(
-                        Button::new("add-email", ButtonVariant::Muted, &colors)
-                            .debug_selector(|| "add-email".into())
-                            .a11y_button(add_email.text)
-                            .a11y_language(add_email.locale)
-                            .ml(px(-12.))
-                            .h_auto()
-                            .min_h(BUTTON_HEIGHT)
-                            .min_w_0()
-                            .flex_shrink_1()
-                            .py_1()
-                            .whitespace_normal()
-                            .child(div().min_w_0().child(wrapped_text(add_email.text)))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.add_email(window, cx)),
-                            ),
-                    ),
-                ),
-            })
-            .child(single(Field::Phone, "Phone"))
+            .child(self.entries(
+                page.list(Channel::Email),
+                input(Field::Email),
+                colors,
+                window,
+                cx,
+            ))
+            .child(self.entries(
+                page.list(Channel::Phone),
+                input(Field::Phone),
+                colors,
+                window,
+                cx,
+            ))
             .child(single(Field::LinkedIn, "LinkedIn"))
             .child(
                 div()
@@ -705,14 +976,7 @@ impl Contacts {
                     .border_color(colors.border)
                     .px_4()
                     .py_3()
-                    .child(
-                        text_sm(div())
-                            .w(px(112.))
-                            .flex_shrink_0()
-                            .pt_2()
-                            .text_color(colors.muted_foreground)
-                            .child(crate::i18n::t("Notes", cx)),
-                    )
+                    .child(field_label(crate::i18n::t("Notes", cx), colors).pt_2())
                     .child(
                         text_sm(div())
                             .flex_1()
@@ -722,6 +986,255 @@ impl Contacts {
                             .child(input(Field::Memo)),
                     ),
             )
+    }
+
+    fn entries(
+        &self,
+        list: &EntryList,
+        primary: Entity<TextInput>,
+        colors: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let channel = list.channel;
+        let (add_id, add, remove) = match channel {
+            Channel::Email => (
+                "add-email",
+                crate::i18n::t_resolved("Add email", cx),
+                crate::i18n::t_resolved("Remove email", cx),
+            ),
+            Channel::Phone => (
+                "add-phone",
+                crate::i18n::t_resolved("Add phone", cx),
+                crate::i18n::t_resolved("Remove phone", cx),
+            ),
+        };
+        let primary = field_row(
+            self.label_select(
+                channel,
+                LabelTarget::Primary,
+                list.label.as_ref(),
+                colors,
+                window,
+                cx,
+            ),
+            colors,
+        )
+        .child(input_box(primary));
+        let rows = list
+            .rows
+            .iter()
+            .map(|row| {
+                let input = row.input.entity_id();
+                let label = if row.committed.is_empty() {
+                    field_label(label_text(channel, row.label.as_ref(), cx).0, colors)
+                        .into_any_element()
+                } else {
+                    self.label_select(
+                        channel,
+                        LabelTarget::Row(input),
+                        row.label.as_ref(),
+                        colors,
+                        window,
+                        cx,
+                    )
+                };
+                field_row(label, colors).child(
+                    div()
+                        .flex_1()
+                        .min_w(FIELD_MIN_WIDTH)
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(input_box(row.input.clone()).min_w_0())
+                        .child(
+                            icon_button(
+                                SharedString::from(format!("remove-entry-{input}")),
+                                "chat/XIcon.svg",
+                                14.,
+                                colors,
+                            )
+                            .a11y_button(remove.text)
+                            .a11y_language(remove.locale)
+                            .size(px(24.))
+                            .tab_index(0)
+                            .focus_visible(move |style| style.bg(colors.accent))
+                            .on_click(cx.listener(
+                                move |this, event: &gpui::ClickEvent, _, cx| {
+                                    if event.click_count() == 1 {
+                                        this.remove_entry(input, cx);
+                                    }
+                                },
+                            )),
+                        ),
+                )
+            })
+            .collect::<Vec<_>>();
+        div()
+            .child(primary)
+            .children(rows)
+            .child(match &list.draft {
+                Some(row) => field_row(field_label(channel.name(cx).text, colors), colors)
+                    .child(input_box(row.input.clone())),
+                None => field_row(field_label("", colors), colors).child(
+                    div().flex_auto().min_w(FIELD_MIN_WIDTH).flex().child(
+                        Button::new(add_id, ButtonVariant::Muted, &colors)
+                            .debug_selector(move || add_id.into())
+                            .a11y_button(add.text)
+                            .a11y_language(add.locale)
+                            .tab_index(0)
+                            .ml(px(-12.))
+                            .h_auto()
+                            .min_h(BUTTON_HEIGHT)
+                            .min_w_0()
+                            .flex_shrink_1()
+                            .py_1()
+                            .whitespace_normal()
+                            .child(div().min_w_0().child(wrapped_text(add.text)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.add_entry(channel, window, cx)
+                            })),
+                    ),
+                ),
+            })
+    }
+
+    fn label_select(
+        &self,
+        channel: Channel,
+        target: LabelTarget,
+        label: Option<&SharedString>,
+        colors: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = match (target, channel) {
+            (LabelTarget::Primary, Channel::Email) => SharedString::from("email-label"),
+            (LabelTarget::Primary, Channel::Phone) => "phone-label".into(),
+            (LabelTarget::Row(input), _) => format!("entry-label-{input}").into(),
+        };
+        let menu_id = SharedString::from(format!("{id}-menu"));
+        let highlighted = self
+            .person_page_ref()
+            .and_then(|page| page.label_menu.as_ref())
+            .filter(|menu| menu.channel == channel && menu.target == target)
+            .map(|menu| menu.highlighted);
+        let connection = highlighted.map(|_| controls::connection(menu_id.clone(), window, cx));
+        let focus = window
+            .use_keyed_state(SharedString::from(format!("{id}-focus")), cx, |_, cx| {
+                cx.focus_handle().tab_index(0).tab_stop(true)
+            })
+            .read(cx)
+            .clone();
+        let name = channel.name(cx);
+        let (text, locale) = label_text(channel, label, cx);
+        let current = label.cloned();
+        let trigger = text_sm(div())
+            .id(id.clone())
+            .debug_selector(move || id.to_string())
+            .role(gpui::Role::ComboBox)
+            .aria_label(name.text)
+            .when(label.is_some(), |trigger| trigger.aria_value(text.clone()))
+            .aria_expanded(connection.is_some())
+            .a11y_language(locale)
+            .track_focus(&focus)
+            .w_full()
+            .min_h(px(32.))
+            .pl_3()
+            .pr(px(6.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(2.))
+            .rounded(radius::WRAPPING_FIELD)
+            .text_color(colors.muted_foreground)
+            .cursor_pointer()
+            .hover(move |style| style.bg(colors.accent))
+            .focus_visible(move |style| style.bg(colors.accent))
+            .when(connection.is_some(), |trigger| trigger.opacity(0.))
+            .child(div().min_w_0().child(wrapped_text(text.clone())))
+            .child(controls::icon(
+                "ArrowDown01Icon.svg",
+                14.,
+                colors.muted_foreground,
+            ))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                focus.focus(window, cx);
+                this.open_labels(channel, target, current.as_deref(), cx);
+            }));
+        let menu = connection.map(|connection| {
+            let options = std::iter::once((None, name)).chain(
+                channel
+                    .labels()
+                    .iter()
+                    .filter_map(|known| Some((Some(*known), label_name(known, cx)?))),
+            );
+            controls::connected_panel(
+                connection,
+                label.map(|_| text),
+                name.text,
+                &colors,
+                cx.listener(|this, _, _, cx| {
+                    this.close_labels();
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .w_auto()
+            .child(
+                div()
+                    .id("entry-label-options")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .children(options.enumerate().map(|(index, (known, option))| {
+                        controls::select_item(
+                            ("entry-label-option", index),
+                            option.text.into(),
+                            known == label.map(AsRef::as_ref),
+                            &colors,
+                        )
+                        .a11y_language(option.locale)
+                        .whitespace_nowrap()
+                        .when(highlighted == Some(index), |item| {
+                            item.bg(colors.accent).aria_active_descendant()
+                        })
+                        .child(option.text)
+                        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                            if *hovered
+                                && let Some(menu) =
+                                    this.person_page().and_then(|page| page.label_menu.as_mut())
+                            {
+                                menu.highlighted = index;
+                                cx.notify();
+                            }
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| this.choose_label(index, cx)))
+                    })),
+            )
+        });
+        div()
+            .relative()
+            .flex_shrink_0()
+            .w(LABEL_WIDTH + px(8.))
+            .ml(px(-12.))
+            .mr_1()
+            .my(px(-2.))
+            .on_key_down(cx.listener(|this, event, _, cx| this.label_key(event, cx)))
+            .child(trigger)
+            .child(controls::placed_dropdown(
+                menu_id,
+                menu,
+                controls::Placement::Over {
+                    above: connection.is_some_and(|connection| connection.above),
+                },
+                None,
+                Self::close_labels,
+                window,
+                cx,
+            ))
+            .into_any_element()
     }
 
     fn company(&self, human: &Human, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -749,7 +1262,9 @@ impl Contacts {
             .flex()
             .items_center()
             .cursor_pointer()
+            .tab_index(0)
             .hover(move |style| style.bg(colors.accent))
+            .focus_visible(move |style| style.bg(colors.accent))
             .on_click(cx.listener(|this, event, window, cx| {
                 if this
                     .person_page()
@@ -1695,7 +2210,32 @@ text_sm(div())
     }
 }
 
-fn field_row(label: Option<&'static str>, colors: Theme) -> gpui::Div {
+fn label_text(
+    channel: Channel,
+    label: Option<&SharedString>,
+    cx: &gpui::App,
+) -> (SharedString, &'static str) {
+    match label {
+        None => {
+            let name = channel.name(cx);
+            (name.text.into(), name.locale)
+        }
+        Some(label) => match label_name(label, cx) {
+            Some(name) => (name.text.into(), name.locale),
+            None => (label.clone(), crate::i18n::current_locale(cx)),
+        },
+    }
+}
+
+fn field_label(label: impl IntoElement, colors: Theme) -> gpui::Div {
+    text_sm(div())
+        .w(LABEL_WIDTH)
+        .flex_shrink_0()
+        .text_color(colors.muted_foreground)
+        .child(label)
+}
+
+fn field_row(label: impl IntoElement, colors: Theme) -> gpui::Div {
     div()
         .flex()
         .flex_wrap()
@@ -1704,13 +2244,7 @@ fn field_row(label: Option<&'static str>, colors: Theme) -> gpui::Div {
         .border_color(colors.border)
         .px_4()
         .py_3()
-        .child(
-            text_sm(div())
-                .w(px(112.))
-                .flex_shrink_0()
-                .text_color(colors.muted_foreground)
-                .children(label),
-        )
+        .child(label)
 }
 
 fn input_box(input: Entity<TextInput>) -> gpui::Div {

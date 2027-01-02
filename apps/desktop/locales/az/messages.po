@@ -503,6 +503,10 @@ msgstr "Cihaz əlavə edin"
 msgid "Add email"
 msgstr "E-poçt əlavə edin"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Telefon əlavə edin"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Fayl əlavə edin"
@@ -3993,6 +3997,22 @@ msgstr "telefon"
 msgid "Phone"
 msgstr "Telefon"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "İş"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Şəxsi"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Mobil"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Ev"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Kamera kimi Anarlog Camera-nı seçin. Anarlog onu {app} tətbiqində dəyişə bilmədi."
@@ -4403,6 +4423,10 @@ msgstr "Avtomatlaşdırmanı çıxarın"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "E-poçtu çıxarın"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Telefonu çıxarın"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

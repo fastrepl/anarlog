@@ -371,6 +371,10 @@ msgstr "Apparat derbäisetzen"
 msgid "Add email"
 msgstr "E-Mail derbäisetzen"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Telefonsnummer derbäisetzen"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Fichier derbäisetzen"
@@ -3758,6 +3762,22 @@ msgstr "Telefon"
 msgid "Phone"
 msgstr "Telefon"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Aarbecht"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Privat"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Handy"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Doheem"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Wielt Anarlog Camera als Är Kamera. Anarlog konnt se an {app} net ëmschalten."
@@ -4144,6 +4164,10 @@ msgstr "Automatiséierung ewechhuelen"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "E-Mail ewechhuelen"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Telefonsnummer ewechhuelen"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

@@ -9164,7 +9164,7 @@ fn leaving_a_page_right_after_escape_does_not_block_the_next_escape() {
 #[test]
 fn escape_closes_a_dropdown_before_leaving_contacts_or_automations() {
     let app = Harness::start();
-    resize(&app, 910., 1000.);
+    resize(&app, 910., 1100.);
     let contacts = (Route::Contacts, "Maya Chen");
     let automations = (Route::Automations, "Post standup recaps");
     for ((route, row), role, trigger) in [
@@ -15827,6 +15827,466 @@ fn changing_a_contact_email_keeps_the_others_while_an_earlier_change_saves() {
 }
 
 #[test]
+fn a_labelled_phone_number_added_by_keyboard_survives_edits_and_reopening() {
+    let app = Harness::start();
+    app.open(Route::Human("h-maya".into()));
+    let phones = |tree: &crate::tree::Tree| {
+        let named = |role| {
+            tree.root()
+                .items(role)
+                .into_iter()
+                .filter(|item| item.label() == "Phone")
+                .map(|item| (item.id, item.value().unwrap_or_default().to_owned()))
+                .collect::<Vec<_>>()
+        };
+        (named(Role::ComboBox), named(Role::TextInput))
+    };
+    let shows = |expected: &[(&str, &str)]| {
+        app.until(&format!("{expected:?}"), |tree| {
+            let (labels, numbers) = phones(tree);
+            let shown = labels.iter().zip(&numbers);
+            (labels.len() == numbers.len()
+                && shown
+                    .map(|((_, label), (_, number))| (label.as_str(), number.as_str()))
+                    .eq(expected.iter().copied()))
+            .then_some((labels, numbers))
+        })
+    };
+    let choose = |select, steps: usize, option: &str| {
+        app.focus(select);
+        app.key_press("enter");
+        app.key_press("escape");
+        let tree = app.tree();
+        assert!(tree.root().items(Role::ListBoxOption).is_empty());
+        assert_eq!(tree.focused().id, select);
+        app.key_press("enter");
+        for _ in 0..steps {
+            app.key_press("down");
+        }
+        let tree = app.tree();
+        let options = tree.root().items(Role::ListBoxOption);
+        assert!(options.iter().any(|item| item.label() == option));
+        assert!(options.is_sorted_by_key(|item| item.raw().bounds().unwrap().y0));
+        app.key_press("enter");
+        assert!(app.tree().root().items(Role::ListBoxOption).is_empty());
+    };
+
+    app.press(app.tree().find(Role::Button, "Add phone").id);
+    app.keys(&["0", "2", "-", "3", "1", "2"]);
+    app.key_press("enter");
+    let (labels, _) = shows(&[("", "+1 (206) 555-0142"), ("", "02-312")]);
+    choose(labels[0].0, 1, "Mobile");
+    choose(labels[1].0, 2, "Work");
+    let (_, numbers) = shows(&[("Mobile", "+1 (206) 555-0142"), ("Work", "02-312")]);
+
+    app.focus(numbers[0].0);
+    app.key_press("end");
+    app.keys(&["9"]);
+    app.key_press("tab");
+    app.key_press("tab");
+    app.key_press("end");
+    app.keys(&["7"]);
+    app.key_press("enter");
+    let edited = [("Mobile", "+1 (206) 555-01429"), ("Work", "02-3127")];
+    shows(&edited);
+
+    app.open(Route::Templates);
+    app.open(Route::Human("h-maya".into()));
+    let (labels, _) = shows(&edited);
+    choose(labels[1].0, 2, "Phone");
+    app.open(Route::Templates);
+    app.open(Route::Human("h-maya".into()));
+    shows(&[("Mobile", "+1 (206) 555-01429"), ("", "02-3127")]);
+}
+
+#[test]
+fn typing_past_an_extra_email_leaves_it_and_its_label_alone() {
+    let app = Harness::start();
+    folder_rows(
+        &app,
+        r#"UPDATE humans SET email = '', metadata_json = '{"additionalEmails":["sam@x.co","z@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}' WHERE id = 'h-maya'"#,
+    );
+    app.open(Route::Human("h-maya".into()));
+    let stored = || {
+        let row = &folder_rows(
+            &app,
+            "SELECT email, metadata_json FROM humans WHERE id = 'h-maya'",
+        )[0];
+        (row["email"].clone(), row["metadata_json"].clone())
+    };
+    let tree = app.tree();
+    let inputs = tree.root().items(Role::TextInput);
+    let email = inputs
+        .iter()
+        .find(|input| input.label() == "Email")
+        .unwrap();
+    app.focus(email.id);
+    app.keys(&["s", "a", "m", "@", "x", ".", "c", "o", "m"]);
+    app.key_press("tab");
+    assert_eq!(
+        stored(),
+        (
+            "sam@x.com".into(),
+            r#"{"additionalEmails":["sam@x.co","z@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}"#.into()
+        )
+    );
+
+    app.focus(email.id);
+    app.key_press("end");
+    app.key_press("backspace");
+    app.key_press("tab");
+    assert_eq!(
+        stored(),
+        (
+            "sam@x.co".into(),
+            r#"{"additionalEmails":["z@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}"#
+                .into()
+        )
+    );
+}
+
+#[test]
+fn leaving_a_typed_email_keeps_a_main_address_changed_elsewhere() {
+    let app = Harness::start();
+    folder_rows(
+        &app,
+        r#"UPDATE humans SET email = 'sam@x.c', metadata_json = '{"additionalEmails":["sam@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}' WHERE id = 'h-maya'"#,
+    );
+    app.open(Route::Human("h-maya".into()));
+    let tree = app.tree();
+    let inputs = tree.root().items(Role::TextInput);
+    let email = inputs
+        .iter()
+        .find(|input| input.label() == "Email")
+        .unwrap();
+    app.focus(email.id);
+    app.key_press("end");
+    app.keys(&["o"]);
+    app.settle();
+    folder_rows(
+        &app,
+        "UPDATE humans SET email = 'other@x.co' WHERE id = 'h-maya'",
+    );
+    app.key_press("tab");
+    let stored = &folder_rows(
+        &app,
+        "SELECT email, metadata_json FROM humans WHERE id = 'h-maya'",
+    )[0];
+    assert_eq!(stored["email"], "other@x.co");
+    assert_eq!(
+        stored["metadata_json"],
+        r#"{"additionalEmails":["sam@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}"#
+    );
+}
+
+fn leave_a_note_unsaved(app: &Harness) {
+    run_sql(
+        app,
+        "CREATE TRIGGER fail_text BEFORE UPDATE ON session_documents
+         BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+    );
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["h", "i"]);
+}
+
+fn quit(app: &Harness) {
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| root.request_quit(cx))
+            .unwrap()
+    })
+}
+
+fn refuse_to_quit(app: &Harness) {
+    quit(app);
+    app.platform.deactivate(app.window.into());
+    app.until("the refused quit", |tree| {
+        tree.root()
+            .items(Role::Alert)
+            .iter()
+            .any(|alert| alert.label().starts_with("Quit paused: "))
+            .then_some(())
+    });
+}
+
+fn quit_and_read(app: &Harness, query: &'static str) -> (String, String) {
+    quit(app);
+    app.until("the app to quit", |_| app.platform.quit.get().then_some(()));
+    let library = app._profile.path().join("library.sqlite");
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}?mode=ro", library.display()))
+            .await
+            .unwrap();
+        sqlx::query_as(query).fetch_one(&pool).await.unwrap()
+    })
+}
+
+#[test]
+fn quitting_finishes_a_typed_email_only_once_the_app_closes() {
+    let app = Harness::start();
+    leave_a_note_unsaved(&app);
+    run_sql(
+        &app,
+        r#"UPDATE humans SET email = 'sam@x.c', metadata_json = '{"additionalEmails":["sam@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}' WHERE id = 'h-maya';"#,
+    );
+    app.open(Route::Human("h-maya".into()));
+    let tree = app.tree();
+    let inputs = tree.root().items(Role::TextInput);
+    let email = inputs
+        .iter()
+        .find(|input| input.label() == "Email")
+        .unwrap();
+    app.focus(email.id);
+    app.key_press("end");
+    app.keys(&["o"]);
+
+    refuse_to_quit(&app);
+    let stored = &folder_rows(
+        &app,
+        "SELECT email, metadata_json FROM humans WHERE id = 'h-maya'",
+    )[0];
+    assert_eq!(stored["email"], "sam@x.co");
+    assert_eq!(
+        stored["metadata_json"],
+        r#"{"additionalEmails":["sam@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}"#
+    );
+
+    run_sql(&app, "DROP TRIGGER fail_text;");
+    let stored = quit_and_read(
+        &app,
+        "SELECT email, metadata_json FROM humans WHERE id = 'h-maya'",
+    );
+    assert_eq!(
+        stored,
+        (
+            "sam@x.co".into(),
+            r#"{"emailLabels":{"additional":{"sam@x.co":"work"}}}"#.into()
+        )
+    );
+}
+
+#[test]
+fn quitting_saves_the_extra_number_being_typed() {
+    for (stored, adding, saved) in [
+        (r#"["20","200"]"#, false, r#"["2007","200"]"#),
+        (r#"["200"]"#, true, r#"["200","2007"]"#),
+    ] {
+        let app = Harness::start();
+        leave_a_note_unsaved(&app);
+        let numbers = |stored: &str| -> &'static str {
+            format!(r#"UPDATE humans SET phone = '100', metadata_json = '{{"additionalPhones":{stored}}}' WHERE id = 'h-maya'"#).leak()
+        };
+        run_sql(&app, numbers(stored));
+        app.open(Route::Human("h-maya".into()));
+        if adding {
+            app.focus(app.tree().find(Role::Button, "Add phone").id);
+            app.key_press("enter");
+            app.keys(&["2", "0", "0"]);
+        } else {
+            let tree = app.tree();
+            let inputs = tree.root().items(Role::TextInput);
+            let number = inputs.iter().find(|input| input.value() == Some("20"));
+            app.focus(number.unwrap().id);
+            app.key_press("end");
+            app.keys(&["0"]);
+        }
+
+        refuse_to_quit(&app);
+        let query = "SELECT phone, json_extract(metadata_json, '$.additionalPhones') AS extra FROM humans WHERE id = 'h-maya'";
+        assert_eq!(folder_rows(&app, query)[0]["extra"], stored);
+        app.keys(&["7"]);
+        run_sql(&app, "DROP TRIGGER fail_text;");
+        assert_eq!(quit_and_read(&app, query), ("100".into(), saved.into()));
+    }
+}
+
+#[test]
+fn clearing_an_extra_number_with_no_main_one_is_saved_on_switching_windows() {
+    let app = Harness::start();
+    folder_rows(
+        &app,
+        r#"UPDATE humans SET phone = '', metadata_json = '{"additionalPhones":["200","300"]}' WHERE id = 'h-maya'"#,
+    );
+    app.open(Route::Human("h-maya".into()));
+    let tree = app.tree();
+    let inputs = tree.root().items(Role::TextInput);
+    let number = inputs.iter().find(|input| input.value() == Some("200"));
+    app.focus(number.unwrap().id);
+    app.set_value(number.unwrap().id, "");
+    app.platform.deactivate(app.window.into());
+    app.settle();
+    assert_eq!(
+        folder_rows(
+            &app,
+            "SELECT json_extract(metadata_json, '$.additionalPhones') AS extra FROM humans WHERE id = 'h-maya'"
+        )[0]["extra"],
+        r#"["300"]"#
+    );
+}
+
+#[test]
+fn text_being_typed_in_an_extra_row_outlives_our_save_removing_its_duplicate() {
+    const PHONES: &str = r#"UPDATE humans SET phone = '300', metadata_json = '{"additionalPhones":["200","300"],"phoneLabels":{"additional":{"200":"mobile","300":"home"}}}' WHERE id = 'h-maya'"#;
+    const EMAILS: &str = r#"UPDATE humans SET email = 'sam@x.c', metadata_json = '{"additionalEmails":["ann@x.co","sam@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}' WHERE id = 'h-maya'"#;
+    const LABELLED_ELSEWHERE: &str = r#"UPDATE humans SET metadata_json = '{"phoneLabels":{"primary":{"value":"300","label":"work"}}}' WHERE id = 'h-maya'"#;
+    const OTHER_MAIN: &str = r#"UPDATE humans SET phone = '100', metadata_json = '{"additionalPhones":["200","300"],"phoneLabels":{"additional":{"200":"mobile","300":"home"}}}' WHERE id = 'h-maya'"#;
+    for (channel, before, (edited, value), (typing, typed, key, finished), elsewhere, saved) in [
+        (
+            "Phone",
+            PHONES,
+            (1, "300"),
+            (2, "207", "0", "2007"),
+            "SELECT 1",
+            r#"{"phoneLabels":{"additional":{"2007":"home","300":"home"}},"additionalPhones":["2007"]}"#,
+        ),
+        (
+            "Phone",
+            OTHER_MAIN,
+            (2, "200"),
+            (1, "207", "0", "2007"),
+            "SELECT 1",
+            r#"{"additionalPhones":["200","2007"],"phoneLabels":{"additional":{"200":"home","2007":"mobile"}}}"#,
+        ),
+        (
+            "Email",
+            EMAILS,
+            (0, "sam@x.co"),
+            (2, "new@x.o", "c", "new@x.co"),
+            "SELECT 1",
+            r#"{"additionalEmails":["ann@x.co","new@x.co"],"emailLabels":{"additional":{"new@x.co":"work","sam@x.co":"work"}}}"#,
+        ),
+        (
+            "Phone",
+            PHONES,
+            (1, "300"),
+            (2, "207", "0", "2007"),
+            LABELLED_ELSEWHERE,
+            r#"{"phoneLabels":{"primary":{"value":"300","label":"work"}}}"#,
+        ),
+    ] {
+        let app = Harness::start();
+        folder_rows(&app, before);
+        app.open(Route::Human("h-maya".into()));
+        let tree = app.tree();
+        let inputs = tree
+            .root()
+            .items(Role::TextInput)
+            .into_iter()
+            .filter(|input| input.label() == channel)
+            .map(|input| input.id)
+            .collect::<Vec<_>>();
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let waiting = app.runtime.submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        });
+        app.focus(inputs[edited]);
+        app.set_value(inputs[edited], value);
+        app.focus(inputs[typing]);
+        app.set_value(inputs[typing], typed);
+        app.key_press("left");
+        release.send(()).unwrap();
+        futures::executor::block_on(waiting.unwrap().receive()).unwrap();
+        app.settle();
+        run_sql(&app, elsewhere);
+
+        app.keys(&[key]);
+        assert_eq!(app.tree().focused().id, inputs[typing]);
+        app.key_press("enter");
+        app.settle();
+        let stored = folder_rows(
+            &app,
+            "SELECT metadata_json FROM humans WHERE id = 'h-maya'",
+        )[0]["metadata_json"]
+            .clone();
+        let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        assert_eq!(json(stored.as_str().unwrap()), json(saved));
+        let tree = app.tree();
+        assert!(
+            tree.root()
+                .items(Role::TextInput)
+                .iter()
+                .any(|input| input.id == inputs[typing] && input.value() == Some(finished))
+        );
+    }
+}
+
+#[test]
+fn a_label_chosen_for_a_primary_email_replaced_elsewhere_is_refused() {
+    let app = Harness::start();
+    let named = |role| {
+        let tree = app.tree();
+        let items = tree.root().items(role);
+        let email = items.iter().find(|item| item.label() == "Email").unwrap();
+        (email.id, email.value().unwrap_or_default().to_owned())
+    };
+    let stored = || {
+        let row = &folder_rows(
+            &app,
+            "SELECT email, json_extract(metadata_json, '$.emailLabels.primary.value') AS labelled FROM humans WHERE id = 'h-maya'",
+        )[0];
+        (row["email"].clone(), row["labelled"].clone())
+    };
+    let shows = |email: &str| {
+        app.until(email, |tree| {
+            let inputs = tree.root().items(Role::TextInput);
+            inputs
+                .iter()
+                .any(|input| input.value() == Some(email))
+                .then_some(())
+        })
+    };
+    let choose_work = || {
+        app.key_press("down");
+        app.key_press("enter");
+    };
+    app.open(Route::Human("h-maya".into()));
+
+    app.focus(named(Role::ComboBox).0);
+    app.key_press("enter");
+    folder_rows(
+        &app,
+        "UPDATE humans SET email = 'open@x.example' WHERE id = 'h-maya'",
+    );
+    shows("open@x.example");
+    choose_work();
+    assert_eq!(stored(), ("open@x.example".into(), serde_json::Value::Null));
+
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let waiting = app.runtime.submit(move |services| async move {
+        let replaced = "UPDATE humans SET email = 'saving@x.example' WHERE id = 'h-maya'";
+        services
+            .executor
+            .execute(replaced.into(), vec![])
+            .await
+            .unwrap();
+        let _ = held.await;
+        Ok(())
+    });
+    app.focus(named(Role::ComboBox).0);
+    app.key_press("enter");
+    choose_work();
+    release.send(()).unwrap();
+    futures::executor::block_on(waiting.unwrap().receive()).unwrap();
+    shows("saving@x.example");
+    assert_eq!(
+        stored(),
+        ("saving@x.example".into(), serde_json::Value::Null)
+    );
+    assert_eq!(named(Role::ComboBox).1, "");
+
+    let input = named(Role::TextInput).0;
+    app.focus(input);
+    app.set_value(input, "mine@x.example");
+    app.focus(named(Role::ComboBox).0);
+    app.key_press("enter");
+    choose_work();
+    assert_eq!(stored(), ("mine@x.example".into(), "mine@x.example".into()));
+    assert_eq!(named(Role::ComboBox).1, "Work");
+}
+
+#[test]
 fn contact_emails_that_trade_places_while_saving_are_both_kept() {
     for (last, kept) in [
         ("c@x.example", r#"["c@x.example","a@x.example"]"#),
@@ -15914,6 +16374,96 @@ fn a_refused_contact_email_is_saved_again_only_when_asked() {
     app.focus(field("c@x.example"));
     app.key_press("enter");
     assert_eq!(stored(), r#"["new@x.example","b@x.example","c@x.example"]"#);
+}
+
+#[test]
+fn a_refused_extra_row_saved_again_shows_the_label_its_value_got_elsewhere() {
+    const PHONES: &str = r#"UPDATE humans SET phone = '300', metadata_json = '{"additionalPhones":["200","300"],"phoneLabels":{"additional":{"200":"mobile","300":"home"}}}' WHERE id = 'h-maya'"#;
+    const EMAILS: &str = r#"UPDATE humans SET email = 'ann@x.co', metadata_json = '{"additionalEmails":["bob@x.co","sam@x.co"],"emailLabels":{"additional":{"sam@x.co":"work"}}}' WHERE id = 'h-maya'"#;
+    for (channel, before, first, retyped, refusing, added, shown) in [
+        (
+            "Phone",
+            PHONES,
+            Some("300"),
+            "2007",
+            r#"UPDATE humans SET metadata_json = '{"phoneLabels":{"primary":{"value":"300","label":"work"}}}' WHERE id = 'h-maya'"#,
+            r#"UPDATE humans SET metadata_json = '{"additionalPhones":["2007"],"phoneLabels":{"additional":{"2007":"work"}}}' WHERE id = 'h-maya'"#,
+            [("300", ""), ("2007", "Work")],
+        ),
+        (
+            "Email",
+            EMAILS,
+            None,
+            "new@x.co",
+            r#"UPDATE humans SET email = 'sam@x.co', metadata_json = '{"additionalEmails":["bob@x.co"]}' WHERE id = 'h-maya'"#,
+            r#"UPDATE humans SET metadata_json = '{"additionalEmails":["new@x.co"]}' WHERE id = 'h-maya'"#,
+            [("sam@x.co", ""), ("new@x.co", "")],
+        ),
+    ] {
+        let app = Harness::start();
+        run_sql(&app, before);
+        app.open(Route::Human("h-maya".into()));
+        let rows = || {
+            let tree = app.tree();
+            let named = |role| {
+                tree.root()
+                    .items(role)
+                    .into_iter()
+                    .filter(|item| item.label() == channel)
+                    .map(|item| (item.id, item.value().unwrap_or_default().to_owned()))
+                    .collect::<Vec<_>>()
+            };
+            (named(Role::TextInput), named(Role::ComboBox))
+        };
+        let shows = || {
+            let (inputs, labels) = rows();
+            assert_eq!(inputs.len(), labels.len());
+            inputs
+                .into_iter()
+                .zip(labels)
+                .map(|((_, value), (_, label))| (value, label))
+                .collect::<Vec<_>>()
+        };
+        let (inputs, _) = rows();
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let waiting = app.runtime.submit(move |services| async move {
+            if first.is_none() {
+                sqlx::raw_sql(refusing)
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+            }
+            let _ = held.await;
+            Ok(())
+        });
+        if let Some(first) = first {
+            app.focus(inputs[1].0);
+            app.set_value(inputs[1].0, first);
+        }
+        app.focus(inputs[2].0);
+        app.set_value(inputs[2].0, retyped);
+        if first.is_none() {
+            app.key_press("enter");
+        }
+        release.send(()).unwrap();
+        futures::executor::block_on(waiting.unwrap().receive()).unwrap();
+        app.settle();
+        if first.is_some() {
+            run_sql(&app, refusing);
+            app.key_press("enter");
+            app.settle();
+        }
+        run_sql(&app, added);
+        app.focus(inputs[2].0);
+        app.key_press("enter");
+        app.settle();
+
+        let shown = shown.map(|(value, label)| (value.to_owned(), label.to_owned()));
+        assert_eq!(shows(), shown);
+        app.open(Route::Templates);
+        app.open(Route::Human("h-maya".into()));
+        assert_eq!(shows(), shown);
+    }
 }
 
 #[test]

@@ -563,6 +563,10 @@ msgstr "Dodaj każdą domenę e-mail używaną przez zespół, a następnie zwer
 msgid "Add email"
 msgstr "Dodaj adres e-mail"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Dodaj numer telefonu"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Dodaj plik"
@@ -7109,6 +7113,22 @@ msgstr "Wybierz dostawcę transkrypcji i AI w Ustawieniach, także takiego, któ
 msgid "Phone"
 msgstr "Telefon"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Praca"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Osobisty"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Komórkowy"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Dom"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Wybierz Anarlog Camera jako kamerę. Anarlog nie mógł jej przełączyć w aplikacji {app}."
@@ -7823,6 +7843,10 @@ msgstr "Usuń {domain}"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Usuń adres e-mail"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Usuń numer telefonu"
 
 #: src/product/providers.rs
 msgid "Remove key"

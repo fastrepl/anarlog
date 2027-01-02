@@ -33,29 +33,25 @@ const VALID_METADATA_SQL: &str =
 const VALID_HUMANS_METADATA_SQL: &str =
     "CASE WHEN json_valid(humans.metadata_json) THEN humans.metadata_json ELSE '{}' END";
 
-pub fn human_additional_emails_from_metadata(metadata_json: &str) -> Vec<String> {
-    serde_json::from_str::<serde_json::Value>(metadata_json)
-        .ok()
-        .and_then(|value| {
-            value.get("additionalEmails")?.as_array().map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| item.as_str().map(str::to_string))
-                    .collect()
-            })
-        })
-        .unwrap_or_default()
+fn metadata_changes_sql(changes: &[(&'static str, Option<String>)]) -> String {
+    changes.iter().fold(
+        VALID_METADATA_SQL.to_string(),
+        |metadata, (key, value)| match value {
+            None => format!("json_remove({metadata}, '$.{key}')"),
+            Some(_) => format!("json_set({metadata}, '$.{key}', json(?))"),
+        },
+    )
 }
 
-pub fn normalize_additional_emails(
-    primary_email: &str,
-    emails: impl IntoIterator<Item = String>,
+pub fn normalize_additional_values(
+    primary: &str,
+    values: impl IntoIterator<Item = String>,
 ) -> Vec<String> {
-    let primary = primary_email.trim().to_lowercase();
+    let primary = primary.trim().to_lowercase();
     let mut seen = std::collections::HashSet::new();
     let mut normalized = Vec::new();
-    for email in emails {
-        let trimmed = email.trim();
+    for value in values {
+        let trimmed = value.trim();
         let key = trimmed.to_lowercase();
         if key.is_empty() || key == primary || !seen.insert(key) {
             continue;
@@ -416,16 +412,11 @@ pub async fn update_merged_human(
     memo: &str,
     organization_id: &str,
     email: &str,
-    additional_emails_json: Option<&str>,
+    metadata: &[(&'static str, Option<String>)],
     now: &str,
     primary_id: &str,
 ) -> Result<u64, sqlx::Error> {
-    let metadata = match additional_emails_json {
-        None => format!("json_remove({VALID_METADATA_SQL}, '$.additionalEmails')"),
-        Some(_) => {
-            format!("json_set({VALID_METADATA_SQL}, '$.additionalEmails', json(?))")
-        }
-    };
+    let metadata_json = metadata_changes_sql(metadata);
     let sql = format!(
         "UPDATE humans
           SET
@@ -435,7 +426,7 @@ pub async fn update_merged_human(
             memo = ?,
             organization_id = ?,
             email = ?,
-            metadata_json = {metadata},
+            metadata_json = {metadata_json},
             updated_at = ?
           WHERE id = ? AND deleted_at IS NULL"
     );
@@ -446,34 +437,29 @@ pub async fn update_merged_human(
         .bind(memo)
         .bind(organization_id)
         .bind(email);
-    if let Some(json) = additional_emails_json {
+    for json in metadata.iter().filter_map(|(_, value)| value.as_deref()) {
         query = query.bind(json);
     }
     let result = query.bind(now).bind(primary_id).execute(&mut *conn).await?;
     Ok(result.rows_affected())
 }
 
-pub async fn update_human_additional_emails(
+pub async fn update_human_metadata(
     conn: &mut SqliteConnection,
-    additional_emails_json: Option<&str>,
+    metadata: &[(&'static str, Option<String>)],
     now: &str,
     human_id: &str,
 ) -> Result<u64, sqlx::Error> {
-    let set = match additional_emails_json {
-        None => format!("json_remove({VALID_METADATA_SQL}, '$.additionalEmails')"),
-        Some(_) => {
-            format!("json_set({VALID_METADATA_SQL}, '$.additionalEmails', json(?))")
-        }
-    };
+    let metadata_json = metadata_changes_sql(metadata);
     let sql = format!(
         "UPDATE humans
           SET
-            metadata_json = {set},
+            metadata_json = {metadata_json},
             updated_at = ?
           WHERE id = ? AND deleted_at IS NULL"
     );
     let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
-    if let Some(json) = additional_emails_json {
+    for json in metadata.iter().filter_map(|(_, value)| value.as_deref()) {
         query = query.bind(json);
     }
     let result = query.bind(now).bind(human_id).execute(&mut *conn).await?;

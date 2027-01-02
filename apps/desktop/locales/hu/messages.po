@@ -511,6 +511,10 @@ msgstr "Eszköz hozzáadása"
 msgid "Add email"
 msgstr "E-mail-cím hozzáadása"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Telefonszám hozzáadása"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Fájl hozzáadása"
@@ -4001,6 +4005,22 @@ msgstr "telefonszám"
 msgid "Phone"
 msgstr "Telefon"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Munkahelyi"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Személyes"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Mobil"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Otthoni"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Válassza kameraként az Anarlog Camerát. Az Anarlog nem tudta átváltani itt: {app}."
@@ -4411,6 +4431,10 @@ msgstr "Automatizálás eltávolítása"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "E-mail-cím eltávolítása"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Telefonszám eltávolítása"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

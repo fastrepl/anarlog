@@ -511,6 +511,10 @@ msgstr "Shto pajisje"
 msgid "Add email"
 msgstr "Shto email"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Shto telefon"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Shto skedar"
@@ -4001,6 +4005,22 @@ msgstr "telefoni"
 msgid "Phone"
 msgstr "Telefoni"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Puna"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Personal"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Celular"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Shtëpia"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Zgjidh Anarlog Camera si kamerën tënde. Anarlog nuk e ndërroi dot te {app}."
@@ -4411,6 +4431,10 @@ msgstr "Hiq automatizimin"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Hiq emailin"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Hiq telefonin"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

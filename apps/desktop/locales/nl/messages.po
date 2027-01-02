@@ -511,6 +511,10 @@ msgstr "Apparaat toevoegen"
 msgid "Add email"
 msgstr "E-mailadres toevoegen"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Telefoonnummer toevoegen"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Bestand toevoegen"
@@ -4025,6 +4029,22 @@ msgstr "telefoon"
 msgid "Phone"
 msgstr "Telefoon"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Werk"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Privé"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Mobiel"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Thuis"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Kies Anarlog Camera als je camera. Anarlog kon de camera in {app} niet wijzigen."
@@ -4387,6 +4407,10 @@ msgstr "Automatisering verwijderen"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "E-mailadres verwijderen"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Telefoonnummer verwijderen"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

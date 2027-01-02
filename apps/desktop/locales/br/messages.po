@@ -511,6 +511,10 @@ msgstr "Ouzhpennañ un trevnad"
 msgid "Add email"
 msgstr "Ouzhpennañ ur postel"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Ouzhpennañ ur pellgomz"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Ouzhpennañ ur restr"
@@ -4001,6 +4005,22 @@ msgstr "pellgomz"
 msgid "Phone"
 msgstr "Pellgomz"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Labour"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Personel"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Hezoug"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Er gêr"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Dibabit Anarlog Camera da gamera. N'en deus ket gallet Anarlog cheñch anezhi e {app}."
@@ -4411,6 +4431,10 @@ msgstr "Dilemel an aotomatekadur"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Dilemel ar postel"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Dilemel ar pellgomz"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

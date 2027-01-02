@@ -511,6 +511,10 @@ msgstr "Pievienot ierīci"
 msgid "Add email"
 msgstr "Pievienot e-pastu"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Pievienot tālruni"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Pievienot failu"
@@ -4001,6 +4005,22 @@ msgstr "tālrunis"
 msgid "Phone"
 msgstr "Tālrunis"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Darbs"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Personīgais"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Mobilais"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Mājas"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Atlasiet Anarlog Camera kā savu kameru. Anarlog nevarēja to pārslēgt lietotnē {app}."
@@ -4363,6 +4383,10 @@ msgstr "Noņemt automatizāciju"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Noņemt e-pastu"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Noņemt tālruni"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

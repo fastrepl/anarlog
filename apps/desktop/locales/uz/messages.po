@@ -511,6 +511,10 @@ msgstr "Qurilma qo'shish"
 msgid "Add email"
 msgstr "Email qo'shish"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Telefon qo'shish"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Fayl qo'shish"
@@ -4001,6 +4005,22 @@ msgstr "telefon"
 msgid "Phone"
 msgstr "Telefon"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Ish"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Shaxsiy"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Mobil"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Uy"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Kamera sifatida Anarlog Camera'ni tanlang. Anarlog uni {app} ilovasida almashtira olmadi."
@@ -4411,6 +4431,10 @@ msgstr "Avtomatlashtirishni olib tashlash"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Emailni olib tashlash"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Telefonni olib tashlash"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

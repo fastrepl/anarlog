@@ -513,6 +513,10 @@ msgstr "기기 추가"
 msgid "Add email"
 msgstr "이메일 추가"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "전화번호 추가"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "파일 추가"
@@ -4039,6 +4043,22 @@ msgstr "전화번호"
 msgid "Phone"
 msgstr "전화번호"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "직장"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "개인"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "휴대폰"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "집"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "카메라로 Anarlog Camera를 선택하세요. Anarlog가 {app}에서 카메라를 전환하지 못했어요."
@@ -4405,6 +4425,10 @@ msgstr "자동화 제거"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "이메일 제거"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "전화번호 제거"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

@@ -363,6 +363,10 @@ msgstr "Instrumentum addere"
 msgid "Add email"
 msgstr "Inscriptionem addere"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Numerum telephonicum addere"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Fasciculum addere"
@@ -3750,6 +3754,22 @@ msgstr "numerus telephonicus"
 msgid "Phone"
 msgstr "Numerus telephonicus"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Officium"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Privata"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Mobilis"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Domi"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Elige Anarlog Camera ut cameram tuam. Anarlog eam in {app} mutare non potuit."
@@ -4136,6 +4156,10 @@ msgstr "Automationem removere"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Inscriptionem electronicam removere"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Numerum telephonicum removere"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"

@@ -511,6 +511,10 @@ msgstr "Bæta við tæki"
 msgid "Add email"
 msgstr "Bæta við netfangi"
 
+#: src/workspace/contacts/person.rs
+msgid "Add phone"
+msgstr "Bæta við símanúmeri"
+
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr "Bæta við skrá"
@@ -4001,6 +4005,22 @@ msgstr "símanúmer"
 msgid "Phone"
 msgstr "Sími"
 
+#: src/workspace/contacts/data.rs
+msgid "Work"
+msgstr "Vinna"
+
+#: src/workspace/contacts/data.rs
+msgid "Personal label"
+msgstr "Persónulegt"
+
+#: src/workspace/contacts/data.rs
+msgid "Mobile"
+msgstr "Farsími"
+
+#: src/workspace/contacts/data.rs
+msgid "Home phone"
+msgstr "Heima"
+
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Veldu Anarlog Camera sem myndavél. Anarlog gat ekki skipt um myndavél í {app}."
@@ -4363,6 +4383,10 @@ msgstr "Fjarlægja sjálfvirka aðgerð"
 #: src/contacts/details.tsx
 msgid "Remove email"
 msgstr "Fjarlægja netfang"
+
+#: src/workspace/contacts/person.rs
+msgid "Remove phone"
+msgstr "Fjarlægja símanúmer"
 
 #: src/settings/team/index.tsx
 msgid "Remove member"
