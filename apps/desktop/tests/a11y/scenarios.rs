@@ -6438,6 +6438,106 @@ fn a_click_on_merge_in_a_scrolled_note_keeps_the_selection_for_the_next_typing()
     });
 }
 
+fn merged_below_a_paragraph_added_elsewhere(draft: &[&'static str]) -> Harness {
+    const MERGE: &str = "Merge nonoverlapping remote changes";
+    let app = Harness::start();
+    run_sql(
+        &app,
+        r#"INSERT INTO session_documents (id, session_id, kind, body_format, body, updated_at)
+           SELECT 'hiring-summary', 's-hiring', 'summary', 'prosemirror_json',
+             json_object('type', 'doc', 'content', json_group_array(json_object(
+               'type', 'paragraph', 'content', json_array(json_object(
+                 'type', 'text', 'text', 'Line ' || value || ' of a summary'))))),
+             '2026-01-01T00:00:01.000Z'
+           FROM json_each('[1,2,3,4,5,6]');
+           CREATE TRIGGER fail_text BEFORE UPDATE ON session_documents WHEN NEW.body LIKE '%Mine%'
+           BEGIN SELECT RAISE(ABORT, 'no such column'); END;"#,
+    );
+    app.open(Route::Session(SessionId("s-hiring".into())));
+    app.focus(app.tree().root().items(Role::MultilineTextInput)[0].id);
+    app.keys(&["secondary-a", "left"]);
+    app.keys(&["down"; 4]);
+    app.keys(draft);
+    app.until("the draft held back", |tree| {
+        tree.try_find(Role::Button, "Unsaved · Retry save")
+            .map(|_| ())
+    });
+    run_sql(
+        &app,
+        r#"UPDATE session_documents
+           SET body = replace(body, '{"type":"paragraph","content":[{"type":"text","text":"Line 2',
+                 '{"type":"paragraph","content":[{"type":"text","text":"Theirs"}]},'
+                 || '{"type":"paragraph","content":[{"type":"text","text":"Line 2'),
+               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           WHERE id = 'hiring-summary';"#,
+    );
+    let merge = app.until("the other version", |tree| {
+        tree.try_find(Role::Button, MERGE).map(|merge| merge.id)
+    });
+
+    run_sql(&app, "DROP TRIGGER fail_text;");
+    app.press(merge);
+    app.until("the merged draft", |tree| {
+        tree.try_find(Role::Button, "Unsaved · Retry save")
+            .is_none()
+            .then_some(())
+    });
+    app
+}
+
+#[test]
+fn typing_after_a_merge_stays_in_the_draft_below_a_paragraph_added_elsewhere() {
+    let app = merged_below_a_paragraph_added_elsewhere(&["M", "i", "n", "e"]);
+    app.keys(&["O", "u", "r", "s"]);
+    app.until("the typing in the draft", |_| {
+        (folder_rows(
+            &app,
+            "SELECT id FROM session_documents WHERE id = 'hiring-summary'
+               AND body LIKE '%\"Theirs\"%' AND body LIKE '%\"MineOursLine 4 %'",
+        )
+        .len()
+            == 1)
+            .then_some(())
+    });
+}
+
+#[test]
+fn a_dismissed_slash_menu_stays_closed_after_a_merge() {
+    let app = merged_below_a_paragraph_added_elsewhere(&[
+        "M", "i", "n", "e", "space", "/", "h", "escape",
+    ]);
+    assert!(app.tree().try_find(Role::ListBox, "Commands").is_none());
+    app.keys(&["enter"]);
+    app.until("the slash text on its own line", |_| {
+        (folder_rows(
+            &app,
+            "SELECT id FROM session_documents WHERE id = 'hiring-summary'
+               AND body LIKE '%\"Mine /h\"%'",
+        )
+        .len()
+            == 1)
+            .then_some(())
+    });
+}
+
+#[test]
+fn a_dismissed_mention_menu_stays_closed_after_a_merge() {
+    let app = merged_below_a_paragraph_added_elsewhere(&[
+        "M", "i", "n", "e", "space", "@", "a", "l", "escape",
+    ]);
+    app.keys(&["enter"]);
+    app.until("the mention text on its own line", |_| {
+        (folder_rows(
+            &app,
+            "SELECT id FROM session_documents WHERE id = 'hiring-summary'
+               AND body LIKE '%\"Mine @al\"%'",
+        )
+        .len()
+            == 1)
+            .then_some(())
+    });
+}
+
 #[test]
 fn a_failed_participant_removal_keeps_the_person_and_shows_the_error_in_meeting_info() {
     let app = Harness::start();
@@ -16048,7 +16148,7 @@ fn a_refused_edit_does_not_make_a_note_forget_that_it_stopped_updating() {
 fn slash_commands_leave_another_slash_alone_after_a_merge_or_a_removed_attachment() {
     const MERGE: &str = "Merge nonoverlapping remote changes";
     for (target, texts) in [
-        (MERGE, ["See             /", "", "Mine /"]),
+        (MERGE, ["See             /", "Mine /", ""]),
         ("Remove attachment", ["Mine /", "See /code", ""]),
     ] {
         let app = Harness::start();

@@ -281,6 +281,7 @@ pub struct EditorPane {
     pub(super) journal: Option<SaveJournal>,
     pub(super) lifecycle: DocumentLifecycle,
     first_store: FirstStore,
+    later_dated_base: Option<DocumentSnapshot>,
     pub(super) message: String,
     save_warning: Option<SaveWarning>,
     unsaved_warning: Option<SaveWarning>,
@@ -630,6 +631,7 @@ impl EditorPane {
             journal: None,
             lifecycle: DocumentLifecycle::Loaded(SyncState::Clean),
             first_store: FirstStore::Settled,
+            later_dated_base: None,
             message: String::new(),
             save_warning: None,
             unsaved_warning: None,
@@ -1050,6 +1052,7 @@ impl EditorPane {
                 watch_error: None,
             },
             first_store,
+            later_dated_base: None,
             message: String::new(),
             save_warning: None,
             unsaved_warning: None,
@@ -4412,9 +4415,20 @@ impl EditorPane {
         cx.notify();
     }
 
+    pub(crate) fn has_moved_past(&self, document: &DocumentSnapshot) -> bool {
+        self.init.document.updated_at >= document.updated_at
+            || self
+                .later_dated_base
+                .as_ref()
+                .is_some_and(|base| base.same_revision_content(document))
+    }
+
     pub(super) fn adopt_document_snapshot(&mut self, snapshot: DocumentSnapshot) {
         let id_changed = self.init.document.id != snapshot.id;
-        self.init.document = snapshot;
+        let previous = std::mem::replace(&mut self.init.document, snapshot);
+        if previous.updated_at > self.init.document.updated_at {
+            self.later_dated_base = Some(previous);
+        }
         if id_changed {
             self.reset_document_attachment_state();
         }
@@ -5853,7 +5867,6 @@ impl EditorPane {
             return;
         }
         let revision = model.revision;
-        let selection = model.selection;
         let generation = external.generation;
         let remote = external.snapshot;
         let local = model.document.clone();
@@ -5871,19 +5884,20 @@ impl EditorPane {
         let job = cx.background_executor().spawn(async move {
             let base: serde_json::Value = serde_json::from_str(&base).map_err(|error| error.to_string())?;
             let remote: serde_json::Value = serde_json::from_str(&remote_body).map_err(|error| error.to_string())?;
-            let local = local.root.value();
-            for value in [&base, &remote, &local] {
+            let draft = local.root.value();
+            for value in [&base, &remote, &draft] {
                 if value["content"].as_array().is_none_or(|blocks| blocks.len() > 2000) {
                     return Err("Automatic merge is limited to 2000 blocks. Draft and remote revision retained.".into());
                 }
             }
-            let outcome = anlg_tiptap::merge::merge_documents(&base, &local, &remote, anlg_tiptap::merge::MergeSide::Local).ok_or("Cannot merge this document shape")?;
+            let outcome = anlg_tiptap::merge::merge_documents(&base, &draft, &remote, anlg_tiptap::merge::MergeSide::Local).ok_or("Cannot merge this document shape")?;
             if !outcome.conflicts.is_empty() {
                 return Err(format!("{} overlapping block conflicts require manual resolution. Both revisions retained.", outcome.conflicts.len()));
             }
             let mut document = Document::parse(outcome.doc.to_string().into())?;
             document.ensure_image_trailing_paragraphs();
-            Ok(document)
+            let carry_selection = super::find::carry_selection(&local, &document);
+            Ok((document, carry_selection))
         });
         cx.spawn(async move |entity, cx| {
             let result = job.await;
@@ -5907,7 +5921,7 @@ impl EditorPane {
                     return;
                 }
                 match result {
-                    Ok(document) => {
+                    Ok((document, carry_selection)) => {
                         let next = revision + 1;
                         match this.journal.as_ref().map(|journal| {
                             journal.apply_merge(
@@ -5920,12 +5934,14 @@ impl EditorPane {
                         }) {
                             Some(ApplyMergeOutcome::Applied) => {
                                 let was_dirty = this.is_dirty();
+                                let selection = this
+                                    .model
+                                    .as_ref()
+                                    .and_then(|model| carry_selection(model.selection));
                                 let mut model = EditorModel::new(document);
                                 model.revision = next;
                                 model.read_only = this.read_only;
-                                if model.document.resolve(selection.head).is_ok()
-                                    && model.document.resolve(selection.anchor).is_ok()
-                                {
+                                if let Some(selection) = selection {
                                     model.select(selection);
                                 }
                                 this.list_count = model.document.root.children.render_blocks();
@@ -5933,6 +5949,13 @@ impl EditorPane {
                                 this.slash = None;
                                 this.brief_preview_base_model = None;
                                 this.reset_list(cx);
+                                if this.slash_dismissed.is_some() {
+                                    this.slash_dismissed =
+                                        this.find_slash().map(|menu| menu.start);
+                                }
+                                if this.mention.is_some() {
+                                    this.update_mention(cx);
+                                }
                                 this.adopt_document_snapshot(remote);
                                 this.pending_composition_publish = false;
                                 this.enter(SyncState::Dirty { external: None });

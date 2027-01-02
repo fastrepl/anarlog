@@ -1,13 +1,15 @@
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, Hsla, KeyDownEvent, MouseButton, Subscription,
     WeakEntity, Window, div, prelude::*, px, rgb, rgba, svg,
 };
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 
 use super::{
     EditorPane,
-    document::{Document, NodeRef, inline_text},
+    document::{Document, NodeRef, inline_text, utf8},
+    model::Selection,
     transcript::TranscriptView,
 };
 use crate::ui::a11y::Accessible;
@@ -180,6 +182,587 @@ pub fn same_text(left: &Document, right: &Document) -> bool {
 }
 
 const MAX_COMPARED_BLOCKS: usize = 40_000;
+
+const MAX_ALIGNED_BLOCKS: usize = 4_000_000;
+
+const MAX_COMPARED_WORDS: usize = 1_000;
+
+fn kept_blocks<'a>(old: &'a [String], new: &'a [String]) -> Vec<(usize, usize)> {
+    let mut ids = HashMap::new();
+    let mut identify = |texts: &'a [String]| -> Vec<usize> {
+        texts
+            .iter()
+            .map(|text| {
+                let next = ids.len();
+                *ids.entry(text.as_str()).or_insert(next)
+            })
+            .collect()
+    };
+    let (old, new) = (identify(old), identify(new));
+    let (prefix, suffix) = common_ends(&old, &new);
+    let (old_end, new_end) = (old.len() - suffix, new.len() - suffix);
+    let (old_changed, new_changed) = (&old[prefix..old_end], &new[prefix..new_end]);
+    let between = if old_changed.len().saturating_mul(new_changed.len()) > MAX_ALIGNED_BLOCKS {
+        Vec::new()
+    } else {
+        anlg_tiptap::merge::longest_common_subsequence(old_changed, new_changed)
+    };
+    (0..prefix)
+        .map(|index| (index, index))
+        .chain(
+            between
+                .into_iter()
+                .map(|(old, new)| (prefix + old, prefix + new)),
+        )
+        .chain((0..suffix).map(|index| (old_end + index, new_end + index)))
+        .collect()
+}
+
+fn common_ends<T: PartialEq>(old: &[T], new: &[T]) -> (usize, usize) {
+    let prefix = old
+        .iter()
+        .zip(new)
+        .take_while(|(old, new)| old == new)
+        .count();
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(old, new)| old == new)
+        .count();
+    (prefix, suffix)
+}
+
+fn align_words(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
+    let align = anlg_tiptap::merge::longest_common_subsequence::<&str>;
+    let words = |text: &[&str]| -> Vec<usize> {
+        (0..text.len())
+            .filter(|index| !text[*index].trim().is_empty())
+            .collect()
+    };
+    let (old_at, new_at) = (words(old), words(new));
+    let old_words: Vec<&str> = old_at.iter().map(|index| old[*index]).collect();
+    let new_words: Vec<&str> = new_at.iter().map(|index| new[*index]).collect();
+    let words = align(&old_words, &new_words);
+    if words.is_empty() {
+        return align(old, new);
+    }
+    let mut kept: Vec<(usize, usize)> = Vec::new();
+    for (old_word, new_word) in words {
+        let (old_word, new_word) = (old_at[old_word], new_at[new_word]);
+        let before = old_word.checked_sub(1).zip(new_word.checked_sub(1));
+        for (old_at, new_at) in before
+            .into_iter()
+            .chain([(old_word, new_word), (old_word + 1, new_word + 1)])
+        {
+            let same = old.get(old_at).is_some_and(|word| {
+                new.get(new_at) == Some(word) && (old_at == old_word || word.trim().is_empty())
+            });
+            if same
+                && kept
+                    .last()
+                    .is_none_or(|(old, new)| *old < old_at && *new < new_at)
+            {
+                kept.push((old_at, new_at));
+            }
+        }
+    }
+    kept
+}
+
+fn text_changes(old: &str, new: &str) -> Vec<(Range<usize>, Range<usize>)> {
+    let splits = |text: &str, at: usize| {
+        text.is_char_boundary(at)
+            && GraphemeCursor::new(at, text.len(), true)
+                .is_boundary(text, 0)
+                .unwrap_or(false)
+    };
+    let units = |text: &str| text.encode_utf16().count();
+    let (prefix, suffix) = common_ends(old.as_bytes(), new.as_bytes());
+    let prefix = (0..=prefix)
+        .rev()
+        .find(|at| splits(old, *at) && splits(new, *at))
+        .unwrap_or(0);
+    let suffix = (0..=suffix)
+        .rev()
+        .find(|at| splits(old, old.len() - at) && splits(new, new.len() - at))
+        .unwrap_or(0);
+    let cut_word = |text: &str| {
+        let (before, after) = text[prefix..].split_at(text.len() - suffix - prefix);
+        let head = before.split_word_bounds().next_back().map_or(0, str::len);
+        let tail = after.split_word_bounds().next().map_or(0, str::len);
+        (continues_word(before, after) && head < before.len()).then_some(tail)
+    };
+    let suffix = suffix
+        - cut_word(old)
+            .filter(|_| cut_word(new).is_some())
+            .unwrap_or(0);
+    let start = units(&old[..prefix]);
+    let (old, new) = (
+        &old[prefix..old.len() - suffix],
+        &new[prefix..new.len() - suffix],
+    );
+    let words = |text| -> Vec<&str> {
+        UnicodeSegmentation::split_word_bounds(text)
+            .take(MAX_COMPARED_WORDS + 1)
+            .collect()
+    };
+    let (old_words, new_words) = (words(old), words(new));
+    let kept = if old_words.len().max(new_words.len()) > MAX_COMPARED_WORDS {
+        Vec::new()
+    } else {
+        align_words(&old_words, &new_words)
+    };
+    let starts = |words: &[&str]| -> Vec<usize> {
+        words
+            .iter()
+            .scan(start, |at, word| {
+                *at += units(word);
+                Some(*at - units(word))
+            })
+            .collect()
+    };
+    let (old_starts, new_starts) = (starts(&old_words), starts(&new_words));
+    let (mut old_at, mut new_at) = (start, start);
+    let mut changes = Vec::with_capacity(kept.len() + 1);
+    for (old_word, new_word) in kept {
+        let (old_start, new_start) = (old_starts[old_word], new_starts[new_word]);
+        changes.push((old_at..old_start, new_at..new_start));
+        let kept = units(old_words[old_word]);
+        (old_at, new_at) = (old_start + kept, new_start + kept);
+    }
+    changes.push((old_at..start + units(old), new_at..start + units(new)));
+    changes
+}
+
+fn carry_offset(old: &str, new: &str, offset: usize, after: Option<bool>) -> usize {
+    let (mut old_at, mut new_at) = (0, 0);
+    for (old, new) in text_changes(old, new) {
+        if offset < old.start {
+            break;
+        }
+        if offset <= old.end {
+            return if after.unwrap_or(offset > old.start) {
+                new.end
+            } else {
+                new.start
+            };
+        }
+        (old_at, new_at) = (old.end, new.end);
+    }
+    new_at + offset - old_at
+}
+
+fn has_word(text: &str) -> bool {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .nth(1)
+        .is_some()
+}
+
+fn shared_ends(old: &str, new: &str) -> (usize, usize) {
+    let (prefix, suffix) = common_ends(old.as_bytes(), new.as_bytes());
+    let prefix = old.floor_char_boundary(prefix);
+    let suffix = old.len() - old.ceil_char_boundary(old.len() - suffix);
+    (
+        if has_word(&old[..prefix]) { prefix } else { 0 },
+        if has_word(&old[old.len() - suffix..]) {
+            suffix
+        } else {
+            0
+        },
+    )
+}
+
+fn continues_word(before: &str, after: &str) -> bool {
+    let (Some(before), Some(after)) = (before.chars().next_back(), after.chars().next()) else {
+        return false;
+    };
+    let joined = String::from_iter([before, after]);
+    joined.split_word_bounds().nth(1).is_none()
+}
+
+fn split_pieces(old: &str, lines: &[String]) -> Vec<[Range<usize>; 2]> {
+    let mut pieces = vec![[0..0, 0..0]; lines.len()];
+    let end = old.trim_end().len();
+    let mut rest = old.trim();
+    for (line, [piece, _]) in lines.iter().zip(&mut pieces) {
+        let line = line.trim();
+        let (shared, _) = common_ends(rest.as_bytes(), line.as_bytes());
+        let (kept, after) = rest.split_at(rest.floor_char_boundary(shared));
+        if has_word(kept) || kept == line && !line.is_empty() && !continues_word(kept, after) {
+            let start = end - rest.len();
+            *piece = start..start + kept.len();
+            rest = after.trim_start();
+        }
+    }
+    let mut rest = &old[..end];
+    for (line, [_, piece]) in lines.iter().zip(&mut pieces).rev() {
+        let line = line.trim();
+        let shared = rest
+            .bytes()
+            .rev()
+            .zip(line.bytes().rev())
+            .take_while(|(old, new)| old == new)
+            .count();
+        let (before, kept) = rest.split_at(rest.ceil_char_boundary(rest.len() - shared));
+        if has_word(kept) || kept == line && !line.is_empty() && !continues_word(before, kept) {
+            *piece = before.len()..rest.len();
+            rest = before.trim_end();
+        }
+    }
+    pieces
+}
+
+fn surviving_words(old: &str, new: &[String], blocks: Range<usize>) -> HashMap<usize, usize> {
+    let words = |text| UnicodeSegmentation::unicode_words(text);
+    let old: Vec<&str> = words(old).take(MAX_COMPARED_WORDS + 1).collect();
+    let new: Vec<(&str, usize)> = blocks
+        .flat_map(|block| words(new[block].as_str()).map(move |word| (word, block)))
+        .take(MAX_COMPARED_WORDS + 1)
+        .collect();
+    let mut survived = HashMap::new();
+    if old.len().max(new.len()) > MAX_COMPARED_WORDS {
+        return survived;
+    }
+    let mut uses = HashMap::new();
+    for word in &old {
+        uses.entry(*word).or_insert((0, 0)).0 += 1;
+    }
+    for (word, _) in &new {
+        if let Some(uses) = uses.get_mut(word) {
+            uses.1 += 1;
+        }
+    }
+    for (word, block) in new {
+        if uses.get(word) == Some(&(1, 1)) {
+            *survived.entry(block).or_default() += word.len();
+        }
+    }
+    survived
+}
+
+fn slice<'a>(text: &'a str, range: &Range<usize>) -> Option<&'a str> {
+    let (start, end) = (utf8(text, range.start).ok()?, utf8(text, range.end).ok()?);
+    Some(text[start..end].trim())
+}
+
+fn letters(text: &str) -> usize {
+    text.graphemes(true)
+        .filter(|part| part.contains(char::is_alphanumeric))
+        .count()
+}
+
+fn kept_letters(old: &str, new: &str, selected: Range<usize>) -> Option<usize> {
+    let units = |text: &str| text.encode_utf16().count();
+    let length = units(old);
+    let mut start = 0;
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for (old, new) in text_changes(old, new) {
+        if !old.is_empty() || !new.is_empty() {
+            runs.push(start..old.start);
+            start = old.end;
+        }
+    }
+    runs.push(start..length);
+    let from = utf8(old, selected.start).ok()?;
+    let mut rest = &old[from..];
+    let (mut at, mut kept, mut longest) = (selected.start, 0, 0);
+    let (mut starts, mut ends, mut context) = (false, false, false);
+    for run in &runs {
+        let (start, end) = (run.start.max(selected.start), run.end.min(selected.end));
+        if start >= end {
+            continue;
+        }
+        rest = &rest[utf8(rest, start - at).ok()?..];
+        let (text, after) = rest.split_at(utf8(rest, end - start).ok()?);
+        (rest, at) = (after, end);
+        let count = letters(text);
+        longest = longest.max(count);
+        if count > 1 {
+            kept += count;
+        }
+        let first = start == selected.start && run.start < start;
+        let last = end == selected.end && run.end > end;
+        if (first || last) && count > 1 {
+            return None;
+        }
+        starts |= first || start == 0;
+        ends |= last || end == length;
+        context |= first || last;
+    }
+    if starts && ends && context {
+        return None;
+    }
+    Some(kept.max(longest))
+}
+
+fn grapheme_edge(text: &str, offset: usize, forward: bool) -> usize {
+    let Ok(at) = utf8(text, offset) else {
+        return offset;
+    };
+    let mut cursor = GraphemeCursor::new(at, text.len(), true);
+    let edge = match cursor.is_boundary(text, 0) {
+        Ok(false) if forward => cursor.next_boundary(text, 0),
+        Ok(false) => cursor.prev_boundary(text, 0),
+        _ => return offset,
+    };
+    edge.ok()
+        .flatten()
+        .map_or(offset, |edge| text[..edge].encode_utf16().count())
+}
+
+fn shown_texts(document: &Document) -> (Vec<Range<usize>>, Vec<String>, Vec<Range<usize>>) {
+    let (mut ranges, mut lines, mut embedded) = (Vec::new(), Vec::new(), Vec::new());
+    let mut hidden = 0;
+    for (range, block) in textblocks(document) {
+        let shown = range.start - hidden;
+        for index in 0..block.children.len() {
+            let start = range.start + block.children.prefix(index);
+            let end = range.start + block.children.prefix(index + 1);
+            let node = block.children.get(index).expect("child");
+            if node.text.is_none() && end > start + 1 {
+                hidden += end - start - 1;
+                embedded.push(start..end);
+            }
+        }
+        ranges.push(shown..range.end - hidden);
+        lines.push(inline_text(&block.children));
+    }
+    (ranges, lines, embedded)
+}
+
+fn without_embedded(embedded: &[Range<usize>], position: usize) -> usize {
+    let hidden = embedded
+        .iter()
+        .map(|range| position.min(range.end).saturating_sub(range.start + 1));
+    position - hidden.sum::<usize>()
+}
+
+fn with_embedded(embedded: &[Range<usize>], position: usize) -> usize {
+    embedded.iter().fold(position, |position, range| {
+        if position > range.start {
+            position + range.len() - 1
+        } else {
+            position
+        }
+    })
+}
+
+pub fn carry_selection(
+    before: &Document,
+    after: &Document,
+) -> impl Fn(Selection) -> Option<Selection> + Send + use<> {
+    let (old_ranges, old, old_embedded) = shown_texts(before);
+    let (new_ranges, new, new_embedded) = shown_texts(after);
+    let kept_lines = kept_blocks(&old, &new);
+    let line_at = |ranges: &[Range<usize>], position: usize| {
+        ranges.partition_point(|range| range.end < position)
+    };
+    move |selection| {
+        let shown = |position| without_embedded(&old_embedded, position);
+        let real = |selection: Selection| Selection {
+            anchor: with_embedded(&new_embedded, selection.anchor),
+            head: with_embedded(&new_embedded, selection.head),
+        };
+        let selection = Selection {
+            anchor: shown(selection.anchor),
+            head: shown(selection.head),
+        };
+        let place = |position: usize, after: Option<bool>| {
+            let index = line_at(&old_ranges, position);
+            let offset = position.checked_sub(old_ranges.get(index)?.start)?;
+            let (candidates, old_start) =
+                match kept_lines.binary_search_by_key(&index, |(old, _)| *old) {
+                    Ok(at) => (kept_lines[at].1..kept_lines[at].1 + 1, index),
+                    Err(at) => {
+                        let (old_start, start) = at
+                            .checked_sub(1)
+                            .map_or((0, 0), |at| (kept_lines[at].0 + 1, kept_lines[at].1 + 1));
+                        let end = kept_lines.get(at).map_or(new.len(), |(_, new)| *new);
+                        (start..end, old_start)
+                    }
+                };
+            let removed_at = candidates.start;
+            let expected = removed_at + index - old_start;
+            let text = &old[index];
+            let survived = if candidates.len() > 1 {
+                surviving_words(text, &new, candidates.clone())
+            } else {
+                HashMap::new()
+            };
+            let at = utf8(text, offset).ok()?;
+            let pieces = if candidates.len() > 1 {
+                split_pieces(text, &new[candidates.clone()])
+            } else {
+                Vec::new()
+            };
+            let copied = |kept: &Range<usize>, block: usize| {
+                let kept = &text[kept.start..kept.end];
+                text.matches(kept).nth(1).is_none()
+                    && candidates
+                        .clone()
+                        .any(|other| other != block && new[other].contains(kept))
+            };
+            let closest = candidates
+                .clone()
+                .filter_map(|block| {
+                    let (prefix, suffix) = shared_ends(text, &new[block]);
+                    let shared = (prefix + suffix).max(survived.get(&block).copied().unwrap_or(0));
+                    let both = prefix > 0 && suffix > 0;
+                    let mut beside = (both, both);
+                    let found = pieces.get(block - removed_at).into_iter().flatten();
+                    for kept in found
+                        .filter(|kept| kept.start <= at && at <= kept.end && !copied(kept, block))
+                    {
+                        beside.0 |= kept.start < at && at <= kept.end;
+                        beside.1 |= kept.start <= at && at < kept.end;
+                    }
+                    (shared > 0 || beside.0 || beside.1).then(|| {
+                        let first = if after == Some(true) {
+                            beside.1
+                        } else {
+                            beside.0
+                        };
+                        let changed = (text.len() - shared, new[block].len() - shared);
+                        let far = block.abs_diff(expected);
+                        (!(beside.0 || beside.1), !first, changed, far, block)
+                    })
+                })
+                .min()
+                .map(|(.., block)| block)
+                .or_else(|| {
+                    let last = candidates.clone().next_back()?;
+                    let middle = (old_ranges[index].start + old_ranges[index].end) / 2;
+                    let place = new_ranges[removed_at].start + middle - old_ranges[old_start].start;
+                    let lines = &new_ranges[candidates.clone()];
+                    Some(last.min(removed_at + lines.partition_point(|range| range.end < place)))
+                });
+            match closest {
+                Some(block) => {
+                    let offset = carry_offset(text, &new[block], offset, after);
+                    let edge = grapheme_edge(&new[block], offset, after != Some(false));
+                    Some((new_ranges[block].start + edge, Some(block)))
+                }
+                None => {
+                    let next = new_ranges.get(removed_at).map(|range| range.start);
+                    let previous = new_ranges[..removed_at].last().map(|range| range.end);
+                    let place = if after == Some(true) {
+                        next.or(previous)
+                    } else {
+                        previous.or(next)
+                    };
+                    place.map(|place| (place, None))
+                }
+            }
+        };
+        let selection_survives = |before: &Range<usize>, after: [(usize, Option<usize>); 2]| {
+            let (first, last) = (
+                line_at(&old_ranges, before.start),
+                line_at(&old_ranges, before.end),
+            );
+            let chosen = |ranges: &[Range<usize>], lines: &[String], part: &Range<usize>| {
+                ranges
+                    .iter()
+                    .zip(lines)
+                    .filter_map(|(range, line)| {
+                        let at = |position: usize| {
+                            utf8(line, position.clamp(range.start, range.end) - range.start).ok()
+                        };
+                        Some(letters(&line[at(part.start)?..at(part.end)?]))
+                    })
+                    .sum::<usize>()
+            };
+            let mut lines = vec![first, last];
+            lines.dedup();
+            lines.into_iter().all(|index| {
+                let range = &old_ranges[index];
+                let part = before.start.max(range.start)..before.end.min(range.end);
+                let selected = chosen(&old_ranges[index..=index], &old[index..=index], &part);
+                if selected == 0
+                    || kept_lines
+                        .binary_search_by_key(&index, |(old, _)| *old)
+                        .is_ok()
+                {
+                    return true;
+                }
+                let start = if index == first {
+                    Some(after[0])
+                } else {
+                    place(part.start, Some(true))
+                };
+                let end = if index == last {
+                    Some(after[1])
+                } else {
+                    place(part.end, Some(false))
+                };
+                let (Some((start, Some(from))), Some((end, Some(to)))) = (start, end) else {
+                    return true;
+                };
+                if start > end
+                    || from != to
+                        && chosen(&new_ranges[from..=to], &new[from..=to], &(start..end)) > selected
+                {
+                    return false;
+                }
+                let part = part.start - range.start..part.end - range.start;
+                let offset = new_ranges[from].start;
+                if from == to
+                    && let Some(was) = slice(&old[index], &part)
+                    && let Some(now) = slice(&new[from], &(start - offset..end - offset))
+                    && was != now
+                    && let Some(old_left) = slice(&old[index], &(0..part.start))
+                    && let Some(old_right) =
+                        slice(&old[index], &(part.end..range.end - range.start))
+                    && let Some(left) = slice(&new[from], &(0..start - offset))
+                    && let Some(right) =
+                        slice(&new[from], &(end - offset..new_ranges[from].end - offset))
+                    && (index == last && now.starts_with(was)
+                        || index == first && now.ends_with(was)
+                        || old[index].matches(was).nth(1).is_none()
+                            && (left.contains(was)
+                                && (old_left.is_empty() || !left.ends_with(old_left))
+                                || right.contains(was)
+                                    && (old_right.is_empty() || !right.starts_with(old_right))))
+                {
+                    return false;
+                }
+                let mut blocks = vec![from, to];
+                blocks.dedup();
+                let mut kept = 0;
+                for block in blocks {
+                    match kept_letters(&old[index], &new[block], part.clone()) {
+                        Some(letters) => kept += letters,
+                        None => return true,
+                    }
+                }
+                kept * 2 > selected || kept > 1 && kept * 2 == selected
+            })
+        };
+        let range = selection.range();
+        if !range.is_empty() {
+            let ends = [
+                place(range.start, Some(true))?,
+                place(range.end, Some(false))?,
+            ];
+            let [(start, _), (end, _)] = ends;
+            if start < end && selection_survives(&range, ends) {
+                return Some(real(if selection.anchor < selection.head {
+                    Selection {
+                        anchor: start,
+                        head: end,
+                    }
+                } else {
+                    Selection {
+                        anchor: end,
+                        head: start,
+                    }
+                }));
+            }
+        }
+        place(selection.head, None).map(|(head, _)| real(Selection::caret(head)))
+    }
+}
 
 fn block_keys(document: &Document) -> Vec<serde_json::Value> {
     fn visit(node: &NodeRef, path: &mut Vec<serde_json::Value>, keys: &mut Vec<serde_json::Value>) {
@@ -807,6 +1390,285 @@ mod tests {
         let old = old.iter().map(String::as_str).collect::<Vec<_>>();
         let new = new.iter().map(String::as_str).collect::<Vec<_>>();
         assert_eq!(changes(&old, &new), ((0..300).collect(), vec![]));
+    }
+
+    #[test]
+    fn a_carried_selection_counts_everything_inside_an_unknown_inline_node() {
+        let document = |parts: &[&str]| {
+            let parts: Vec<_> = parts
+                .iter()
+                .map(|part| match part.strip_prefix('#') {
+                    Some(text) => {
+                        json!({"type": "widget", "content": [{"type": "text", "text": text}]})
+                    }
+                    None => json!({"type": "text", "text": part}),
+                })
+                .collect();
+            let next = json!({"type": "paragraph", "content": [{"type": "text", "text": "Next"}]});
+            let paragraph = json!({"type": "paragraph", "content": parts});
+            let doc = json!({"type": "doc", "content": [paragraph, next]});
+            Document::parse(doc.to_string().into()).unwrap()
+        };
+        let widget = document(&["keep", "#nested", " tail"]);
+        let longer = document(&["Now keep", "#nested longer", " tail"]);
+        let removed = document(&["keep tail"]);
+        for (old, new, anchor, head) in [
+            (&widget, &removed, (18, 10), (18, 10)),
+            (&widget, &removed, (22, 14), (24, 16)),
+            (&widget, &longer, (18, 29), (18, 29)),
+            (&widget, &longer, (13, 24), (13, 24)),
+            (&widget, &longer, (8, 24), (8, 24)),
+            (&widget, &longer, (5, 9), (13, 24)),
+            (&widget, &longer, (24, 35), (20, 31)),
+            (&removed, &widget, (10, 18), (10, 18)),
+        ] {
+            let selection = Selection {
+                anchor: anchor.0,
+                head: head.0,
+            };
+            let carried = carry_selection(old, new)(selection).unwrap();
+            assert_eq!(
+                (carried.anchor, carried.head),
+                (anchor.1, head.1),
+                "{anchor:?} {head:?}"
+            );
+            assert!(new.resolve(carried.head).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_carried_selection_stays_with_its_text() {
+        let document = |lines: Vec<String>| {
+            let items = lines
+                .iter()
+                .map(|line| {
+                    let text = (!line.is_empty()).then(|| json!({"type": "text", "text": line}));
+                    json!({"type": "listItem", "content": [
+                        {"type": "paragraph", "content": text.as_slice()}
+                    ]})
+                })
+                .collect::<Vec<_>>();
+            let list =
+                json!({"type": "doc", "content": [{"type": "bulletList", "content": items}]});
+            Document::parse(list.to_string().into()).unwrap()
+        };
+        let carried = |before: &[&str], after: &[&str]| {
+            let plain = |line: &str| line.replace(['|', '[', ']'], "");
+            let old = document(before.iter().map(|line| plain(line)).collect());
+            let new = document(after.iter().map(|line| line.to_string()).collect());
+            let at = |mark: char| {
+                textblock_ranges(&old)
+                    .into_iter()
+                    .zip(before)
+                    .find_map(|(range, line)| {
+                        let marked = line.find(mark)?;
+                        Some(range.start + plain(&line[..marked]).encode_utf16().count())
+                    })
+            };
+            let selection = Selection {
+                anchor: at('|').or(at('[')).unwrap(),
+                head: at('|').or(at(']')).unwrap(),
+            };
+            let carried = carry_selection(&old, &new)(selection).unwrap();
+            let marks = if carried.is_empty() {
+                vec![(carried.head, "|")]
+            } else if carried.anchor < carried.head {
+                vec![(carried.head, "]"), (carried.anchor, "[")]
+            } else {
+                vec![(carried.anchor, "["), (carried.head, "]")]
+            };
+            let mut lines: Vec<_> = after.iter().map(|line| line.to_string()).collect();
+            for (range, line) in textblock_ranges(&new).into_iter().zip(&mut lines) {
+                for (position, mark) in &marks {
+                    if (range.start..=range.end).contains(position) {
+                        let byte = crate::editor::document::utf8(line, position - range.start);
+                        line.insert_str(byte.unwrap(), mark);
+                    }
+                }
+            }
+            lines
+        };
+
+        assert_eq!(
+            carried(&["A", "B|", "C"], &["X", "A", "Y", "B", "C!"]),
+            ["X", "A", "Y", "B|", "C!"]
+        );
+        assert_eq!(
+            carried(&["A", "", "B", "|", "C"], &["X", "A", "", "B", "", "C", ""]),
+            ["X", "A", "", "B", "|", "C", ""]
+        );
+        assert_eq!(
+            carried(&["A", "Hello |world"], &["A", "👋 Oh, Hello world"]),
+            ["A", "👋 Oh, Hello |world"]
+        );
+        assert_eq!(carried(&["👩‍👩‍👧|"], &["👩‍👩‍👦 한글"]), ["👩‍👩‍👦 한글|"]);
+        assert_eq!(
+            carried(
+                &["one", "]two", "three["],
+                &["zero", "one", "two", "new", "three"]
+            ),
+            ["zero", "one", "]two", "new", "three["]
+        );
+        assert_eq!(
+            carried(&["the [quick] fox"], &["the slow fox"]),
+            ["the slow| fox"]
+        );
+        assert_eq!(
+            carried(&["foo |bar baz"], &["FOO! bar BAZ"]),
+            ["FOO! |bar BAZ"]
+        );
+        assert_eq!(
+            carried(&["foo [bar] baz"], &["FOO! bar BAZ"]),
+            ["FOO! [bar] BAZ"]
+        );
+        for (before, after) in [
+            ("!|👩", "\u{0600}👩|?"),
+            ("a [👩 b] c", "x \u{0600}👩[ b] y"),
+            ("a ]b 👩[ c", "x ]b \u{0600}👩[ y"),
+            ("x น| ก", "y นำ| ข"),
+            ("x [กน] ก", "y [ก]นำ ข"),
+            ("x ]กน[ ก", "y ]ก[นำ ข"),
+        ] {
+            let merged = after.replace(['|', '[', ']'], "");
+            assert_eq!(carried(&[before], &[&merged]), [after]);
+        }
+        for (before, edited, added) in [
+            ("Call Sam| today", "Email Sam| tomorrow", "Done"),
+            ("Call [Sam] today.", "Email [Sam] tomorrow.", "Done."),
+            ("Call ]Sam[ today", "Email ]Sam[ tomorrow", "Clear"),
+            ("明日の会議|は中止", "今日の会議|を開催", "完了"),
+            ("Call Sam| today", "Email Bob| tomorrow", "Done"),
+            ("Call [Sam today]", "Email Bob tomorrow|", "Clear"),
+            ("Call ]Sam today[", "Email |Bob tomorrow", "Clear"),
+            ("내일 회의| 준비", "모레 점심| 약속", "내용"),
+        ] {
+            let merged = edited.replace(['|', '[', ']'], "");
+            assert_eq!(
+                carried(&["A", before, "C"], &["A", &merged, added, "C"]),
+                ["A", edited, added, "C"]
+            );
+            assert_eq!(
+                carried(&["A", before, "C"], &["A", added, &merged, "C"]),
+                ["A", added, edited, "C"]
+            );
+        }
+        for (before, after) in [
+            (
+                "Call |Sam after the planning meeting",
+                vec!["Call |Sam", "after the planning meeting"],
+            ),
+            (
+                "Call [Sam] after the planning meeting",
+                vec!["Call [Sam]", "after the planning meeting"],
+            ),
+            (
+                "Call ]Sam after[ the planning meeting",
+                vec!["Call ]Sam", "after[ the planning meeting"],
+            ),
+            (
+                "Call Sam after |the planning meeting",
+                vec!["Call Sam", "after |the planning meeting"],
+            ),
+            (
+                "Buy milk and b|read and call the bank",
+                vec!["Buy milk", "and b|read", "and call the bank"],
+            ),
+            (
+                "내일 |회의 준비를 하고 보고서 보내기",
+                vec!["내일 |회의", "준비를 하고 보고서 보내기"],
+            ),
+            ("会議|の後に資料を送る", vec!["会議|の後", "に資料を送る"]),
+            (
+                "ประชุม|พรุ่งนี้ส่งเอกสารให้ลูกค้า",
+                vec!["ประชุม|พรุ่งนี้", "ส่งเอกสารให้ลูกค้า"],
+            ),
+            ("Status: [!OK!] today", vec!["Status: [!👍!] today"]),
+            ("สรุป[โครงการ]ใหม่", vec!["ตอบอีเมลของผู้จัดการ|"]),
+            ("明日の[会議]を準備", vec!["来週の会社|を見学"]),
+            (
+                "Ask Bob about the [price]",
+                vec!["Ask Bob about", "the [price] on the invoice"],
+            ),
+            (
+                "Pay the [rent and invoice]",
+                vec!["Pay", "the [rent and invoice] before we hire"],
+            ),
+            ("ประชุม[วันนี้]", vec!["ประชุม", "วันนี้และพรุ่งนี้|"]),
+            ("ประชุม]วันนี้[", vec!["ประชุม|", "วันนี้และพรุ่งนี้"]),
+            (
+                "[the team] meets today",
+                vec!["the new staff and the team|", "meets today"],
+            ),
+            ("[วันนี้]ประชุม", vec!["วันพรุ่งนี้|และวันนี้", "ประชุม"]),
+            ("]วันนี้[ประชุม", vec!["|วันพรุ่งนี้และวันนี้", "ประชุม"]),
+            (
+                "Status: [!OK!] today",
+                vec!["Status: [!👍!] today, was !OK!"],
+            ),
+        ] {
+            let merged: Vec<_> = after
+                .iter()
+                .map(|line| line.replace(['|', '[', ']'], ""))
+                .collect();
+            let merged: Vec<_> = merged.iter().map(String::as_str).collect();
+            assert_eq!(carried(&[before], &merged), after);
+        }
+        for (before, after) in [
+            (
+                ["Call Sam [about the launch", "Review] the budget"],
+                ["Ask Bob for the invoice", "Review| the budget"],
+            ),
+            (
+                ["Call [Sam now", "Review the] budget"],
+                ["Call [Sam later", "Review the] budget"],
+            ),
+            (
+                ["Call ]Sam", "Review the[ budget"],
+                ["Email ]Sam", "Review the[ budget"],
+            ),
+        ] {
+            assert_eq!(
+                carried(
+                    &before,
+                    &after
+                        .map(|line| line.replace(['|', '[', ']'], ""))
+                        .each_ref()
+                        .map(String::as_str)
+                ),
+                after
+            );
+        }
+        assert_eq!(
+            carried(
+                &["[Sam and Margaret", "Review] the budget"],
+                &["Sam and", "Margaret", "Review the budget"]
+            ),
+            ["[Sam and", "Margaret", "Review] the budget"]
+        );
+        assert_eq!(carried(&["A", "B|", "C"], &["A", "C"]), ["A|", "C"]);
+        assert_eq!(carried(&["B|", "C"], &["C"]), ["|C"]);
+        assert_eq!(carried(&["[A", "B]", "C"], &["A", "C"]), ["[A]", "C"]);
+        assert_eq!(carried(&["A", "[B]", "C"], &["A", "C"]), ["A|", "C"]);
+        assert_eq!(
+            carried(&["[A", "B", "C]", "D"], &["A", "C", "D"]),
+            ["[A", "C]", "D"]
+        );
+
+        let lines: Vec<_> = (0..600)
+            .map(|line| if line % 2 == 0 { "" } else { "same" })
+            .collect();
+        let before = [&["first"], &lines[..400], &["|"], &lines[400..], &["last"]].concat();
+        let after = [
+            &["new", "1st"],
+            &lines[..400],
+            &[""],
+            &lines[400..],
+            &["end"],
+        ]
+        .concat();
+        let mut marked = after.clone();
+        marked[402] = "|";
+        assert_eq!(carried(&before, &after), marked);
     }
 
     #[test]

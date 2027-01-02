@@ -3646,7 +3646,7 @@ impl NoteView {
         let editor = match self.summary_editors.get(&document.id) {
             Some(summary)
                 if summary.editor.read(cx).is_dirty()
-                    || summary.editor.read(cx).init.document.updated_at >= document.updated_at =>
+                    || summary.editor.read(cx).has_moved_past(&document) =>
             {
                 summary.editor.clone()
             }
@@ -9060,6 +9060,106 @@ mod tests {
             });
             editor.read_with(cx, |editor, _| editor.is_dirty())
         });
+    }
+
+    #[gpui::test]
+    fn a_summary_saved_over_a_later_dated_version_stays_open(cx: &mut gpui::TestAppContext) {
+        use crate::test_support::{block_queue, run_queued};
+
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["typed", "kept"]);
+        let (note, runtime) = (fixture.note.clone(), &fixture.runtime);
+        let write = |id: &str, text: &str, hours: usize| {
+            let body = summary_body("Standup", text);
+            format!(
+                "UPDATE session_documents
+                 SET body = '{body}',
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+{hours} hours')
+                 WHERE id = '{id}'"
+            )
+        };
+        let shows = |id: &str, text: &str, cx: &mut gpui::VisualTestContext| {
+            summary_editor(&note, id, cx).read_with(cx, |editor, _| {
+                editor
+                    .document_body()
+                    .is_some_and(|body| body.contains(text))
+            })
+        };
+        for (id, while_saving, later) in [("typed", "Theirs", "Newer"), ("kept", "Newer", "Theirs")]
+        {
+            note.update(cx, |note, cx| {
+                note.select_tab(NoteTab::Summary(id.into()), cx)
+            });
+            settle(cx, |cx| {
+                note.read_with(cx, |note, _| {
+                    note.summary_editors.contains_key(&DocumentId(id.into()))
+                }) && shows(id, "Body", cx)
+            });
+
+            let release = block_queue(runtime, write(id, "Theirs", 1), false);
+            if id == "kept" {
+                edit_summary(
+                    &summary_editor(&note, id, cx),
+                    summary_body("Standup", "Mine"),
+                    cx,
+                );
+            }
+            release();
+            settle(cx, |cx| {
+                let listed = note.read_with(cx, |note, _| {
+                    let mut rows = note.details.summaries.iter();
+                    rows.any(|row| row.id.0.as_ref() == id && row.body.contains("Theirs"))
+                });
+                let editor = summary_editor(&note, id, cx);
+                listed
+                    && match id {
+                        "kept" => editor.read_with(cx, |editor, _| editor.save_conflict()),
+                        _ => shows(id, "Theirs", cx),
+                    }
+            });
+            note.update(cx, |note, _| note.details_task = None);
+            let editor = summary_editor(&note, id, cx);
+            if id == "kept" {
+                settle(cx, |cx| {
+                    note.update(cx, |note, cx| note.keep_this_version_for_test(cx));
+                    !editor.read_with(cx, |editor, _| editor.save_conflict())
+                });
+            } else {
+                edit_summary(&editor, summary_body("Standup", "Mine"), cx);
+            }
+            settle(cx, |cx| {
+                stored_body(runtime, id).contains("Mine")
+                    && !editor.read_with(cx, |editor, _| editor.is_dirty())
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(shows(id, "Mine", cx), "{id}");
+
+            run_queued(cx.executor(), runtime);
+            let release = block_queue(runtime, "SELECT 1".into(), false);
+            let queued = runtime.metrics().accepted;
+            edit_summary(&editor, summary_body("Standup", "Mine again"), cx);
+            settle(cx, |_| runtime.metrics().accepted > queued);
+            let sql = write(id, while_saving, 2);
+            let newer = runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql, vec![])
+                        .await
+                        .map_err(|error| {
+                            desktop_runtime::ServiceError::Failed(error.to_string().into())
+                        })
+                })
+                .unwrap();
+            release();
+            futures::executor::block_on(newer.receive()).unwrap();
+            note.update(cx, |note, cx| {
+                note.watch_details(fixture.open.summary.id.clone(), cx)
+            });
+            settle(cx, |cx| shows(id, while_saving, cx));
+
+            block_queue(runtime, write(id, later, 3), false)();
+            settle(cx, |cx| shows(id, later, cx));
+        }
     }
 
     #[gpui::test]
