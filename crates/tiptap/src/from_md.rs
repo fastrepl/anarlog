@@ -10,11 +10,7 @@ pub fn md_to_tiptap_json(md: &str) -> Result<Value, String> {
 fn mdast_to_tiptap(node: &mdast::Node) -> Value {
     match node {
         mdast::Node::Root(root) => {
-            let content: Vec<Value> = root
-                .children
-                .iter()
-                .filter_map(convert_block_node)
-                .collect();
+            let content = convert_block_nodes(&root.children);
             json!({
                 "type": "doc",
                 "content": content
@@ -27,9 +23,18 @@ fn mdast_to_tiptap(node: &mdast::Node) -> Value {
     }
 }
 
+fn convert_block_nodes(nodes: &[mdast::Node]) -> Vec<Value> {
+    nodes
+        .iter()
+        .flat_map(|node| match node {
+            mdast::Node::Paragraph(p) => convert_paragraph(p),
+            _ => convert_block_node(node).into_iter().collect(),
+        })
+        .collect()
+}
+
 fn convert_block_node(node: &mdast::Node) -> Option<Value> {
     match node {
-        mdast::Node::Paragraph(p) => Some(convert_paragraph(p)),
         mdast::Node::Heading(h) => Some(convert_heading(h)),
         mdast::Node::List(l) => Some(convert_list(l)),
         mdast::Node::Code(c) => Some(convert_code_block(c)),
@@ -41,15 +46,50 @@ fn convert_block_node(node: &mdast::Node) -> Option<Value> {
     }
 }
 
-fn convert_paragraph(p: &mdast::Paragraph) -> Value {
+fn convert_paragraph(p: &mdast::Paragraph) -> Vec<Value> {
     let content = convert_inline_nodes(&p.children);
-    if content.is_empty() {
-        json!({ "type": "paragraph" })
-    } else {
-        json!({
-            "type": "paragraph",
-            "content": content
-        })
+    if !content.iter().any(|node| node["type"] == "image") {
+        return vec![if content.is_empty() {
+            json!({ "type": "paragraph" })
+        } else {
+            json!({
+                "type": "paragraph",
+                "content": content
+            })
+        }];
+    }
+
+    let mut blocks = Vec::new();
+    let mut run: Vec<Value> = Vec::new();
+    for mut node in content {
+        if node["type"] == "image" {
+            trim_plain_text(run.last_mut(), str::trim_end);
+            push_paragraph(&mut blocks, std::mem::take(&mut run));
+            blocks.push(node);
+            continue;
+        }
+        if run.is_empty() && !blocks.is_empty() {
+            trim_plain_text(Some(&mut node), str::trim_start);
+        }
+        run.push(node);
+    }
+    push_paragraph(&mut blocks, run);
+    blocks
+}
+
+fn push_paragraph(blocks: &mut Vec<Value>, mut content: Vec<Value>) {
+    content.retain(|node| node["type"] != "text" || node["text"] != "");
+    if !content.is_empty() {
+        blocks.push(json!({ "type": "paragraph", "content": content }));
+    }
+}
+
+fn trim_plain_text(node: Option<&mut Value>, trim: fn(&str) -> &str) {
+    if let Some(node) = node
+        && node.get("marks").is_none()
+        && let Some(text) = node["text"].as_str()
+    {
+        node["text"] = json!(trim(text));
     }
 }
 
@@ -148,11 +188,7 @@ fn ensure_starts_with_paragraph(content: Vec<Value>) -> Vec<Value> {
 }
 
 fn convert_list_item(item: &mdast::ListItem) -> Value {
-    let content: Vec<Value> = item
-        .children
-        .iter()
-        .filter_map(convert_block_node)
-        .collect();
+    let content = convert_block_nodes(&item.children);
 
     let content = ensure_starts_with_paragraph(content);
 
@@ -163,11 +199,7 @@ fn convert_list_item(item: &mdast::ListItem) -> Value {
 }
 
 fn convert_task_item(item: &mdast::ListItem) -> Value {
-    let content: Vec<Value> = item
-        .children
-        .iter()
-        .filter_map(convert_block_node)
-        .collect();
+    let content = convert_block_nodes(&item.children);
 
     let content = ensure_starts_with_paragraph(content);
 
@@ -192,7 +224,7 @@ fn convert_code_block(c: &mdast::Code) -> Value {
 }
 
 fn convert_blockquote(b: &mdast::Blockquote) -> Value {
-    let content: Vec<Value> = b.children.iter().filter_map(convert_block_node).collect();
+    let content = convert_block_nodes(&b.children);
     json!({
         "type": "blockquote",
         "content": content
