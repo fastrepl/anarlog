@@ -25,8 +25,10 @@ use crate::ui::a11y::Accessible;
 use crate::ui::components::{Button, ButtonVariant};
 use crate::{
     application::lock,
+    i18n::LocalizedText,
     meeting::{
         MeetingServices,
+        config::Setup,
         live::{CaptureMode, LiveMeeting, LiveState, SessionMode, on_device_notice},
         model::Transcript,
         playback::{Command, State},
@@ -1868,6 +1870,15 @@ fn status(
     title: &'static str,
     description: impl Into<SharedString>,
 ) -> gpui::Div {
+    status_layout(colors, icon, title, wrapped_text(description))
+}
+
+fn status_layout(
+    colors: Theme,
+    icon: gpui::AnyElement,
+    title: impl IntoElement,
+    description: impl IntoElement,
+) -> gpui::Div {
     div()
         .size_full()
         .pt_2()
@@ -1897,13 +1908,77 @@ fn status(
                         .text_sm()
                         .line_height(px(22.75))
                         .text_color(colors.muted_foreground)
-                        .child(wrapped_text(description)),
+                        .child(description),
                 ),
         )
 }
 
 fn failure_reason(error: &str, cx: &App) -> String {
     crate::i18n::message_resolved(error, cx).0
+}
+
+const FIXED_FAILURE_REASONS: &[&str] = &[
+    Setup::Provider.message(),
+    Setup::SignIn.message(),
+    Setup::Plan.message(),
+    Setup::ApiKey.message(),
+    Setup::Model.message(),
+    "STT connection is not available. Please configure your speech-to-text provider.",
+    "Meetings are still starting. Try again in a moment.",
+    "Meeting is missing or locked.",
+    "Use the HTTPS endpoint at api.scaleway.ai.",
+    "Audio path is not valid UTF-8.",
+    "No speech was detected in the audio.",
+    "This recording has no audio to transcribe.",
+    "Anarlog couldn't prepare this recording for transcription.",
+    "Anarlog couldn't split this recording for transcription.",
+    "Anarlog couldn't prepare this large recording for transcription.",
+    "This recording is too large for cloud transcription. Convert it to MP3 and try again.",
+    "This recording is too large for cloud transcription. Split it into smaller files and try again.",
+    "Could not split the recording into channels.",
+    "Add this language in System Settings > General > Language & Region to transcribe it with Apple Speech.",
+    "Authentication failed. Please check your API key in settings.",
+    "Access denied. Your API key may not have permission for this operation.",
+    "Rate limit exceeded. Wait a few minutes or check your provider plan's quota, then try again.",
+    "Connection timed out. Please check your internet connection and try again.",
+    "Could not connect to the transcription service. Please check your internet connection.",
+    "This recording is too large for the selected transcription provider. Try another provider or split the recording.",
+    "The audio file format is not supported. Please try a different file.",
+    "Audio file not found. The recording may have been moved or deleted.",
+    "Failed to start transcription (internal task error).",
+    "Transcription failed (internal task error).",
+    "Progressive batch stream stopped without reporting completion.",
+    "Timed out waiting for progressive batch stream response.",
+];
+
+fn fixed_failure_reason(error: &str, cx: &App) -> Option<LocalizedText> {
+    FIXED_FAILURE_REASONS
+        .iter()
+        .find(|reason| **reason == error)
+        .map(|reason| crate::i18n::t_resolved(reason, cx))
+}
+
+fn failed_status(colors: Theme, error: &str, cx: &App) -> gpui::Div {
+    let title = crate::i18n::t_resolved("Transcription failed", cx);
+    status_layout(
+        colors,
+        svg()
+            .path("meeting/AlertCircleIcon.svg")
+            .size(px(36.))
+            .text_color(colors.muted_foreground)
+            .into_any_element(),
+        div()
+            .id("transcript-failed-title")
+            .a11y_heading(title.text, 2)
+            .a11y_language(title.locale)
+            .child(title.text),
+        div()
+            .id("transcript-failed-reason")
+            .when_some(fixed_failure_reason(error, cx), |view, reason| {
+                view.a11y_text(reason.text).a11y_language(reason.locale)
+            })
+            .child(wrapped_text(failure_reason(error, cx))),
+    )
 }
 
 fn waveform(colors: Theme) -> gpui::AnyElement {
@@ -3228,26 +3303,17 @@ impl Render for TranscriptView {
                     Screen::Empty {
                         audio: _,
                         error: Some(error),
-                    } => status(
-                        colors,
-                        svg()
-                            .path("meeting/AlertCircleIcon.svg")
-                            .size(px(36.))
-                            .text_color(colors.muted_foreground)
-                            .into_any_element(),
-                        crate::i18n::t("Transcription failed", cx),
-                        failure_reason(&error, cx),
-                    )
-                    .child(
-                        div()
-                            .mt_6()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(self.retranscribe_button(colors, cx))
-                            .child(self.settings_button(colors, cx)),
-                    )
-                    .into_any_element(),
+                    } => failed_status(colors, &error, cx)
+                        .child(
+                            div()
+                                .mt_6()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(self.retranscribe_button(colors, cx))
+                                .child(self.settings_button(colors, cx)),
+                        )
+                        .into_any_element(),
                     Screen::Empty { audio, error: None } => status(
                         colors,
                         waveform(colors),
@@ -5502,6 +5568,121 @@ mod tests {
             let error = "This recording has no audio to transcribe.";
             assert_eq!(failure_reason(error, cx), error);
         });
+    }
+
+    #[gpui::test]
+    fn a_failed_transcription_is_readable_until_it_is_cleared(cx: &mut gpui::TestAppContext) {
+        use gpui::Role;
+
+        let (_directory, runtime, _, _, _) = editing(cx);
+        sql(&runtime, "DELETE FROM transcripts WHERE id = 't'");
+        let (window, view) = in_a11y_window(&runtime);
+        crate::test_support::block_until("the transcript load", || {
+            window.platform.dispatcher.run_until_parked();
+            window.app.update(|cx| view.read(cx).loaded)
+        });
+        let change = |change: &dyn Fn(&mut Uploads, &mut Context<Uploads>)| {
+            window.update_view(|_, _, cx| {
+                let uploads = view.read(cx).uploads.clone();
+                uploads.update(cx, |uploads, cx| change(uploads, cx));
+            })
+        };
+        change(&|uploads, cx| {
+            uploads.drop_audio(&runtime, SessionId("s".into()), "call.wav".into(), cx)
+        });
+        for (locale, title, reason) in [
+            (
+                "en",
+                "Transcription failed",
+                "Meetings are still starting. Try again in a moment.",
+            ),
+            (
+                "ko",
+                "텍스트로 변환하지 못했어요",
+                "회의 기능이 아직 시작 중이에요. 잠시 후 다시 시도해 주세요.",
+            ),
+        ] {
+            window.set_locale(locale);
+            let tree = window.draw_tree();
+            assert_eq!(
+                tree.find(Role::Heading, title).effective_language(),
+                Some(locale)
+            );
+            let reasons = tree.root().items(Role::Label);
+            let read: Vec<_> = reasons
+                .iter()
+                .map(|node| (node.value(), node.effective_language()))
+                .collect();
+            assert_eq!(read, [(Some(reason), Some(locale))]);
+            assert_eq!(tree.root().items(Role::Button).len(), 2);
+            assert!(tree.all().iter().all(|node| node.raw().live().is_none()));
+        }
+        change(&|uploads, cx| uploads.clear_failed(&SessionId("s".into()), cx));
+        let tree = window.draw_tree();
+        assert!(tree.root().items(Role::Heading).is_empty());
+        assert!(tree.root().items(Role::Label).is_empty());
+        drop(window);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_failed_transcription_never_reads_out_provider_or_filled_in_detail(
+        _: &mut gpui::TestAppContext,
+    ) {
+        use gpui::Role;
+
+        struct Failed(&'static str);
+        impl Render for Failed {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                failed_status(theme(window), self.0, cx)
+            }
+        }
+
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(420.), px(600.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+            |_, _| Failed(""),
+        );
+        let read = |error| {
+            window.update_view(|view, _, cx| {
+                view.0 = error;
+                cx.notify();
+            });
+            let tree = window.draw_tree();
+            let nodes: Vec<_> = tree.all().iter().map(|node| node.role()).collect();
+            let reasons = tree.root().items(Role::Label);
+            let reason = reasons.first().map(|node| {
+                (
+                    node.value().unwrap().to_owned(),
+                    node.effective_language().unwrap().to_owned(),
+                )
+            });
+            (nodes, reason)
+        };
+        for locale in crate::i18n::SUPPORTED_DISPLAY_LOCALES {
+            window.set_locale(locale);
+            for error in [
+                "upstream said: bad key 17",
+                "deepgram: No speech was detected in the audio. (request 17)",
+                "Deepgram transcription timed out after 30 seconds.",
+                "Unsupported: Transcription failed",
+                "Not available",
+            ] {
+                assert_eq!(
+                    read(error),
+                    (vec![Role::Heading], None),
+                    "{locale}: {error}"
+                );
+            }
+            for error in FIXED_FAILURE_REASONS {
+                let (text, language) = crate::i18n::message_resolved_for(locale, error);
+                assert_eq!(
+                    read(error).1,
+                    Some((text, language.to_owned())),
+                    "{locale}: {error}"
+                );
+            }
+        }
     }
 
     #[gpui::test]
