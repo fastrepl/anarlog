@@ -1902,6 +1902,10 @@ fn status(
         )
 }
 
+fn failure_reason(error: &str, cx: &App) -> String {
+    crate::i18n::message_resolved(error, cx).0
+}
+
 fn waveform(colors: Theme) -> gpui::AnyElement {
     svg()
         .path("meeting/AudioWaveformIcon.svg")
@@ -3232,7 +3236,7 @@ impl Render for TranscriptView {
                             .text_color(colors.muted_foreground)
                             .into_any_element(),
                         crate::i18n::t("Transcription failed", cx),
-                        error,
+                        failure_reason(&error, cx),
                     )
                     .child(
                         div()
@@ -5426,6 +5430,31 @@ mod tests {
         assert!(window.app.update(|cx| view.read(cx).audio.is_some()));
         drop(window);
         futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn failure_reason_translates_the_apps_own_words_and_keeps_the_providers(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            cx.set_global(crate::i18n::LocaleState::new("ko"));
+            for (error, shown) in [
+                (
+                    "This recording has no audio to transcribe.",
+                    "이 녹음에는 텍스트로 변환할 오디오가 없어요.",
+                ),
+                (
+                    "Deepgram transcription timed out after 30 seconds.",
+                    "Deepgram 음성 인식 시간이 30초를 초과했어요.",
+                ),
+                ("upstream said: bad key 17", "upstream said: bad key 17"),
+            ] {
+                assert_eq!(failure_reason(error, cx), shown);
+            }
+            cx.set_global(crate::i18n::LocaleState::new("en"));
+            let error = "This recording has no audio to transcribe.";
+            assert_eq!(failure_reason(error, cx), error);
+        });
     }
 
     #[gpui::test]
