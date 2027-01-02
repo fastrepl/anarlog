@@ -15,8 +15,8 @@ use futures::{
     future::{BoxFuture, LocalBoxFuture},
 };
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, EventEmitter, ExternalPaths, Global, IntoElement,
-    SharedString, Window, canvas, div, point, prelude::*, px, rgba, size, svg,
+    AnyWindowHandle, App, AppContext, Bounds, Context, Entity, EventEmitter, ExternalPaths, Global,
+    IntoElement, SharedString, Window, canvas, div, point, prelude::*, px, rgba, size, svg,
 };
 use owhisper_interface::batch::Response;
 use serde_json::{Value, json};
@@ -30,6 +30,7 @@ use crate::application::{
     lock::{NoteAccess, note_access},
     toasts,
 };
+use crate::note_window::NoteWindow;
 use crate::platform::dialogs::{DialogAdapter, FileFilter, NativePicker, Picker};
 use crate::ui::theme::{Theme, radius};
 
@@ -701,7 +702,7 @@ pub async fn transcribe(
     progress: Progress,
     warn: Warn,
     cancellation: CancellationToken,
-) -> Result<()> {
+) -> Result<bool> {
     let started_at = chrono::Utc::now();
     let requested = std::time::Instant::now();
     let latency_ms = || json!(requested.elapsed().as_millis() as u64);
@@ -820,7 +821,7 @@ pub async fn transcribe(
             ]
             .concat(),
         );
-        return Err(failure(INCOMPLETE_TRANSCRIPT));
+        return Ok(false);
     }
     crate::telemetry::track(
         "transcription_completed",
@@ -834,7 +835,7 @@ pub async fn transcribe(
         ]
         .concat(),
     );
-    Ok(())
+    Ok(true)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1282,6 +1283,7 @@ enum Update {
     Phase(Phase),
     Progress(f64),
     AudioChanged,
+    KeptSaved(Option<AnyWindowHandle>),
     Warning(String),
 }
 
@@ -1289,6 +1291,7 @@ struct Run {
     id: u64,
     cancellation: CancellationToken,
     retranscribe: bool,
+    notice_window: Option<AnyWindowHandle>,
 }
 
 enum Slot {
@@ -1504,7 +1507,7 @@ impl Uploads {
                     match update {
                         Update::Phase(next) => (*phase, *percentage) = (next, 0.),
                         Update::Progress(next) => *percentage = next.clamp(0., 1.),
-                        Update::AudioChanged | Update::Warning(_) => {}
+                        Update::AudioChanged | Update::KeptSaved(_) | Update::Warning(_) => {}
                     }
                 }
             }
@@ -1518,13 +1521,14 @@ impl Uploads {
                         if run.retranscribe {
                             let title = crate::i18n::t_resolved("Re-transcription failed", cx);
                             let (detail, _) = crate::i18n::service_error(&error, cx);
-                            toasts::show(
-                                toasts::Toast::error(title.text)
-                                    .locale(title.locale)
-                                    .id(format!("transcript-regenerate-failed-{}", session.0))
-                                    .description(detail),
-                                cx,
-                            );
+                            let toast = toasts::Toast::error(title.text)
+                                .locale(title.locale)
+                                .id(format!("transcript-regenerate-failed-{}", session.0))
+                                .description(detail);
+                            let window = run
+                                .notice_window
+                                .filter(|window| NoteWindow::is_showing(*window, session, cx));
+                            toasts::show_latest_for(window, toast, cx);
                         }
                         self.jobs.insert(session.clone(), Job::Failed(message));
                     }
@@ -1660,7 +1664,7 @@ impl Uploads {
                     let _ = updates.unbounded_send(Update::AudioChanged);
                     crate::telemetry::track("file_uploaded", &[("file_type", json!("audio"))]);
                     let _ = updates.unbounded_send(Update::Phase(Phase::Transcribing));
-                    transcribe_and_retain(&host, session, audio, updates, cancellation).await
+                    transcribe_and_retain(&host, session, audio, None, updates, cancellation).await
                 })
             },
         );
@@ -1670,6 +1674,7 @@ impl Uploads {
         &mut self,
         runtime: &RuntimeHandle,
         session: SessionId,
+        window: Option<AnyWindowHandle>,
         cx: &mut Context<Self>,
     ) {
         if self.retrying(&session) {
@@ -1685,7 +1690,7 @@ impl Uploads {
         let lookup = cx.spawn(async move |this, cx| {
             let audio = audio.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |this, cx| {
-                this.found_audio(&runtime, id, audio, None, cx)
+                this.found_audio(&runtime, id, audio, None, window, cx)
             });
         });
         self.lookups.insert(session, lookup);
@@ -1845,7 +1850,7 @@ impl Uploads {
             };
             let audio = audio.await.ok().and_then(Result::ok);
             let _ = this.update(cx, |this, cx| {
-                this.found_audio(&runtime, id, audio, Some(activity), cx)
+                this.found_audio(&runtime, id, audio, Some(activity), None, cx)
             });
         });
         self.lookups.insert(session, lookup);
@@ -1857,6 +1862,7 @@ impl Uploads {
         session: SessionId,
         audio: Option<PathBuf>,
         activity: Option<Activity>,
+        window: Option<AnyWindowHandle>,
         cx: &mut Context<Self>,
     ) {
         self.lookups.remove(&session);
@@ -1887,7 +1893,8 @@ impl Uploads {
                         }
                         None => host.activities.acquire(session.clone())?,
                     };
-                    transcribe_and_retain(&host, session, audio, updates, cancellation).await
+                    transcribe_and_retain(&host, session, audio, window, updates, cancellation)
+                        .await
                 })
             },
         );
@@ -1923,6 +1930,7 @@ impl Uploads {
             id,
             cancellation: cancellation.clone(),
             retranscribe,
+            notice_window: None,
         };
         if !self.transition(&session, JobEvent::Start(run, phase), cx) {
             return;
@@ -1937,6 +1945,13 @@ impl Uploads {
             while let Some(update) = received.next().await {
                 let _ = this.update(cx, |this, cx| match update {
                     Update::AudioChanged => cx.emit(UploadEvent::AudioChanged(session.clone())),
+                    Update::KeptSaved(window) => {
+                        if let Some(Slot::Running(run)) = this.slots.get_mut(&session)
+                            && run.id == id
+                        {
+                            run.notice_window = window;
+                        }
+                    }
                     Update::Warning(description) => {
                         let title =
                             crate::i18n::t_resolved("Using a batch transcription provider", cx);
@@ -2223,6 +2238,7 @@ async fn transcribe_and_retain(
     host: &Host,
     session: SessionId,
     audio: PathBuf,
+    window: Option<AnyWindowHandle>,
     updates: mpsc::UnboundedSender<Update>,
     cancellation: CancellationToken,
 ) -> Result<()> {
@@ -2244,7 +2260,10 @@ async fn transcribe_and_retain(
     if !matches!(transcribed, Err(ServiceError::Cancelled)) {
         resend::settle(&host.runtime, &session, resend::SAVED_AUDIO);
     }
-    transcribed?;
+    if !transcribed? {
+        let _ = updates.unbounded_send(Update::KeptSaved(window));
+        return Err(failure(INCOMPLETE_TRANSCRIPT));
+    }
     let _audio_guard = host.activities.lock_session_audio(session.0.as_ref()).await;
     if apply_retention(&host.runtime, host.directory.clone(), session)
         .await
@@ -2468,17 +2487,19 @@ mod tests {
         let attachments = fixture.rows("SELECT id FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio' AND deleted_at IS NULL").await;
         assert_eq!(attachments.len(), 1);
 
-        transcribe(
-            &fixture.runtime,
-            fixture.session.clone(),
-            audio,
-            fake(&["Hello", "there.", "Goodbye", "now."]),
-            quiet(),
-            Arc::new(|_| {}),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+        assert!(
+            transcribe(
+                &fixture.runtime,
+                fixture.session.clone(),
+                audio,
+                fake(&["Hello", "there.", "Goodbye", "now."]),
+                quiet(),
+                Arc::new(|_| {}),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+        );
         let transcripts = fixture.rows("SELECT id, provider, words_json, speaker_hints_json FROM transcripts WHERE session_id = ? AND deleted_at IS NULL").await;
         assert_eq!(
             transcripts.len(),
@@ -2917,17 +2938,19 @@ mod tests {
             })
         });
 
-        transcribe(
-            &fixture.runtime,
-            fixture.session.clone(),
-            audio,
-            syncing,
-            quiet(),
-            Arc::new(|_| {}),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+        assert!(
+            transcribe(
+                &fixture.runtime,
+                fixture.session.clone(),
+                audio,
+                syncing,
+                quiet(),
+                Arc::new(|_| {}),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+        );
 
         let rows = fixture
             .rows("SELECT json_extract(metadata_json, '$.transcript_status') AS status, json_extract(metadata_json, '$.untranscribed_audio') AS untranscribed FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'")
@@ -2962,17 +2985,19 @@ mod tests {
             })
         });
 
-        transcribe(
-            &fixture.runtime,
-            fixture.session.clone(),
-            audio,
-            removing,
-            quiet(),
-            Arc::new(|_| {}),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+        assert!(
+            transcribe(
+                &fixture.runtime,
+                fixture.session.clone(),
+                audio,
+                removing,
+                quiet(),
+                Arc::new(|_| {}),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+        );
 
         let rows = fixture
             .rows("SELECT json_extract(metadata_json, '$.transcript_status') AS status FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'")
@@ -2998,17 +3023,19 @@ mod tests {
             .rows("UPDATE session_attachments SET sha256 = 'newer-version', metadata_json = json_set(metadata_json, '$.untranscribed_audio', json('true')) WHERE session_id = ? AND source_type = 'session_audio'")
             .await;
 
-        transcribe(
-            &fixture.runtime,
-            fixture.session.clone(),
-            audio,
-            fake(&["Hello", "there."]),
-            quiet(),
-            Arc::new(|_| {}),
-            CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+        assert!(
+            transcribe(
+                &fixture.runtime,
+                fixture.session.clone(),
+                audio,
+                fake(&["Hello", "there."]),
+                quiet(),
+                Arc::new(|_| {}),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+        );
 
         let rows = fixture
             .rows("SELECT json_extract(metadata_json, '$.transcript_status') AS status, json_extract(metadata_json, '$.untranscribed_audio') AS untranscribed FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'")
@@ -3480,6 +3507,7 @@ mod tests {
             id,
             cancellation: CancellationToken::new(),
             retranscribe: false,
+            notice_window: None,
         };
         let running = |phase, percentage| Some(Job::Running { phase, percentage });
         let failed = |message: &str| Some(Job::Failed(message.to_owned().into()));

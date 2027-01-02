@@ -3412,9 +3412,10 @@ impl NoteView {
         match action {
             MenuAction::Listen { start } => self.start_or_stop(start, cx),
             MenuAction::Retranscribe => {
-                let runtime = self.runtime.clone();
-                Uploads::global(cx)
-                    .update(cx, |uploads, cx| uploads.retranscribe(&runtime, id, cx));
+                let (runtime, window) = (self.runtime.clone(), self.window);
+                Uploads::global(cx).update(cx, |uploads, cx| {
+                    uploads.retranscribe(&runtime, id, Some(window), cx)
+                });
             }
             MenuAction::UploadAudio => {
                 let runtime = self.runtime.clone();
@@ -4502,8 +4503,10 @@ impl NoteView {
         let runtime = self.runtime.clone();
         let audio = self.audio.clone();
         let read_only = !self.summary_locks.is_empty();
+        let window = self.window;
         let transcript = cx.new(|cx| {
             let mut view = TranscriptView::new(runtime, session, cx);
+            view.set_window(window);
             view.set_audio(audio, cx);
             if read_only {
                 view.set_read_only(true, cx);

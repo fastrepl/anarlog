@@ -5482,7 +5482,7 @@ mod tests {
             cx.set_global(crate::meeting::upload::TranscriberGlobal(transcriber));
             let uploads = crate::meeting::upload::Uploads::global(cx);
             uploads.update(cx, |uploads, cx| {
-                uploads.retranscribe(&fixture.runtime, session.clone(), cx)
+                uploads.retranscribe(&fixture.runtime, session.clone(), None, cx)
             });
             cx.subscribe(&uploads, move |_, event, _| {
                 if let crate::meeting::upload::UploadEvent::Transcribed(session) = event {
@@ -10408,7 +10408,7 @@ mod tests {
                 let dropped = provider.dropped.load(Ordering::SeqCst);
                 visual.update(|_, cx| {
                     crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
-                        uploads.retranscribe(&fixture.runtime, note.clone(), cx)
+                        uploads.retranscribe(&fixture.runtime, note.clone(), None, cx)
                     })
                 });
                 wait_until(&mut visual, |_| {
@@ -10416,7 +10416,7 @@ mod tests {
                 });
                 workspace.update(&mut visual, |workspace, cx| {
                     crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
-                        uploads.retranscribe(&fixture.runtime, note.clone(), cx)
+                        uploads.retranscribe(&fixture.runtime, note.clone(), None, cx)
                     });
                     workspace.handle_note(
                         &crate::workspace::OpenNote::Delete(Arc::from([note.clone()])),
@@ -10439,7 +10439,7 @@ mod tests {
                 let requests = provider.requests.load(Ordering::SeqCst);
                 workspace.update(&mut visual, |workspace, cx| {
                     crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
-                        uploads.retranscribe(&fixture.runtime, note.clone(), cx)
+                        uploads.retranscribe(&fixture.runtime, note.clone(), None, cx)
                     });
                     workspace.handle_note(
                         &crate::workspace::OpenNote::Delete(Arc::from([note.clone()])),
@@ -10723,6 +10723,199 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_much_shorter_retranscription_is_explained_in_the_note_window_that_asked(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::upload::{Job, TranscriberGlobal, Transcription, Uploads};
+
+        const SHORTER: &str = "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again.";
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let fixture = open_app_with_detached_note(cx);
+        let (note, runtime) = (fixture.session_id.clone(), fixture.runtime.clone());
+        install_capture(
+            &fixture,
+            Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+            cx,
+        );
+        let vault = cx.read(|cx| cx.global::<crate::meeting::MeetingServices>().vault.clone());
+        let directory = crate::meeting::retention::session_directory(&vault, &note).unwrap();
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("audio.wav"), b"synthetic").unwrap();
+        let rows = |sql: &'static str, params: Vec<Value>| {
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), params)
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let words = (0..80)
+            .map(|index| {
+                json!({ "id": format!("w{index}"), "text": " kept", "start_ms": index * 90, "end_ms": index * 90 + 80, "channel": 0 })
+            })
+            .collect::<Vec<_>>();
+        rows(
+            "INSERT INTO transcripts (id, session_id, started_at_ms, words_json) VALUES ('kept', ?, 1000, ?)",
+            vec![json!(note), json!(json!(words).to_string())],
+        );
+        let kept = || {
+            rows(
+                "SELECT id, words_json FROM transcripts WHERE session_id = ? AND deleted_at IS NULL",
+                vec![json!(note)],
+            )
+        };
+        let saved = kept();
+
+        let answers = Arc::new(tokio::sync::Semaphore::new(0));
+        let refuse = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        cx.update(|cx| {
+            let (answers, refuse) = (answers.clone(), refuse.clone());
+            cx.set_global(TranscriberGlobal(Arc::new(move |_, _, _, _, _| {
+                let (answers, refuse) = (answers.clone(), refuse.clone());
+                Box::pin(async move {
+                    answers.acquire().await.unwrap().forget();
+                    if refuse.load(Ordering::SeqCst) {
+                        return Err(ServiceError::Failed(SHORTER.into()));
+                    }
+                    Ok(Transcription {
+                        response: serde_json::from_value(json!({
+                            "metadata": {},
+                            "results": { "channels": [{ "alternatives": [{
+                                "transcript": "short",
+                                "confidence": 1.0,
+                                "words": [{ "word": "short", "start": 0.0, "end": 0.2, "confidence": 1.0 }]
+                            }] }] }
+                        }))
+                        .unwrap(),
+                        provider: "custom".into(),
+                        model: "synthetic".into(),
+                        coverage: None,
+                    })
+                })
+            })));
+        });
+
+        let notice = format!("transcript-regenerate-failed-{}", note.0);
+        let in_main = |cx: &mut gpui::TestAppContext| {
+            cx.read(|cx| crate::application::toasts::is_showing(&notice, cx))
+        };
+        let in_note_window = |cx: &mut gpui::TestAppContext| {
+            let mut visual = gpui::VisualTestContext::from_window(fixture.detached_window, cx);
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            visual.debug_bounds("toast-dismiss").is_some()
+        };
+        let view = fixture
+            .detached_window
+            .downcast::<crate::note_window::NoteWindow>()
+            .unwrap()
+            .read_with(cx, |window, _| window.note())
+            .unwrap();
+        view.update(cx, |view, cx| view.select_transcript_tab(cx));
+        wait_until(cx, |cx| {
+            in_note_window(cx);
+            view.read_with(cx, |view, _| view.transcript().is_some())
+        });
+        let transcript = view.read_with(cx, |view, _| view.transcript().unwrap());
+        let uploads = cx.update(Uploads::global);
+        let started = |cx: &mut gpui::TestAppContext| {
+            wait_until(cx, |cx| {
+                uploads.read_with(cx, |uploads, _| uploads.running(&note))
+            });
+        };
+        let ask = |cx: &mut gpui::TestAppContext| {
+            transcript.update(cx, |view, cx| view.retranscribe_for_test(cx));
+            started(cx);
+        };
+
+        let source = fixture._profile.path().join("second.wav");
+        let mut wav = hound::WavWriter::create(
+            &source,
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 16_000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        for _ in 0..3_200 {
+            wav.write_sample(0i16).unwrap();
+        }
+        wav.finalize().unwrap();
+        uploads.update(cx, |uploads, cx| {
+            uploads.drop_audio(&runtime, note.clone(), source, cx)
+        });
+        answers.add_permits(1);
+        wait_until(cx, |cx| {
+            uploads.read_with(cx, |uploads, _| {
+                matches!(uploads.job(&note), Some(Job::Failed(reason)) if reason == SHORTER)
+                    && !uploads.running(&note)
+            })
+        });
+        cx.run_until_parked();
+        assert!(
+            !in_main(cx) && !in_note_window(cx),
+            "a rejected import never says the recording was kept"
+        );
+
+        refuse.store(true, Ordering::SeqCst);
+        ask(cx);
+        answers.add_permits(1);
+        wait_until(cx, |cx| in_main(cx));
+        assert!(
+            !in_note_window(cx),
+            "a provider's identical text keeps the main window"
+        );
+
+        refuse.store(false, Ordering::SeqCst);
+        ask(cx);
+        answers.add_permits(1);
+        wait_until(cx, |cx| in_note_window(cx));
+        assert!(
+            !in_main(cx),
+            "the newer notice replaces the one in the main window"
+        );
+
+        ask(cx);
+        let other =
+            futures::executor::block_on(runtime.create_note("Other".into()).unwrap().receive())
+                .unwrap();
+        view.update(cx, |view, cx| view.show(other, cx));
+        answers.add_permits(1);
+        wait_until(cx, |cx| in_main(cx));
+        assert!(!cx.read(|cx| {
+            crate::application::toasts::is_showing_in(fixture.detached_window, &notice, cx)
+        }));
+        cx.update(|cx| crate::application::toasts::dismiss(&notice, cx));
+
+        uploads.update(cx, |uploads, cx| {
+            uploads.retranscribe(&runtime, note.clone(), Some(fixture.detached_window), cx)
+        });
+        started(cx);
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.detached_window, |_, window, _| {
+                window.remove_window()
+            })
+        });
+        answers.add_permits(1);
+        wait_until(cx, |cx| in_main(cx));
+        assert_eq!(kept(), saved);
+
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
     fn transcribing_by_hand_after_undo_sends_once_and_retry_waits_for_a_locked_note(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -10802,7 +10995,7 @@ mod tests {
             });
             let transcribe = |cx: &mut gpui::TestAppContext| {
                 uploads.update(cx, |uploads, cx| {
-                    uploads.retranscribe(&runtime, note.clone(), cx)
+                    uploads.retranscribe(&runtime, note.clone(), None, cx)
                 })
             };
             let retry = |cx: &mut gpui::TestAppContext| {
