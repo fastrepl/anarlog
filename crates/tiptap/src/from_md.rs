@@ -36,9 +36,107 @@ fn convert_block_node(node: &mdast::Node) -> Option<Value> {
         mdast::Node::Blockquote(b) => Some(convert_blockquote(b)),
         mdast::Node::ThematicBreak(_) => Some(json!({ "type": "horizontalRule" })),
         mdast::Node::Image(img) => Some(convert_image(img)),
+        mdast::Node::Table(t) => Some(convert_table(t)),
         mdast::Node::Html(h) => convert_html_mention(&h.value),
         _ => None,
     }
+}
+
+fn convert_table(t: &mdast::Table) -> Value {
+    let rows: Vec<Value> = t
+        .children
+        .iter()
+        .filter_map(|child| match child {
+            mdast::Node::TableRow(row) => Some(row),
+            _ => None,
+        })
+        .enumerate()
+        .map(|(i, row)| {
+            let cell_type = if i == 0 { "tableHeader" } else { "tableCell" };
+            let mut cells: Vec<Value> = row
+                .children
+                .iter()
+                .filter_map(|child| match child {
+                    mdast::Node::TableCell(cell) => Some(convert_table_cell(cell, cell_type)),
+                    _ => None,
+                })
+                .collect();
+            cells.resize_with(
+                t.align.len(),
+                || json!({ "type": cell_type, "content": [{ "type": "paragraph" }] }),
+            );
+            json!({ "type": "tableRow", "content": cells })
+        })
+        .collect();
+    json!({ "type": "table", "content": rows })
+}
+
+fn convert_table_cell(cell: &mdast::TableCell, cell_type: &str) -> Value {
+    let mut content = Vec::new();
+    let mut inline = Vec::new();
+    for node in cell.children.iter().cloned().flat_map(split_cell_breaks) {
+        match convert_inline_node(&node) {
+            Some(image) if image["type"] == "image" => {
+                if !inline.is_empty() {
+                    let inline = std::mem::take(&mut inline);
+                    content.push(json!({ "type": "paragraph", "content": inline }));
+                }
+                content.push(image);
+            }
+            converted => inline.extend(converted),
+        }
+    }
+    if !inline.is_empty() {
+        content.push(json!({ "type": "paragraph", "content": inline }));
+    } else if content.is_empty() {
+        content.push(json!({ "type": "paragraph" }));
+    }
+    json!({ "type": cell_type, "content": content })
+}
+
+fn split_cell_breaks(mut node: mdast::Node) -> Vec<mdast::Node> {
+    let line_break = mdast::Node::Break(mdast::Break { position: None });
+    if let mdast::Node::Html(h) = &node
+        && matches!(h.value.as_str(), "<br>" | "<br/>" | "<br />")
+    {
+        return vec![line_break];
+    }
+    let Some(children) = node.children_mut().map(std::mem::take) else {
+        return vec![node];
+    };
+    let children: Vec<mdast::Node> = children.into_iter().flat_map(split_cell_breaks).collect();
+    let mut parts = children
+        .split(|child| matches!(child, mdast::Node::Break(_)))
+        .enumerate()
+        .peekable();
+    let mut result = Vec::new();
+    while let Some((i, part)) = parts.next() {
+        if i > 0 {
+            result.push(line_break.clone());
+        }
+        let mut part = part.to_vec();
+        // `**a **` is not valid emphasis, and HTML ignores spaces around `<br>`.
+        if i > 0
+            && let Some(mdast::Node::Text(text)) = part.first_mut()
+        {
+            text.value = text.value.trim_ascii_start().to_string();
+        }
+        if parts.peek().is_some()
+            && let Some(mdast::Node::Text(text)) = part.last_mut()
+        {
+            text.value = text.value.trim_ascii_end().to_string();
+        }
+        part.retain(|child| !matches!(child, mdast::Node::Text(text) if text.value.is_empty()));
+        if !part.is_empty() {
+            // `node` has no children here, so this only copies the wrapper.
+            let mut wrapper = node.clone();
+            if let Some(children) = wrapper.children_mut() {
+                *children = part;
+            }
+            result.push(wrapper);
+        }
+    }
+    result
 }
 
 fn convert_paragraph(p: &mdast::Paragraph) -> Value {

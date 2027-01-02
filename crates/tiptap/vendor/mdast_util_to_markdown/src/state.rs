@@ -321,6 +321,7 @@ impl<'a> State<'a> {
             Node::Paragraph(paragraph) => paragraph.handle(self, info, parent, node),
             Node::Root(root) => root.handle(self, info, parent, node),
             Node::Strong(strong) => strong.handle(self, info, parent, node),
+            Node::Table(table) => table.handle(self, info, parent, node),
             Node::Text(text) => text.handle(self, info, parent, node),
             Node::ThematicBreak(thematic_break) => thematic_break.handle(self, info, parent, node),
             Node::Math(math) => math.handle(self, info, parent, node),

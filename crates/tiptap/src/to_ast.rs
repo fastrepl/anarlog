@@ -30,6 +30,7 @@ fn convert_node(node: &serde_json::Value) -> Option<mdast::Node> {
         "codeBlock" => Some(convert_code_block(node)),
         "blockquote" => Some(convert_blockquote(node)),
         "horizontalRule" => Some(convert_horizontal_rule()),
+        "table" => Some(convert_table(node)),
         "hardBreak" => Some(convert_hard_break()),
         "image" => Some(convert_image(node)),
         "text" => convert_text(node),
@@ -184,6 +185,105 @@ fn convert_blockquote(node: &serde_json::Value) -> mdast::Node {
     let children = convert_content(node);
     mdast::Node::Blockquote(mdast::Blockquote {
         children,
+        position: None,
+    })
+}
+
+fn convert_table(node: &serde_json::Value) -> mdast::Node {
+    let rows = node
+        .get("content")
+        .and_then(|c| c.as_array())
+        .into_iter()
+        .flatten()
+        .map(|row| {
+            let mut cells = Vec::new();
+            for cell in row
+                .get("content")
+                .and_then(|c| c.as_array())
+                .into_iter()
+                .flatten()
+            {
+                let span = cell
+                    .get("attrs")
+                    .and_then(|a| a.get("colspan"))
+                    .and_then(|s| s.as_u64())
+                    .unwrap_or(1)
+                    .clamp(1, 1000);
+                cells.push(convert_table_cell(convert_cell_content(cell)));
+                cells.extend((1..span).map(|_| convert_table_cell(vec![])));
+            }
+            mdast::Node::TableRow(mdast::TableRow {
+                children: cells,
+                position: None,
+            })
+        })
+        .collect();
+
+    mdast::Node::Table(mdast::Table {
+        align: vec![],
+        children: rows,
+        position: None,
+    })
+}
+
+fn convert_table_cell(children: Vec<mdast::Node>) -> mdast::Node {
+    mdast::Node::TableCell(mdast::TableCell {
+        children,
+        position: None,
+    })
+}
+
+fn convert_cell_content(node: &serde_json::Value) -> Vec<mdast::Node> {
+    let mut result = Vec::new();
+    for child in node
+        .get("content")
+        .and_then(|c| c.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let inline = match convert_inline_node(child) {
+            Some(mdast::Node::Break(_)) => vec![convert_cell_break()],
+            Some(inline) => vec![inline],
+            None => {
+                let block = if child.get("type").and_then(|t| t.as_str()) == Some("codeBlock") {
+                    convert_cell_code(child)
+                } else {
+                    convert_cell_content(child)
+                };
+                if !matches!(result.last(), None | Some(mdast::Node::Image(_))) && !block.is_empty()
+                {
+                    result.push(convert_cell_break());
+                }
+                block
+            }
+        };
+        result.extend(inline);
+    }
+    result
+}
+
+fn convert_cell_code(node: &serde_json::Value) -> Vec<mdast::Node> {
+    let mdast::Node::Code(code) = convert_code_block(node) else {
+        return vec![];
+    };
+    let mut result = Vec::new();
+    for (i, line) in code.value.split('\n').enumerate() {
+        if i > 0 {
+            result.push(convert_cell_break());
+        }
+        if !line.is_empty() {
+            result.push(mdast::Node::Text(mdast::Text {
+                value: line.to_string(),
+                position: None,
+            }));
+        }
+    }
+    result
+}
+
+fn convert_cell_break() -> mdast::Node {
+    mdast::Node::Html(mdast::Html {
+        value: "<br>".to_string(),
         position: None,
     })
 }
