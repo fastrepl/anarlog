@@ -168,8 +168,8 @@ flate2 = "=1.1.9"
 futures = "0.3"
 futures-util = { workspace = true }
 global-hotkey = "=0.8.0"
-gpui = { git = "https://github.com/fastrepl/zed", rev = "8f2f1337a96cbe87af8ba3da9fb50b2c27308ce6", features = ["profiler"] }
-gpui_platform = { git = "https://github.com/fastrepl/zed", rev = "8f2f1337a96cbe87af8ba3da9fb50b2c27308ce6", features = ["font-kit"] }
+gpui = { git = "https://github.com/fastrepl/zed", rev = "73d328b1644a7dc00fa27a64e2f7a68b6123f553", features = ["profiler"] }
+gpui_platform = { git = "https://github.com/fastrepl/zed", rev = "73d328b1644a7dc00fa27a64e2f7a68b6123f553", features = ["font-kit"] }
 hound = { workspace = true }
 html5ever = "=0.38.0"
 httpdate = "1"
@@ -216,8 +216,8 @@ flate2 = "=1.1.9"
 
 [dev-dependencies]
 anlg-audio-mock = { workspace = true }
-gpui = { git = "https://github.com/fastrepl/zed", rev = "8f2f1337a96cbe87af8ba3da9fb50b2c27308ce6", features = ["test-support"] }
-gpui_platform = { git = "https://github.com/fastrepl/zed", rev = "8f2f1337a96cbe87af8ba3da9fb50b2c27308ce6", features = ["font-kit", "test-support"] }
+gpui = { git = "https://github.com/fastrepl/zed", rev = "73d328b1644a7dc00fa27a64e2f7a68b6123f553", features = ["test-support"] }
+gpui_platform = { git = "https://github.com/fastrepl/zed", rev = "73d328b1644a7dc00fa27a64e2f7a68b6123f553", features = ["font-kit", "test-support"] }
 raw-window-handle = "0.6"
 tempfile = { workspace = true }
 tokio-tungstenite = { workspace = true }
@@ -225,7 +225,7 @@ wiremock = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 atspi = { version = "0.25", default-features = false, features = ["async-std", "zbus"] }
-gpui_platform = { git = "https://github.com/fastrepl/zed", rev = "8f2f1337a96cbe87af8ba3da9fb50b2c27308ce6", features = ["x11", "wayland"] }
+gpui_platform = { git = "https://github.com/fastrepl/zed", rev = "73d328b1644a7dc00fa27a64e2f7a68b6123f553", features = ["x11", "wayland"] }
 ashpd = { version = "=0.11.1", default-features = false, features = ["async-std"] }
 x11rb = { version = "=0.13.2", features = ["randr", "shape"] }
 gtk = "=0.19.0"
