@@ -12,6 +12,7 @@ import {
 import { buildSignInUrl } from "./sign-in.ts";
 
 const codeVerifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+const codeChallenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const code = "Q0Tt5S0e2yR7c6f1m9lJ8w3kD4bVxNzPaHgUoEiYcAs";
 
 test("mobile accepts only the pending login once, including duplicate delivery and expired callbacks", async () => {
@@ -32,7 +33,13 @@ test("mobile accepts only the pending login once, including duplicate delivery a
   const consume = (url, now = 1_000) =>
     consumeAuthCallback({ url, scheme: "anarlog", storage, now });
   const signIn = new URL(
-    buildSignInUrl("https://anarlog.so", "google", "anarlog", state),
+    buildSignInUrl(
+      "https://anarlog.so",
+      "google",
+      "anarlog",
+      state,
+      codeChallenge,
+    ),
   );
   assert.equal(signIn.searchParams.get("desktop_state"), state);
   assert.equal(await consume(callback.replace(`&state=${state}`, "")), null);
@@ -127,7 +134,7 @@ test("sign-in sends the verifier's S256 challenge and the exchange posts the ver
   const challenge = base64ToBase64Url(
     createHash("sha256").update(codeVerifier).digest("base64"),
   );
-  assert.equal(challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+  assert.equal(challenge, codeChallenge);
 
   const signIn = new URL(
     buildSignInUrl(
@@ -135,7 +142,6 @@ test("sign-in sends the verifier's S256 challenge and the exchange posts the ver
       "google",
       "anarlog",
       "8d58e770-3a95-41ba-bfa1-ec03633a3a55",
-      undefined,
       challenge,
     ),
   );
